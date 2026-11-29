@@ -1,0 +1,16 @@
+{
+  "tool": "Built-in image_gen",
+  "approvedSource": "01-wafer-stamp-v2-amber-k.png",
+  "used": "vanillak-mark",
+  "discarded": "vanillak-logo: used approved opaque lockup instead",
+  "briefs": [
+    {
+      "slug": "vanillak-logo",
+      "prompt": "Use case: background-extraction. Prepare the supplied APPROVED VanillaK Games logo for a website. Remove ONLY the light vanilla-colored rectangular background outside the logo and inside the negative spaces of the lettering, producing genuine transparent alpha. Keep the complete stacked logo: the large wafer K emblem above, exact brown Vanilla plus amber K wordmark, and brown GAMES below. Preserve the graphic shapes, precise silhouette, letterforms, colors, cream-colored filling INSIDE the large K, cocoa outlines and wafer crosshatching. Do not redraw, restyle, add shadows, add text, or change any element. Trim excessive outside whitespace so the full lockup has even modest clear padding. The logo itself stays visually identical to the approved image. Transparent PNG, no checkerboard baked into the image."
+    },
+    {
+      "slug": "vanillak-mark",
+      "prompt": "Use case: precise-object-edit / background-extraction. Extract ONLY the large wafer letter K emblem from the top of the supplied APPROVED VanillaK Games logo for use as a website brand icon. Completely remove the VanillaK wordmark and GAMES text underneath, and remove the surrounding vanilla-colored background to genuine transparent alpha. Preserve the large emblem EXACTLY: same distinctive K silhouette, proportions, dark cocoa outline, vanilla cream filling at the top, amber wafer body and dark diagonal crosshatch lines. Do not redraw or simplify the emblem, and do not add anything. Center this exact isolated K on a tightly framed square transparent canvas with modest even padding. Transparent PNG; no baked checkerboard, no shadows, no outline around the canvas."
+    }
+  ]
+}

@@ -39,6 +39,9 @@ when only the homepage changes. Godot shell or game changes require a full build
 ## What ships
 
 - `web/index.html`, `style.css`, and the existing game artwork form the homepage.
+- The studio homepage uses the approved amber-K logo in `web/assets/brand/`.
+  Its cream, cocoa, and amber palette is separate from the Towers game's own UI.
+  Homepage-only changes can use `--skip-export`; they do not require a game export.
 - `web/game-shell.html` is the full-page Godot loading screen. Godot substitutes
   its configuration during export; the build helper adds versioned asset paths.
 - `export_presets.cfg` is generated from runtime scripts and the atlas names in
@@ -110,5 +113,6 @@ successful page request alone does not verify the game downloads.
 
 Progress uses Godot's browser `user://` storage (IndexedDB). Saves belong to that
 browser and origin; they do not synchronize with native saves, other browsers, or
-devices. Clearing site data removes the browser save. There are no accounts,
-analytics, or multiplayer services in this deployment.
+devices. Clearing site data removes the browser save. The application adds no
+accounts or multiplayer services. Cloudflare's zone settings can add a separate
+analytics beacon to served HTML, independently of the site's source.

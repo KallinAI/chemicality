@@ -1,0 +1,6 @@
+{
+  "tool": "Built-in image_gen",
+  "source": "01-wafer-stamp.png",
+  "output": "01-wafer-stamp-v2-amber-k.png",
+  "prompt": "Use case: precise-object-edit / logo-brand.\nEdit the supplied VanillaK Games logo with ONE tightly controlled change: recolor ONLY the final capital K in the word \"VanillaK\" from dark cocoa brown to toasted amber/golden orange, matching the amber wafer fill in the large emblem above. The final K must clearly stand apart in color from the brown \"Vanilla\".\nPreserve the large wafer K emblem above EXACTLY as it is: same silhouette, proportions, cream top, dark brown outline and crosshatch lines. Do not recolor or redraw that emblem.\nPreserve every other part of the image: exact lettering shapes, font, spelling, spacing, size, placement, brown \"Vanilla\", brown \"GAMES\", vanilla cream background, composition and image dimensions. The text must still read exactly \"VanillaK\" and \"GAMES\". Only the small wordmark's final capital K changes color. Do not add any new effects, objects, outlines, gradients or text. Keep the rest visually identical to the original."
+}
