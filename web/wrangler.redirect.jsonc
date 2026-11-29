@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vanillak-redirect",
+  "account_id": "102ad000730cbf07b74b046d917ca8cd",
+  "main": "redirect.mjs",
+  "compatibility_date": "2026-11-29",
+  "workers_dev": false,
+  "routes": [
+    {"pattern": "http://vanillak.games/*", "zone_name": "vanillak.games"},
+    {"pattern": "vanillak.com/*", "zone_name": "vanillak.com"},
+    {"pattern": "www.vanillak.com/*", "zone_name": "vanillak.com"},
+    {"pattern": "www.vanillak.games", "custom_domain": true}
+  ]
+}

@@ -21,6 +21,10 @@ and [environment artwork](assets/art/README.md) document the built-in generation
 
 ## Play
 
+Browser: **https://vanillak.games/towers/**. The studio homepage is
+**https://vanillak.games/**. See [web deployment](docs/WEB_DEPLOYMENT.md) for builds,
+Cloudflare setup, and browser save behavior.
+
 ```sh
 godot --path ~/Documents/towers
 ```

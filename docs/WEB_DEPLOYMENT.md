@@ -1,0 +1,114 @@
+# VanillaK Games deployment
+
+The public homepage lives at **https://vanillak.games/**. The Godot game lives at
+**https://vanillak.games/towers/**. The source repository remains private.
+
+## Build and deploy
+
+Install Godot **4.7.2** and its matching standard export templates through the
+editor's **Manage Export Templates** screen. The single-thread Web release
+template is required. Node 24 and Python 3 are also used.
+
+From the repository root:
+
+```sh
+npm ci --prefix web
+python3 tools/web/build.py
+npm test --prefix web
+python3 tools/web/deploy.py --token-file /absolute/path/to/private-cloudflare-token
+```
+
+Keep the token file outside the repository. The deploy helper reads it into the
+Wrangler process environment. It never writes the credential into site files,
+configuration, or Git. Token permissions:
+
+- Account Settings: Read
+- Workers Scripts: Edit
+- Zone: Read
+- DNS: Edit
+- Workers Routes: Edit
+
+Limit account access to the personal Cloudflare account and zone access to the
+two VanillaK domains. No registrar administration, R2, or billing permissions are
+needed. Deployment stays on the existing Free plan.
+
+`--dry-run` on the deploy helper validates the bundles without publishing.
+`--skip-export` on the build helper reassembles the website from the last export
+when only the homepage changes. Godot shell or game changes require a full build.
+
+## What ships
+
+- `web/index.html`, `style.css`, and the existing game artwork form the homepage.
+- `web/game-shell.html` is the full-page Godot loading screen. Godot substitutes
+  its configuration during export; the build helper adds versioned asset paths.
+- `export_presets.cfg` is generated from runtime scripts and the atlas names in
+  creature JSON. Raw JSON is included explicitly because it is loaded with
+  `FileAccess`. Unreferenced historical artwork, documentation, review videos,
+  tools, dependencies, and credentials stay out of the game pack.
+- `export/site/` contains the public files. `export/downloads.json` describes the
+  two virtual game downloads. Both are ignored by Git.
+- `web/worker.mjs` serves the large game files; regular assets are served directly
+  by Cloudflare without running the Worker.
+- `web/redirect.mjs` sends `.com`, its `www` hostname, `www.vanillak.games`, and
+  plain HTTP on the main domain to canonical HTTPS, preserving paths and queries.
+
+The export is single threaded and uses WebGL 2. It does not require cross-origin
+isolation or a service worker. Browser-only fractional scaling allows the fixed
+game interface to fit the available window. Desktop scaling stays as configured
+in the native game.
+
+## Large files and cost
+
+Cloudflare Static Assets permits [files up to 25 MiB](https://developers.cloudflare.com/workers/platform/limits/). The game pack and engine
+exceed that before compression. The build helper compresses each, stores it in
+content-addressed parts no larger than 16 MiB, and the Worker streams the parts as
+one ordinary `.pck` or `.wasm` HTTP response. `encodeBody: "manual"` prevents
+Cloudflare from compressing the gzip stream twice. The browser decompresses it
+normally; no custom browser download protocol or paid storage is needed.
+
+The [Free plan's dynamic request allowance](https://developers.cloudflare.com/workers/platform/limits/) applies to the two virtual downloads,
+redirects, and Worker-handled misses. Ordinary static asset requests are [free and
+unlimited](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/). This is a free-tier deployment, with those request limits still in
+effect; it does not automatically enable a paid plan.
+
+Versioned filenames and immutable caches keep a game's files together. Subsequent
+local builds retain earlier parts and download entries so existing tabs can finish
+loading during an update. A clean build on another machine starts with the latest
+version only; an older tab may need a reload after that deployment.
+
+## Domains
+
+Both domains stay registered at Wix. Cloudflare is their DNS provider.
+
+| Domain | Cloudflare nameservers |
+| --- | --- |
+| `vanillak.games` | `felicity.ns.cloudflare.com`, `june.ns.cloudflare.com` |
+| `vanillak.com` | `jasper.ns.cloudflare.com`, `ulla.ns.cloudflare.com` |
+
+Each registrar entry must use its own assigned pair. Cloudflare activation must
+finish before that domain's public traffic can work. The `.com` Worker routes are
+already deployed; changing the correct nameservers is a registrar-side step.
+
+The root DNS records are proxied originless addresses used for Worker routes.
+`www.vanillak.games` is bound directly to the redirect Worker as a Custom Domain.
+This also avoids the previous Wix CNAME routing. A local snapshot of the original
+DNS records is kept in `export/dns-before-first-deploy.json`.
+
+## Verification and saves
+
+`npm test --prefix web` covers streaming reconstruction, cache validation, HEAD
+requests, incomplete assets, rejected writes, and canonical redirects. The unit
+and creature suites can also run from the exported pack:
+
+```sh
+godot --headless --path /tmp --main-pack "$PWD/export/web/towers/index.pck" -- --autotest --test=unit,creatures
+```
+
+Verify live downloads after deployment by decompressing the HTTP responses once
+and comparing their hashes to the corresponding local `.pck` and `.wasm`. A
+successful page request alone does not verify the game downloads.
+
+Progress uses Godot's browser `user://` storage (IndexedDB). Saves belong to that
+browser and origin; they do not synchronize with native saves, other browsers, or
+devices. Clearing site data removes the browser save. There are no accounts,
+analytics, or multiplayer services in this deployment.

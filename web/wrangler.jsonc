@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vanillak-games",
+  "account_id": "102ad000730cbf07b74b046d917ca8cd",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-11-29",
+  "workers_dev": false,
+  "assets": {
+    "directory": "../export/site",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page"
+  },
+  "routes": [
+    {"pattern": "https://vanillak.games/*", "zone_name": "vanillak.games"}
+  ]
+}

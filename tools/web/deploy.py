@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Deploy with a privately supplied Cloudflare token file (never written to Git)."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--token-file", type=Path, required=True)
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    env = dict(os.environ)
+    env["CLOUDFLARE_API_TOKEN"] = args.token_file.read_text().strip()
+    env["CLOUDFLARE_ACCOUNT_ID"] = "102ad000730cbf07b74b046d917ca8cd"
+    env["WRANGLER_SEND_METRICS"] = "false"
+    binary = ROOT / "web/node_modules/.bin/wrangler"
+    # Keep a local DNS snapshot before touching domain routes.
+    if not args.dry_run:
+        snapshot = {}
+        for domain, zone_id in [("vanillak.games", "70e9b6799789f5a715d25ddb2b6f2cf2"), ("vanillak.com", "c69e10d4ccfcd1962794233555abe0da")]:
+            req = urllib.request.Request(f"https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records", headers={"Authorization": "Bearer " + env["CLOUDFLARE_API_TOKEN"]})
+            with urllib.request.urlopen(req, timeout=20) as response:
+                snapshot[domain] = json.load(response)
+        target = ROOT / "export/dns-before-first-deploy.json"
+        if not target.exists():
+            target.write_text(json.dumps(snapshot, indent=2) + "\n")
+    for config in ["wrangler.jsonc", "wrangler.redirect.jsonc"]:
+        command = [str(binary), "deploy", "--config", config]
+        if args.dry_run:
+            command += ["--dry-run", "--outdir", "../export/worker-dry-run/" + config.split(".")[1]]
+        subprocess.run(command, cwd=ROOT / "web", env=env, check=True)
+
+
+if __name__ == "__main__":
+    main()
