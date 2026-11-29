@@ -1,11 +1,17 @@
 import downloads from "../export/downloads.json";
 import {serveDownload} from "./downloads.mjs";
+import {receiveRun, purgeOldRuns} from "./run-uploads.mjs";
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/api/towers/runs") return receiveRun(request, env);
+    if (url.pathname.startsWith("/api/")) return new Response("Not found", {status: 404});
     const entry = downloads[url.pathname];
     if (entry) return serveDownload(request, env.ASSETS, entry);
     return env.ASSETS.fetch(request);
+  },
+  scheduled(_event, env, ctx) {
+    ctx.waitUntil(purgeOldRuns(env));
   },
 };

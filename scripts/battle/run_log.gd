@@ -10,6 +10,7 @@ var run_id := ""
 var path := ""
 var _file: FileAccess
 var _dir := ""
+var _browser_logs: JavaScriptObject
 
 
 func open(id: String, stage_id: String) -> void:
@@ -21,6 +22,8 @@ func open(id: String, stage_id: String) -> void:
 	_file = FileAccess.open(path, FileAccess.WRITE)
 	if _file == null:
 		push_error("Could not open run log %s: %s" % [path, FileAccess.get_open_error()])
+	if OS.has_feature("web") and Game.persist:
+		_browser_logs = JavaScriptBridge.get_interface("VanillaKRunLogs")
 
 
 ## Called by the battle for every event. `tick` is the fixed 1/60s simulation step.
@@ -29,8 +32,11 @@ func write(tick: int, time: float, wave: int, ev: String, data: Dictionary) -> v
 		return
 	var line := {"tick": tick, "t": snappedf(time, 0.01), "w": wave, "ev": ev}
 	line.merge(data)
-	_file.store_line(JSON.stringify(line))
+	var serialized := JSON.stringify(line)
+	_file.store_line(serialized)
 	_file.flush()
+	if _browser_logs != null:
+		_browser_logs.record(serialized)
 
 
 func close(summary: Dictionary) -> void:

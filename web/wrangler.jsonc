@@ -8,9 +8,38 @@
   "assets": {
     "directory": "../export/site",
     "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*"
+    ],
     "not_found_handling": "404-page"
   },
+  "triggers": {
+    "crons": [
+      "17 5 * * *"
+    ]
+  },
+  "ratelimits": [
+    {
+      "name": "LOG_UPLOADS",
+      "namespace_id": "20261129",
+      "simple": {
+        "limit": 120,
+        "period": 60
+      }
+    }
+  ],
   "routes": [
-    {"pattern": "https://vanillak.games/*", "zone_name": "vanillak.games"}
+    {
+      "pattern": "https://vanillak.games/*",
+      "zone_name": "vanillak.games"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "RUN_LOGS",
+      "database_name": "towers-playtests",
+      "database_id": "e37aa528-8eff-4e48-a0d0-cfa83c5d15fe",
+      "migrations_dir": "migrations"
+    }
   ]
 }

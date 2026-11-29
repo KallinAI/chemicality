@@ -15,6 +15,9 @@ def main():
     parser.add_argument("--token-file", type=Path, required=True)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    config = json.loads((ROOT / "web/wrangler.jsonc").read_text())
+    if not args.dry_run and not any(db.get("binding") == "RUN_LOGS" for db in config.get("d1_databases", [])):
+        raise SystemExit("Run tools/web/setup_logs.py with a D1-enabled token before deploying gameplay uploads.")
     env = dict(os.environ)
     env["CLOUDFLARE_API_TOKEN"] = args.token_file.read_text().strip()
     env["CLOUDFLARE_ACCOUNT_ID"] = "102ad000730cbf07b74b046d917ca8cd"

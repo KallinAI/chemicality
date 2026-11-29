@@ -24,13 +24,16 @@ configuration, or Git. Token permissions:
 
 - Account Settings: Read
 - Workers Scripts: Edit
+- D1: Edit (for private gameplay log storage)
 - Zone: Read
 - DNS: Edit
 - Workers Routes: Edit
 
 Limit account access to the personal Cloudflare account and zone access to the
 two VanillaK domains. No registrar administration, R2, or billing permissions are
-needed. Deployment stays on the existing Free plan.
+needed. Deployment stays on the existing Free plan. Run
+`python3 tools/web/setup_logs.py --token-file /absolute/path/to/private-token`
+once to create/bind the playtest database before the first deployment with uploads.
 
 `--dry-run` on the deploy helper validates the bundles without publishing.
 `--skip-export` on the build helper reassembles the website from the last export
@@ -52,6 +55,9 @@ when only the homepage changes. Godot shell or game changes require a full build
   two virtual game downloads. Both are ignored by Git.
 - `web/worker.mjs` serves the large game files; regular assets are served directly
   by Cloudflare without running the Worker.
+- `/api/towers/runs` accepts private playtest log uploads into D1. Browser retries,
+  retention, opt-out, and authenticated retrieval are documented in
+  [PLAYTEST_LOGS.md](PLAYTEST_LOGS.md).
 - `web/redirect.mjs` sends `.com`, its `www` hostname, `www.vanillak.games`, and
   plain HTTP on the main domain to canonical HTTPS, preserving paths and queries.
 

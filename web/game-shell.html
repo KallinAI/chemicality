@@ -22,13 +22,37 @@
     <p id="detail">The first visit downloads the game and its creature artwork.<br>Your progress will be saved in this browser.</p>
     <p id="error" role="alert"></p>
     <details><summary>How to play</summary><p>Click a squad creature, then a glowing pad to deploy it.<br>Space: next wave · Q: selected creature’s ability<br>F: game speed · P: pause · Esc: cancel selection<br>A keyboard and mouse give you the best experience.</p></details>
+    <label style="display:block;margin-top:20px;font-size:.875rem;color:#acbfb9;line-height:1.6"><input id="share-runs" type="checkbox"> Share gameplay logs to help improve Towers.</label>
     <div id="links"><a href="/">Back to VanillaK</a><button id="retry" type="button">Try again</button></div>
   </div></section>
   <noscript>Enable JavaScript to play Towers. <a href="/">Back to VanillaK</a></noscript>
   <script id="godot-config" type="application/json">$GODOT_CONFIG</script>
   <script src="$GODOT_URL"></script>
-  <script>
+  <script type="module">
     const config = JSON.parse(document.getElementById('godot-config').textContent);
+    let logStorage = null;
+    try { logStorage = localStorage; } catch { /* Storage may be blocked. */ }
+    let logs = {enabled: false, record() {}, flush() {}, setEnabled() {}};
+    let logsAvailable = false;
+    try {
+      const {createRunLogClient} = await import('/assets/run-logs.mjs');
+      logs = createRunLogClient({
+        build: config.executable.match(/builds\/([0-9a-f]{16})\//)?.[1] || '',
+        storage: logStorage,
+        enabled: navigator.globalPrivacyControl !== true && navigator.doNotTrack !== '1',
+      });
+      logsAvailable = true;
+    } catch { /* The game can still start if the logging asset is unavailable. */ }
+    window.VanillaKRunLogs = logs;
+    const shareRuns = document.getElementById('share-runs');
+    shareRuns.checked = logs.enabled;
+    shareRuns.disabled = !logsAvailable;
+    shareRuns.addEventListener('change', () => logs.setEnabled(shareRuns.checked));
+    addEventListener('online', () => logs.flush());
+    addEventListener('pagehide', () => logs.flush({keepalive: true}));
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') logs.flush({keepalive: true});
+    });
     const engine = new Engine(config);
     const progress = document.getElementById('progress');
     const message = document.getElementById('message');
