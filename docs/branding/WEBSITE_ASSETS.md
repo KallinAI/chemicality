@@ -12,5 +12,5 @@ The exact generation and edit prompts are kept in
 The attempted full-lockup transparency conversion
 was discarded; the approved original is used for the main logo artwork.
 
-These assets are for the VanillaK studio site. The Towers game shell and its
+These assets are for the VanillaK studio site. The Chemicality game shell and its
 existing favicon are separate.

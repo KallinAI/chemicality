@@ -7,14 +7,15 @@ const Visuals = preload("res://scripts/visuals.gd")
 const CreatureFX = preload("res://scripts/creature_fx.gd")
 const Evolution = preload("res://scripts/evolution.gd")
 
-signal pad_clicked(index: int)
+signal cell_clicked(cell: Vector2i)
+signal creature_dropped(unit_id: int, cell: Vector2i)
 signal unit_clicked(unit)
 signal cancelled()
 
 var battle = null
 var selected = null
 var placing = null
-var hover_pad := -1
+var hover_cell := Vector2i(-1, -1)
 var hover_pos := Vector2(-100, -100)
 var font: Font
 var terrain: Array = []
@@ -35,9 +36,6 @@ func _ready() -> void:
 			for k in range(1, lp.size()):
 				if Geometry2D.get_closest_point_to_segment(p, lp[k - 1], lp[k]).distance_to(p) < 20:
 					blocked = true
-		for pad in battle.pads:
-			if p.distance_to(pad) < 19:
-				blocked = true
 		if not blocked:
 			terrain.append({"pos": p, "kind": rng.randi_range(0, 5), "scale": rng.randf_range(0.6, 1.8)})
 	# Retain static ground geometry instead of rebuilding it on every combat frame.
@@ -55,36 +53,39 @@ func _gui_input(event: InputEvent) -> void:
 	var mm := event as InputEventMouseMotion
 	if mm != null:
 		hover_pos = mm.position
-		hover_pad = pad_at(mm.position)
+		hover_cell = battle.placement_cell_at(mm.position)
 		return
 	var mb := event as InputEventMouseButton
 	if mb == null or not mb.pressed:
 		return
 	if mb.button_index == MOUSE_BUTTON_LEFT:
 		hover_pos = mb.position
-		var p := pad_at(mb.position)
-		if p >= 0:
-			var u = battle.pad_unit[p]
+		if placing != null:
+			cell_clicked.emit(battle.placement_cell_at(mb.position))
+		else:
+			var u = battle.unit_at(mb.position)
 			if u != null:
 				unit_clicked.emit(u)
 			else:
-				pad_clicked.emit(p)
-		else:
-			cancelled.emit()
+				cancelled.emit()
 		accept_event()
 	elif mb.button_index == MOUSE_BUTTON_RIGHT:
 		cancelled.emit()
 		accept_event()
 
 
-func pad_at(p: Vector2) -> int:
-	if battle == null:
-		return -1
-	for i in battle.pads.size():
-		var c: Vector2 = battle.pads[i]
-		if absf(p.x - c.x) <= 10.0 and absf(p.y - c.y) <= 10.0:
-			return i
-	return -1
+func _can_drop_data(at_position: Vector2, data: Variant) -> bool:
+	hover_pos = at_position
+	hover_cell = battle.placement_cell_at(at_position)
+	if not data is Dictionary or data.get("kind", "") != "creature":
+		return false
+	var uid := int(data.get("unit", -1))
+	return not battle.over and uid >= 0 and uid < battle.units.size() and not battle.units[uid].deployed \
+		and battle.can_deploy_at(hover_cell) and battle.charge >= battle.deploy_cost(battle.units[uid])
+
+
+func _drop_data(at_position: Vector2, data: Variant) -> void:
+	creature_dropped.emit(int(data["unit"]), battle.placement_cell_at(at_position))
 
 
 func _draw() -> void:
@@ -98,50 +99,33 @@ func _draw() -> void:
 	_draw_path_arrows(b, t)
 	_draw_core(b, t)
 
-	# Deployment sockets, with a lit collar and pad ID.
-	for i in b.pads.size():
-		var c: Vector2 = b.pads[i]
-		var available: bool = placing != null and b.can_deploy_on(i)
-		var col := Color("#52686a")
-		if available:
-			col = Color("#77d9c6") * (0.75 + 0.2 * sin(t * 4))
-		if i == hover_pad:
-			col = Color("#d8efd6")
-		draw_circle(c + Vector2(1, 4), 13, Color(0, 0, 0, 0.5))
-		draw_arc(c, 11, 0, TAU, 8, Color("#697278"), 2)
-		draw_arc(c + Vector2(0, 1), 12, 0, PI, 8, Color("#1c2832"), 2)
-		draw_rect(Rect2(c - Vector2(9, 8), Vector2(18, 17)), Color("#101d24"))
-		draw_rect(Rect2(c - Vector2(7, 6), Vector2(14, 13)), Color("#26383d"))
-		for side in [-1, 1]:
-			draw_line(c + Vector2(side * 9, -6), c + Vector2(side * 9, 6), col)
-			draw_line(c + Vector2(-6, side * 8), c + Vector2(6, side * 8), col)
-			for k in [-1, 1]:
-				draw_rect(Rect2(c + Vector2(side * 6, k * 5), Vector2.ONE), Color("#80918c"))
-		var vent := String(b.vents.get(i, ""))
-		if vent != "":
-			var vc := Game.type_color(vent)
-			var pulse := 0.5 + 0.5 * sin(t * 3.0 + i)
-			draw_circle(c, 13, Color(vc, 0.07 + 0.05 * pulse))
-			draw_arc(c, 12, 0, TAU, 16, Color(vc, 0.55 + 0.3 * pulse), 1.5)
-			for k in 4:
-				var a := k * TAU / 4.0 + t * 0.6
-				draw_line(c + Vector2.from_angle(a) * 12.0, c + Vector2.from_angle(a) * 15.0, Color(vc, 0.7), 1.0)
-			if b.pad_unit[i] == null:
-				_text(c + Vector2(-24, 28 if placing != null else 22), Game.type_name(vent).to_upper() + " VENT", 48, 5, vc, HORIZONTAL_ALIGNMENT_CENTER)
-		if b.pad_unit[i] == null:
-			draw_line(c - Vector2(3, 0), c + Vector2(3, 0), Color(col, 0.5))
-			draw_line(c - Vector2(0, 3), c + Vector2(0, 3), Color(col, 0.5))
-			if available:
-				draw_arc(c, 12, t, t + PI * 1.4, 24, Color(col, 0.5))
-				_text(c + Vector2(-10, 19), "%02d" % (i + 1), 20, 6, col, HORIZONTAL_ALIGNMENT_CENTER)
-
-	# Range previews
-	if placing != null and hover_pad >= 0 and b.can_deploy_on(hover_pad):
-		var pc: Vector2 = b.pads[hover_pad]
-		var prev_col := Game.type_color(placing.m["type"])
-		draw_circle(pc, b.stat_range(placing), Color(prev_col, 0.08))
-		draw_arc(pc, b.stat_range(placing), 0, TAU, 48, Color(prev_col, 0.6), 1.0)
-		_draw_unit_body(pc, placing, 0.5)
+	# The terrain stays open. A stronger grid appears only while choosing a position.
+	_draw_placement_grid(b)
+	if placing != null and Rect2(Vector2.ZERO, size).has_point(get_local_mouse_position()):
+		hover_pos = get_local_mouse_position()
+		hover_cell = b.placement_cell_at(hover_pos)
+		var pc: Vector2 = b.placement_position(hover_cell)
+		var reason: String = b.placement_error(hover_cell)
+		if reason == "" and b.charge < b.deploy_cost(placing):
+			reason = "Need %d Charge" % b.deploy_cost(placing)
+		var valid := reason == ""
+		var prev_col := Color("#a5e7c5") if valid else Color("#ed8d7c")
+		draw_circle(pc, b.stat_range(placing), Color(prev_col, 0.06))
+		draw_arc(pc, b.stat_range(placing), 0, TAU, 64, Color(prev_col, 0.5), 1.0)
+		var footprint := Rect2(Vector2(hover_cell) * b.TILE, Vector2(b.FOOTPRINT) * b.TILE)
+		draw_rect(footprint.grow(-1), Color(prev_col, 0.13))
+		draw_rect(footprint.grow(-1), Color(prev_col, 0.85), false, 1)
+		_draw_unit_body(pc, placing, 0.75 if valid else 0.35)
+		if not valid:
+			draw_line(pc + Vector2(-4, -4), pc + Vector2(4, 4), prev_col, 2)
+			draw_line(pc + Vector2(4, -4), pc + Vector2(-4, 4), prev_col, 2)
+		var hint := "RELEASE TO DEPLOY" if get_viewport().gui_is_dragging() else "CLICK TO DEPLOY"
+		if not valid:
+			hint = reason
+		var hint_width := minf(180, font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 7).x + 16)
+		var label_pos := Vector2(clampf(pc.x - hint_width / 2, 4, 476 - hint_width), clampf(pc.y + 32, 18, 310))
+		draw_rect(Rect2(label_pos + Vector2(0, -9), Vector2(hint_width, 14)), Color(0.02, 0.05, 0.07, 0.92))
+		_text(label_pos, hint, hint_width, 7, prev_col, HORIZONTAL_ALIGNMENT_CENTER)
 	if selected != null and selected.deployed:
 		var sc := Game.type_color(selected.m["type"])
 		draw_circle(selected.pos, b.stat_range(selected), Color(sc, 0.06))
@@ -221,7 +205,7 @@ func _draw() -> void:
 					draw_string_outline(font, tp, f.text, HORIZONTAL_ALIGNMENT_CENTER, wd, fs, 3, Color(0, 0, 0, 0.8 * a))
 				_text(tp, f.text, wd, fs, Color(f.color, a), HORIZONTAL_ALIGNMENT_CENTER)
 
-	# Lower map telemetry never intercepts pad clicks.
+	# Lower map telemetry never intercepts placement input.
 	draw_rect(Rect2(0, 326, 190, 14), Color(0.025, 0.06, 0.08, 0.88))
 	draw_rect(Rect2(370, 326, 110, 14), Color(0.025, 0.06, 0.08, 0.88))
 	_text(Vector2(8, 336), "%s // %s" % [b.run_id if b.run_id != "" else "SECTOR", String(b.stage["id"]).to_upper()], 88, 6, Color("#8ba7a5"))
@@ -235,6 +219,25 @@ func _draw() -> void:
 		draw_rect(Rect2(96 + i * pip, 334 - hgt, pip - 2.0, hgt), wc if not wv["boss"] else wc.lerp(Color("#ff6b6b"), 0.5))
 	_text(Vector2(370, 336), "%02d HOSTILES" % b.enemies.size(), 100, 6, Color("#8ba7a5"), HORIZONTAL_ALIGNMENT_RIGHT)
 	_draw_hover_info(b)
+
+
+func _draw_placement_grid(b) -> void:
+	var active := placing != null
+	var alpha := 0.14 if active else 0.035
+	var grid_color := Color(0.67, 0.83, 0.78, alpha)
+	for x in b.GRID_SIZE.x + 1:
+		draw_line(Vector2(x * b.TILE, 0), Vector2(x * b.TILE, b.GRID_SIZE.y * b.TILE), grid_color)
+	for y in b.GRID_SIZE.y + 1:
+		draw_line(Vector2(0, y * b.TILE), Vector2(b.GRID_SIZE.x * b.TILE, y * b.TILE), grid_color)
+	if not active:
+		return
+	for cell in b.blocked_cells:
+		draw_rect(Rect2(Vector2(cell) * b.TILE, Vector2.ONE * b.TILE).grow(-1), Color(0.8, 0.3, 0.23, 0.07))
+	for u in b.units:
+		if u.deployed:
+			var rect := Rect2(Vector2(u.cell) * b.TILE, Vector2(b.FOOTPRINT) * b.TILE).grow(-1)
+			draw_rect(rect, Color(0.96, 0.7, 0.35, 0.07))
+			draw_rect(rect, Color(0.96, 0.7, 0.35, 0.35), false)
 
 
 func _draw_ground(b, _t: float) -> void:

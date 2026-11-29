@@ -49,19 +49,6 @@ LEN = {"1b": (55, 75), "2b": (50, 66), "3": (44, 58), "3b": (40, 54)}
 HP = {"1b": 0.1, "2b": 1.4, "3": 1.55, "3b": 1.7}
 BOSS = {"2b": "titan", "3": "warden"}
 
-def counters(t):
-    return [k for k in types if t in types[k]['strong']]
-
-def vents_for(stage, rng, n):
-    pads = stage['pads']
-    rtype = regions[stage['region']]['type']
-    choices = [rtype, rng.choice(counters(rtype))] + [rng.choice(list(types))]
-    idx = list(range(min(len(pads), 6)))
-    rng.shuffle(idx)
-    out = []
-    for i, t in zip(idx[:n], choices[:n]):
-        out.append([i, t])
-    return out
 
 new = []
 for rid in ["n", "ne", "e", "se", "s", "sw", "w", "nw"]:
@@ -96,17 +83,16 @@ for rid in ["n", "ne", "e", "se", "s", "sw", "w", "nw"]:
         base = by_id[rid + "1"]["hp_mult"] if suf == "1b" else 0
         s = {"id": sid, "region": rid, "ring": RING[suf], "name": name, "waves": WAVES[suf],
              "hp_mult": round(base + HP[suf], 2) if suf == "1b" else HP[suf], "blurb": blurb, "log": log,
-             "path": paths[0], "pads": pads}
+             "path": paths[0]}
         if lanes:
             s["extra_paths"] = paths[1:]
         if suf in BOSS:
             s["boss"] = BOSS[suf]
         if suf == "3b":
             s["mastery"] = True
-        s["vents"] = vents_for(s, rng, 3 if lanes else 2)
         new.append(s)
 
-# Existing stages: unlock chain, vents, ring-2 HP (difficulty comes from stage settings and the region wave set).
+# Existing stages: unlock chain, ring-2 HP (difficulty comes from stage settings and the region wave set).
 order = {}
 for rid in regions:
     chain = [rid + "1", rid + "1b", rid + "2", rid + "2b", rid + "3", rid + "3b"]
@@ -115,9 +101,6 @@ for rid in regions:
 for s in d['stages']:
     if s['id'] == 'beacon':
         continue
-    rng = random.Random(s['id'] + "vents")
-    if 'vents' not in s:
-        s['vents'] = vents_for(s, rng, 2)
     if s['ring'] == 2:
         s['hp_mult'] = 1.3
 for s in d['stages'] + new:
@@ -127,12 +110,12 @@ for s in d['stages'] + new:
 ids = {s['id'] for s in d['stages']}
 d['stages'] = [s for s in d['stages'] if s['id'] != 'beacon'] + [s for s in new if s['id'] not in ids] + [s for s in d['stages'] if s['id'] == 'beacon']
 for s in new[:2] + new[2:4] + new[30:32]:
-    print("==", s['id'], s['name'], "len", path_len(s['path']), "lanes", 1 + len(s.get('extra_paths', [])), "vents", s['vents'])
-    print(render([s['path']] + s.get('extra_paths', []), s['pads'], s['vents']))
+    print("==", s['id'], s['name'], "len", path_len(s['path']), "lanes", 1 + len(s.get('extra_paths', [])))
+    print(render([s['path']] + s.get('extra_paths', [])))
 txt = json.dumps(d, indent=2)
 txt = re.sub(r'\[\s+(-?\d+),\s+(-?\d+)\s+\]', r'[\1, \2]', txt)
 txt = re.sub(r'\[\s+(\d+),\s+"(\w+)"\s+\]', r'[\1, "\2"]', txt)
-txt = re.sub(r'"(path|pads|vents)": \[\s+((?:\[[^\[\]]+\],?\s*)+)\]', lambda m: '"%s": [%s]' % (m.group(1), re.sub(r'\s+', ' ', m.group(2)).strip()), txt)
+txt = re.sub(r'"(path)": \[\s+((?:\[[^\[\]]+\],?\s*)+)\]', lambda m: '"%s": [%s]' % (m.group(1), re.sub(r'\s+', ' ', m.group(2)).strip()), txt)
 txt = re.sub(r'"extra_paths": \[\s+\[\s+((?:\[-?\d+, -?\d+\],?\s*)+)\]\s+\]', lambda m: '"extra_paths": [[%s]]' % re.sub(r'\s+', ' ', m.group(1)).strip(), txt)
 open(ROOT + '/data/stages.json', 'w').write(txt + "\n")
 print(len(d['stages']), "stages total")

@@ -21,6 +21,10 @@ const SCREENS := {
 }
 
 var current: Control = null
+var settings_layer: CanvasLayer
+var settings_panel: Control
+var sharing_check: CheckButton
+var settings_was_paused := false
 
 
 func _ready() -> void:
@@ -98,6 +102,7 @@ func _fit_window() -> void:
 
 
 func goto(screen: String, params: Dictionary = {}) -> void:
+	close_settings()
 	if current != null:
 		current.queue_free()
 	var s: Control = SCREENS[screen].new()
@@ -106,3 +111,62 @@ func goto(screen: String, params: Dictionary = {}) -> void:
 	s.set("params", params)
 	current = s
 	add_child(s)
+
+
+func settings_open() -> bool:
+	return is_instance_valid(settings_panel)
+
+
+func open_settings() -> void:
+	if settings_open():
+		return
+	if current.get("paused") != null:
+		settings_was_paused = bool(current.get("paused"))
+		current.set("paused", true)
+	settings_layer = CanvasLayer.new()
+	settings_layer.layer = 20
+	add_child(settings_layer)
+	settings_panel = Control.new()
+	settings_panel.theme = theme
+	settings_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	settings_layer.add_child(UI.place(settings_panel, 0, 0, 640, 360))
+	settings_panel.add_child(UI.place(UI.rect(Color(0.01, 0.025, 0.04, 0.82)), 0, 0, 640, 360))
+	settings_panel.add_child(UI.place(UI.panel(), 136, 83, 368, 194))
+	settings_panel.add_child(UI.place(UI.label("SETTINGS", 14, UI.TEXT), 152, 98, 300, 20))
+	UI.rule(settings_panel, 152, 126, 336, UI.ACCENT)
+	sharing_check = CheckButton.new()
+	sharing_check.text = "Share gameplay logs"
+	sharing_check.add_theme_font_size_override("font_size", 10)
+	settings_panel.add_child(UI.place(sharing_check, 150, 137, 338, 26))
+	var bridge: JavaScriptObject
+	if OS.has_feature("web"):
+		bridge = JavaScriptBridge.get_interface("VanillaKRunLogs")
+	var available := bridge != null and bool(bridge.available)
+	sharing_check.disabled = not available
+	sharing_check.button_pressed = available and bool(bridge.enabled)
+	if available:
+		sharing_check.toggled.connect(func(enabled: bool): bridge.setEnabled(enabled))
+	var desc := "Share stage, squad and action logs to help improve the game. Off clears queued uploads; received logs expire after 30 days. Enabling starts with your next stage."
+	if not OS.has_feature("web"):
+		desc = "Desktop gameplay logs stay on this device. Online sharing can be changed here when playing in a browser."
+	elif not available:
+		desc = "Online log sharing is unavailable in this session. Your game can continue as usual."
+	settings_panel.add_child(UI.place(UI.wrap_label(desc, 330, 8, UI.DIM), 154, 174, 330, 50))
+	settings_panel.add_child(UI.place(UI.button("Done", close_settings, 9), 406, 239, 82, 22))
+	sharing_check.grab_focus()
+
+
+func close_settings() -> void:
+	if not settings_open():
+		return
+	settings_layer.queue_free()
+	settings_panel = null
+	sharing_check = null
+	if is_instance_valid(current) and current.get("paused") != null:
+		current.set("paused", settings_was_paused)
+
+
+func _input(event: InputEvent) -> void:
+	if settings_open() and event.is_action_pressed("ui_cancel"):
+		close_settings()
+		get_viewport().set_input_as_handled()

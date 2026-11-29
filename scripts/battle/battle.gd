@@ -1,5 +1,5 @@
 extends RefCounted
-## One stage's simulation: path, pads, enemies, deployed creatures, Charge, waves, upgrades,
+## One stage's simulation: paths, placement grid, enemies, creatures, Charge, waves, upgrades,
 ## field draft and salvage. Pure logic, no rendering: map_view.gd draws it and stage_screen.gd drives it.
 ##
 ## Determinism: every random roll comes from `rng`, seeded per run, and the stage screen advances
@@ -26,6 +26,8 @@ const DrawnAnimation = preload("res://scripts/creature_animation.gd")
 const STEP := 1.0 / 60.0
 const TILE := 20.0
 const MAP_SIZE := Vector2(480, 340)
+const GRID_SIZE := Vector2i(24, 16) # Leave the bottom strip free for map telemetry.
+const FOOTPRINT := Vector2i(2, 2)
 const GOOD := Color("#7bd88f")
 const BAD := Color("#ff6b6b")
 const WARN := Color("#ffd166")
@@ -98,7 +100,7 @@ class Unit:
 	var start_level := 1
 	var live_xp := 0.0
 	var catchup := false
-	var pad := -1
+	var cell := Vector2i(-1, -1)
 	var pos := Vector2.ZERO
 	var deployed := false
 	var cooldown := 0.0
@@ -182,7 +184,6 @@ var tier := 0
 var mutator_ids: Array = []
 var rules := {}
 var enemy_mod := {"hp_mult": 1.0, "speed_mult": 1.0, "count_mult": 1.0, "armor_add": 0.0, "regen": 0.0}
-var vents := {}
 var reaction_counts := {}
 var lanes: Array = []
 var _in_reaction := false
@@ -200,8 +201,9 @@ var time := 0.0
 var path := PackedVector2Array()
 var path_cum: Array[float] = []
 var path_len := 0.0
-var pads: Array[Vector2] = []
-var pad_unit: Array = []
+var placement_cells: Array[Vector2i] = []
+var blocked_cells := {}
+var occupied_cells := {}
 
 var units: Array[Unit] = []
 var enemies: Array[Enemy] = []
@@ -303,11 +305,7 @@ func setup(stage_def: Dictionary, bench: Array, seed_value: int = 0, tier_overri
 	var share := float(econ["region_type_share"]) if region_type != "" else 0.0
 	share = float(rules.get("region_share", share)) if region_type != "" else 0.0
 	waves = WaveGen.generate(wave_cfg, rng, region_type if region_type != "" else String(Game.type_order[0]), share, lanes.size())
-	for p in stage["pads"]:
-		pads.append(cell_center(p))
-		pad_unit.append(null)
-	for v in stage.get("vents", []):
-		vents[int(v[0])] = String(v[1])
+	_build_placement_grid()
 
 	var level_sum := 0
 	for m in bench:
@@ -389,6 +387,54 @@ func cell_center(p) -> Vector2:
 	return Vector2(float(p[0]) * TILE + TILE / 2.0, float(p[1]) * TILE + TILE / 2.0)
 
 
+## Paths and the beacon block terrain; all other terrain can hold a creature.
+## Every creature occupies 2x2 cells, independent of its animated artwork or evolution.
+func _build_placement_grid() -> void:
+	for y in GRID_SIZE.y:
+		for x in GRID_SIZE.x:
+			var cell := Vector2i(x, y)
+			var center := cell_center([x, y])
+			var blocked := center.distance_to(path[path.size() - 1]) < 28.0
+			for lane in lanes:
+				var pts: PackedVector2Array = lane["pts"]
+				for i in range(1, pts.size()):
+					if Geometry2D.get_closest_point_to_segment(center, pts[i - 1], pts[i]).distance_to(center) < 15.0:
+						blocked = true
+			if blocked:
+				blocked_cells[cell] = true
+	for y in GRID_SIZE.y - FOOTPRINT.y + 1:
+		for x in GRID_SIZE.x - FOOTPRINT.x + 1:
+			var cell := Vector2i(x, y)
+			if placement_error(cell) == "":
+				placement_cells.append(cell)
+
+
+func placement_position(cell: Vector2i) -> Vector2:
+	return (Vector2(cell) + Vector2(FOOTPRINT) / 2.0) * TILE
+
+
+func placement_cell_at(pos: Vector2) -> Vector2i:
+	return Vector2i(roundi(pos.x / TILE), roundi(pos.y / TILE)) - FOOTPRINT / 2
+
+
+func placement_error(cell: Vector2i) -> String:
+	if cell.x < 0 or cell.y < 0 or cell.x + FOOTPRINT.x > GRID_SIZE.x or cell.y + FOOTPRINT.y > GRID_SIZE.y:
+		return "Keep the creature inside the map."
+	for y in FOOTPRINT.y:
+		for x in FOOTPRINT.x:
+			var tile := cell + Vector2i(x, y)
+			if blocked_cells.has(tile):
+				return "Keep paths and the beacon clear."
+			if occupied_cells.has(tile):
+				return "Leave room for the other creatures."
+	return ""
+
+
+func unit_at(pos: Vector2):
+	var cell := Vector2i(floori(pos.x / TILE), floori(pos.y / TILE))
+	return occupied_cells.get(cell)
+
+
 func pos_at(d: float, lane: int = 0) -> Vector2:
 	var pts: PackedVector2Array = lanes[lane]["pts"] if not lanes.is_empty() else path
 	var cum: Array = lanes[lane]["cum"] if not lanes.is_empty() else path_cum
@@ -434,7 +480,9 @@ func act(action: String, args: Dictionary = {}) -> bool:
 	var ok := false
 	match action:
 		"deploy":
-			ok = deploy(units[int(args["unit"])], int(args["pad"]))
+			var cell = args.get("cell", [])
+			if cell is Array and cell.size() == 2:
+				ok = deploy(units[int(args["unit"])], Vector2i(int(cell[0]), int(cell[1])))
 		"upgrade":
 			var u := units[int(args["unit"])]
 			var info := upgrade_info(u, int(args["path"]))
@@ -551,15 +599,6 @@ func _can_tune(u: Unit, key: String) -> bool:
 
 # --- Creature stats -----------------------------------------------------------
 
-## A creature on a vent of its own element gets a damage and range bonus.
-func on_vent(u: Unit) -> bool:
-	return u.deployed and String(vents.get(u.pad, "")) == u.cls
-
-
-func _vent_dmg(u: Unit) -> float:
-	return (1.0 + float(econ.get("vent_damage", 0.3))) if on_vent(u) else 1.0
-
-
 func type_mult_for(u: Unit, etype: String) -> float:
 	var m := Game.type_mult(u.cls, etype)
 	if m > 1.0:
@@ -638,10 +677,10 @@ func _level_mult(u: Unit) -> float:
 	return 1.0 + float(econ["level_damage"]) * Game.level_growth(u.level)
 
 
-## Everything that scales a creature's damage numbers (level, upgrades, cards, aura, vent, active).
+## Everything that scales a creature's damage numbers (level, upgrades, cards, aura, active).
 ## Effect damage (DoT, fields, fallout) is written at level 1 and scales by this too.
 func dmg_mult(u: Unit) -> float:
-	var m := _level_mult(u) * (1.0 + _mod(u, "damage")) * (1.0 + u.buff_dmg) * _vent_dmg(u)
+	var m := _level_mult(u) * (1.0 + _mod(u, "damage")) * (1.0 + u.buff_dmg)
 	if u.active_time > 0.0:
 		m *= 1.0 + float(u.buff.get("damage", 0.0))
 	return m
@@ -654,8 +693,6 @@ func stat_damage(u: Unit) -> float:
 func stat_range(u: Unit) -> float:
 	var r := float(u.cd["stats"]["range"]) * (1.0 + float(econ["level_range"]) * Game.level_growth(u.level)) \
 		* (1.0 + _mod(u, "range")) * (1.0 + u.buff_range)
-	if on_vent(u):
-		r *= 1.0 + float(econ.get("vent_range", 0.1))
 	if u.active_time > 0.0:
 		r *= 1.0 + float(u.buff.get("range", 0.0))
 	return r
@@ -741,15 +778,16 @@ func deploy_cost(u: Unit) -> int:
 	return roundi(base * (1.0 + float(econ["deploy_step"]) * deploys) * (1.0 - deploy_discount) * econ_f)
 
 
-func can_deploy_on(pad: int) -> bool:
-	return pad >= 0 and pad < pads.size() and pad_unit[pad] == null
+func can_deploy_at(cell: Vector2i) -> bool:
+	return placement_error(cell) == ""
 
 
-func deploy(u: Unit, pad: int) -> bool:
+func deploy(u: Unit, cell: Vector2i) -> bool:
 	if over or u.deployed:
 		return false
-	if not can_deploy_on(pad):
-		toast.emit("That pad is taken.", BAD)
+	var reason := placement_error(cell)
+	if reason != "":
+		toast.emit(reason, BAD)
 		return false
 	var cost := deploy_cost(u)
 	if charge < cost:
@@ -759,10 +797,12 @@ func deploy(u: Unit, pad: int) -> bool:
 	deploys += 1
 	deploy_discount = 0.0
 	u.deployed = true
-	u.pad = pad
-	u.pos = pads[pad]
+	u.cell = cell
+	u.pos = placement_position(cell)
 	u.cooldown = 0.3
-	pad_unit[pad] = u
+	for y in FOOTPRINT.y:
+		for x in FOOTPRINT.x:
+			occupied_cells[cell + Vector2i(x, y)] = u
 	_fx_ring(u.pos, 22.0, Game.type_color(u.cls), 0.4)
 	return true
 

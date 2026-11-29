@@ -54,12 +54,7 @@ func _rebuild() -> void:
 	if stage.get("boss_stage", false):
 		l2 = UI.rich("{wave} %d waves   {crown} elites every %dth   {skull} the %s guards the %s core   {salvage} mostly %s" % [int(wcfg["count"]), int(wcfg["elite_every"]), boss_name, Game.type_name(rtype), Game.type_name(rtype)], 8, UI.DIM)
 	add_child(UI.place(l2, 10, 55, 620, 12))
-	var cond := ""
-	var vent_types := []
-	for v in stage.get("vents", []):
-		vent_types.append("%s%s" % [UI.salvage_icon(String(v[1])), Game.type_name(String(v[1]))])
-	if not vent_types.is_empty():
-		cond += "Vents: " + " ".join(vent_types) + " (that element hits 30% harder on them)."
+	var cond := "Drag creatures onto open ground. Keep paths clear; creatures need their own space."
 	if stage.get("extra_paths", []).size() > 0:
 		cond += "   {wave} Two lanes."
 	for id in mutator_ids:

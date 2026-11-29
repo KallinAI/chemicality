@@ -1,7 +1,7 @@
 # VanillaK Games deployment
 
 The public homepage lives at **https://vanillak.games/**. The Godot game lives at
-**https://vanillak.games/towers/**. The source repository remains private.
+**https://vanillak.games/chemicality/**. Old `/towers` and `/towers/` links redirect here, preserving query strings. The source repository remains private.
 
 ## Build and deploy
 
@@ -43,7 +43,7 @@ when only the homepage changes. Godot shell or game changes require a full build
 
 - `web/index.html`, `style.css`, and the existing game artwork form the homepage.
 - The studio homepage uses the approved amber-K logo in `web/assets/brand/`.
-  Its cream, cocoa, and amber palette is separate from the Towers game's own UI.
+  Its cream, cocoa, and amber palette is separate from the Chemicality game's own UI.
   Homepage-only changes can use `--skip-export`; they do not require a game export.
 - `web/game-shell.html` is the full-page Godot loading screen. Godot substitutes
   its configuration during export; the build helper adds versioned asset paths.
@@ -55,10 +55,10 @@ when only the homepage changes. Godot shell or game changes require a full build
   two virtual game downloads. Both are ignored by Git.
 - `web/worker.mjs` serves the large game files; regular assets are served directly
   by Cloudflare without running the Worker.
-- Selective `assets.run_worker_first` routing must include `/towers/builds/*` as
-  well as `/api/*`. The virtual `.pck` and `.wasm` URLs need the Worker before
+- Selective `assets.run_worker_first` routing must include `/chemicality/builds/*`, the legacy
+  `/towers/builds/*`, the game redirect paths, and `/api/*`. The virtual `.pck` and `.wasm` URLs need the Worker before
   Static Assets can return a missing-file response.
-- `/api/towers/runs` accepts private playtest log uploads into D1. Browser retries,
+- `/api/chemicality/runs` (and the legacy `/api/towers/runs` alias) accepts private playtest log uploads into D1. Browser retries,
   retention, opt-out, and authenticated retrieval are documented in
   [PLAYTEST_LOGS.md](PLAYTEST_LOGS.md).
 - `web/redirect.mjs` sends `.com`, its `www` hostname, `www.vanillak.games`, and
@@ -136,3 +136,18 @@ browser and origin; they do not synchronize with native saves, other browsers, o
 devices. Clearing site data removes the browser save. The application adds no
 accounts or multiplayer services. Cloudflare's zone settings can add a separate
 analytics beacon to served HTML, independently of the site's source.
+
+## Chemicality rename compatibility
+
+The Godot project title, title screen, loading shell and homepage use Chemicality.
+The original desktop user directory is pinned explicitly, including the lowercase
+`godot` directory on Linux/BSD, so existing saves and run logs are still found.
+Web keeps the same origin, `/userfs` IndexedDB mount, and the lowercase legacy
+`godot/app_userdata/Towers` directory inside it. The existing localStorage
+sharing preference and queued-run keys remain unchanged.
+
+New builds and the sitemap use `/chemicality/`. The old game URLs redirect with
+query strings intact, and the Worker still accepts old upload URLs and serves
+previous immutable build/chunk URLs for already-open tabs. Export artifacts and
+the private database keep their existing internal names. The rename does not move
+the Git repository or replace its history.

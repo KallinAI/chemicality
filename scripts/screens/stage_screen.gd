@@ -28,6 +28,8 @@ var speed := 1
 var paused := false
 var selected = null
 var placing = null
+var dragging_unit = null
+var drag_preview: Control
 var finished := false
 var bot_enabled := false
 var replay_mode := false
@@ -40,6 +42,7 @@ var lbl_core: RichTextLabel
 var lbl_charge: RichTextLabel
 var speed_buttons: Array = []
 var pause_button: Button
+var settings_button: Button
 var squad: Array = [] # [{button, name, sub, status}]
 var info_root: Control
 var info_name: Label
@@ -95,7 +98,7 @@ func _ready() -> void:
 	if replay_mode:
 		_on_toast("REPLAY %s" % String(replay.get("run", "")), UI.WARN)
 	else:
-		_on_toast("Click a squad creature, then a glowing pad to deploy it. Hover one for details.", UI.DIM)
+		_on_toast("Drag a squad creature onto open ground. Keep paths clear and give creatures room.", UI.DIM)
 		_on_toast("Space: wave   Q: active   T: target   D: draft   1-%d: squad   F: speed   P: pause" % mini(battle.units.size(), 9), UI.DIM)
 		for id in battle.mutator_ids:
 			var m := Game.mutator(String(id))
@@ -131,6 +134,9 @@ func _build() -> void:
 	pause_button = UI.rich_button("{pause}", _toggle_pause, 8)
 	pause_button.toggle_mode = true
 	add_child(UI.place(pause_button, 520, 2, 22, 16))
+	settings_button = UI.button("...", func(): main.open_settings(), 9)
+	settings_button.tooltip_text = "Settings / gameplay log sharing"
+	add_child(UI.place(settings_button, 546, 2, 22, 16))
 	add_child(UI.place(UI.rich_button("{flag} Retreat", _retreat, 8), 572, 2, 64, 16))
 
 	# Map
@@ -138,7 +144,8 @@ func _build() -> void:
 	map.battle = battle
 	UI.place(map, 0, TOP_H, 480, 340)
 	add_child(map)
-	map.pad_clicked.connect(_on_pad_clicked)
+	map.cell_clicked.connect(_on_cell_clicked)
+	map.creature_dropped.connect(_on_creature_dropped)
 	map.unit_clicked.connect(_on_unit_clicked)
 	map.cancelled.connect(_cancel)
 
@@ -158,7 +165,7 @@ func _build() -> void:
 	# Sidebar
 	add_child(UI.place(UI.rect(UI.PANEL), SIDE_X, TOP_H, 160, 340))
 	add_child(UI.place(UI.rect(UI.BORDER), SIDE_X, TOP_H, 1, 340))
-	add_child(UI.place(UI.label("01 / DEPLOYMENT", 7, UI.ACCENT), SIDE_X + 6, TOP_H + 2, 140, 10))
+	add_child(UI.place(UI.label("01 / DRAG TO DEPLOY", 7, UI.ACCENT), SIDE_X + 6, TOP_H + 2, 140, 10))
 	for i in battle.units.size():
 		_make_squad_entry(i)
 
@@ -242,6 +249,7 @@ func _make_squad_entry(i: int) -> void:
 	var col := Game.type_color(u.cls)
 	var b := UI.button("", _on_squad_pressed.bind(i), 8)
 	b.toggle_mode = true
+	b.set_drag_forwarding(_get_squad_drag.bind(i), Callable(), Callable())
 	var row := _squad_row()
 	add_child(UI.place(b, SIDE_X + 4, TOP_H + 13 + i * row, 152, row - 2))
 	var compact := row < 26.0
@@ -261,6 +269,31 @@ func _make_squad_entry(i: int) -> void:
 	b.mouse_entered.connect(_show_card.bind(u, TOP_H + 13 + i * row))
 	b.mouse_exited.connect(_hide_card)
 	squad.append({"button": b, "name": nm, "sub": sub, "status": status, "portrait": portrait})
+
+
+func _get_squad_drag(_at_position: Vector2, i: int) -> Variant:
+	var u = battle.units[i]
+	if not _can_act() or u.deployed:
+		return null
+	dragging_unit = u
+	placing = u
+	selected = u
+	map.placing = u
+	_set_draft_hidden(true)
+	_hide_card()
+	drag_preview = UI.portrait(String(u.model_id), 32, u.level)
+	drag_preview.position = Vector2(-16, -16)
+	squad[i]["button"].set_drag_preview(drag_preview)
+	return {"kind": "creature", "unit": u.uid}
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_DRAG_END and dragging_unit != null:
+		if not get_viewport().gui_is_drag_successful():
+			selected = null
+		placing = null
+		dragging_unit = null
+		drag_preview = null
 
 
 ## Hovering a squad row shows who the creature is: species, element and its matchups, stats, active.
@@ -379,6 +412,8 @@ func _process(delta: float) -> void:
 			accum = 0.0
 	map.selected = selected
 	map.placing = placing
+	if is_instance_valid(drag_preview):
+		drag_preview.visible = not Rect2(map.global_position, map.size).has_point(get_global_mouse_position())
 	map.queue_redraw()
 	_refresh()
 	_age_toasts(delta)
@@ -451,7 +486,7 @@ func _refresh_info() -> void:
 	if not deployed:
 		var cost: int = battle.deploy_cost(u)
 		var txt := "%s\nIn reserve. Deploy cost %d Charge. " % [String(u.cd.get("desc", "")), cost]
-		txt += "Click a glowing pad on the map." if u == placing else "Click this creature in the squad list to place it."
+		txt += "Choose open ground on the grid. Paths and other creatures block placement." if u == placing else "Drag this creature from the squad onto the map."
 		UI.set_text(reserve_hint, txt)
 		return
 
@@ -590,7 +625,7 @@ func _refresh_wave_button() -> void:
 # --- Actions ----------------------------------------------------------------
 
 func _can_act() -> bool:
-	return not finished and not replay_mode
+	return not finished and not replay_mode and not main.settings_open()
 
 
 func _on_squad_pressed(i: int) -> void:
@@ -609,15 +644,22 @@ func _on_squad_pressed(i: int) -> void:
 		_set_draft_hidden(true)
 
 
-func _on_pad_clicked(p: int) -> void:
+func _on_cell_clicked(cell: Vector2i) -> void:
 	if not _can_act():
 		return
 	if placing != null:
-		if battle.act("deploy", {"unit": placing.uid, "pad": p}):
+		if battle.act("deploy", {"unit": placing.uid, "cell": [cell.x, cell.y]}):
 			selected = placing
 			placing = null
 	else:
 		selected = null
+
+
+func _on_creature_dropped(uid: int, cell: Vector2i) -> void:
+	if not _can_act() or dragging_unit == null or dragging_unit.uid != uid:
+		return
+	placing = dragging_unit
+	_on_cell_clicked(cell)
 
 
 func _on_unit_clicked(u) -> void:
@@ -628,6 +670,8 @@ func _on_unit_clicked(u) -> void:
 
 
 func _cancel() -> void:
+	if get_viewport().gui_is_dragging():
+		get_viewport().gui_cancel_drag()
 	placing = null
 	selected = null
 
@@ -689,6 +733,8 @@ func _retreat() -> void:
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if main.settings_open():
+		return
 	var k := event as InputEventKey
 	if k == null or not k.pressed or k.echo:
 		return

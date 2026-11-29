@@ -31,10 +31,10 @@ func _menu() -> void:
 	var badge := UI.label("A SIGNAL FROM THE WRECKAGE", 7, UI.ACCENT)
 	badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(UI.place(badge, 160, 67, 320, 12))
-	var title := UI.outlined(UI.label("TOWERS", 48, UI.TEXT), 2)
+	var title := UI.outlined(UI.label("CHEMICALITY", 48, UI.TEXT), 2)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(UI.place(title, 0, 72, 640, 60))
-	var sub := UI.outlined(UI.label("Raise your creatures. Hold the line. Find a way home.", 9, UI.TEXT), 2)
+	var sub := UI.outlined(UI.label("Strange creatures. Eight cores. One way home.", 9, UI.TEXT), 2)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(UI.place(sub, 0, 132, 640, 14))
 	# Type color strip
@@ -48,6 +48,8 @@ func _menu() -> void:
 		add_child(UI.place(UI.button(wipe_text, _new_game_pressed, 9), 260, y, 120, 20))
 	else:
 		add_child(UI.place(UI.primary(UI.button("NEW GAME", _intro, 10)), 260, y, 120, 24))
+		y += 30
+	add_child(UI.place(UI.button("Settings", func(): main.open_settings(), 9), 260, y + 24, 120, 20))
 	var foot := UI.outlined(UI.label("EIGHT FRONTIERS    /    EIGHT ELEMENTS    /    ONE WAY HOME", 7, UI.TEXT), 2)
 	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(UI.place(foot, 0, 340, 640, 10))

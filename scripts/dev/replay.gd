@@ -58,7 +58,7 @@ static func load_run(path: String) -> Dictionary:
 	for l in lines:
 		if l.get("ev", "") == "action":
 			var args := {}
-			for k in ["unit", "pad", "path", "stat", "mode", "index"]:
+			for k in ["unit", "cell", "path", "stat", "mode", "index"]:
 				if l.has(k):
 					args[k] = l[k]
 			actions.append({"tick": int(l["tick"]), "action": l["action"], "args": args})

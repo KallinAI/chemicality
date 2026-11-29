@@ -2,9 +2,11 @@ extends Node
 ## Scripted UI playtest: drives the real screens with synthetic mouse clicks and key presses,
 ## checks that each action had its effect, and saves screenshots. Run (windowed, needs a GPU):
 ##   godot --path . --fixed-fps 30 -- --playtest=/tmp/towers_shots
+## Add --placement-only to stop after Settings and drag/drop checks.
 ## Uses an in-memory save and user://runs_dev; never touches the real save or run logs.
 ##
-## Covers: new game, hub, squad picker (conditions, reactions), deploying, the squad details card, waves, early calls, speed,
+## Covers: persistent Settings, grid drag-and-drop (valid/blocked/overlapping/cancelled/unaffordable),
+## new game, hub, squad picker (conditions, reactions), deploying, the squad details card, waves, early calls, speed,
 ## actives, targeting, upgrade paths, the field draft (buy, reroll, hide/show, closes when a wave
 ## starts), reactions, results + salvage, guaranteed stage discovery, keeping / declining the find and replaying its stage
 ## (level 1, joins the squad), the field guide and its EVOLUTIONS viewer, retreat, a full squad (compact layouts, last hotkey), and replaying
@@ -33,6 +35,9 @@ func _run() -> void:
 	# Title -> intro
 	check(_screen() == "title", "boots to title")
 	await shot("title")
+	await click(Vector2(320, 244))
+	check(main.settings_open(), "Settings is reachable from the title after loading")
+	await key(KEY_ESCAPE)
 	# Real new games roll random starters (checked in the unit suite); this run uses the fixed trio
 	# from machines.json so its first stage plays out the same every time.
 	Game.starter_rules = {}
@@ -89,17 +94,62 @@ func _run() -> void:
 	check(b.charge >= b.deploy_cost(b.units[0]), "stage opens with enough Charge for one deploy")
 	check(st.preview_label.get_parsed_text().contains("NEXT"), "next-wave preview shows (%s)" % st.preview_label.get_parsed_text().strip_edges())
 
-	# Deploy via hotkey + pad click, with a hover screenshot of the placement preview.
+	# Settings remain available after loading and pause combat while the player changes them.
+	await click(st.settings_button.global_position + st.settings_button.size / 2.0)
+	check(main.settings_open() and st.paused and main.sharing_check != null, "in-game Settings exposes log sharing and pauses the stage")
+	var held_tick: int = b.tick
+	await frames(5)
+	check(b.tick == held_tick, "Settings holds the simulation still")
+	await shot("settings")
+	await key(KEY_SPACE)
+	check(b.wave_idx == 0, "gameplay hotkeys cannot act behind Settings")
+	await key(KEY_ESCAPE)
+	check(not main.settings_open() and not st.paused, "closing Settings restores the previous pause state")
+	await key(KEY_P)
+	await click(st.settings_button.global_position + st.settings_button.size / 2.0)
+	await key(KEY_ESCAPE)
+	check(st.paused, "Settings preserves an already paused game")
+	await key(KEY_P)
+
+	# Real mouse drag from a reserve card. Invalid drops must never charge or deploy.
 	var first := _best_reserve(b)
-	await key(KEY_1 + first)
-	check(st.placing == b.units[first], "hotkey selects reserve creature for placing")
-	var pad := Bot.best_pad(b, b.units[first])
-	await hover(_pad_screen(b, pad))
-	await shot("placing")
+	var cell := Bot.best_cell(b, b.units[first])
+	var row_start: Vector2 = st.squad[first]["button"].global_position + Vector2(70, 8)
 	var charge_before: int = b.charge
-	await click(_pad_screen(b, pad))
-	check(b.units[first].deployed, "clicking a pad deploys")
-	check(b.charge < charge_before, "deploy spends Charge")
+	await drag_start(row_start, b.path[1] + Vector2(0, 20))
+	check(get_viewport().gui_is_dragging() and st.placing == b.units[first], "dragging a reserve card starts creature placement")
+	await shot("blocked_path")
+	await drag_end(b.path[1] + Vector2(0, 20))
+	check(not b.units[first].deployed and b.charge == charge_before and st.placing == null, "dropping on a path cancels without spending Charge")
+	await drag_start(row_start, Vector2(565, 280))
+	await drag_end(Vector2(565, 280))
+	check(not b.units[first].deployed and b.charge == charge_before, "dropping outside the map leaves the creature in reserve")
+	await drag_start(row_start, _cell_screen(b, cell))
+	await key(KEY_ESCAPE)
+	check(not get_viewport().gui_is_dragging() and st.placing == null and b.charge == charge_before, "Escape cancels a drag without deploying")
+	await drag_end(_cell_screen(b, cell))
+	await drag_start(row_start, _cell_screen(b, cell) + Vector2(3, 2))
+	await shot("placing")
+	var cost: int = b.deploy_cost(b.units[first])
+	await drag_end(_cell_screen(b, cell) + Vector2(3, 2))
+	check(b.units[first].deployed and b.units[first].cell == cell, "dropping on open ground deploys at the snapped grid position")
+	check(b.charge == charge_before - cost, "drag deployment spends its cost exactly once")
+	var second := _best_reserve(b)
+	charge_before = b.charge
+	var other_row: Vector2 = st.squad[second]["button"].global_position + Vector2(70, 8)
+	await drag_start(other_row, _cell_screen(b, cell) + Vector2(20, 0))
+	await shot("blocked_creature")
+	await drag_end(_cell_screen(b, cell) + Vector2(20, 0))
+	check(not b.units[second].deployed and b.charge == charge_before, "partially overlapping drops leave both creatures and Charge unchanged")
+	var open_cell := Bot.best_cell(b, b.units[second])
+	await drag_start(other_row, _cell_screen(b, open_cell))
+	await drag_end(_cell_screen(b, open_cell))
+	check(not b.units[second].deployed and b.charge == charge_before, "unaffordable drops leave the creature in reserve without spending")
+	await shot("deployed_grid")
+	if "--placement-only" in OS.get_cmdline_user_args():
+		print("PLACEMENT TEST: %d passed, %d failed" % [passes, fails])
+		get_tree().quit(1 if fails > 0 else 0)
+		return
 
 	# Hovering a squad row shows the creature's details card (species, element, matchups, stats, active).
 	var row: Button = st.squad[first]["button"]
@@ -144,9 +194,9 @@ func _run() -> void:
 		var r := _best_reserve(b)
 		if r >= 0 and b.charge >= b.deploy_cost(b.units[r]):
 			await key(KEY_1 + r)
-			var p := Bot.best_pad(b, b.units[r])
-			if p >= 0:
-				await click(_pad_screen(b, p))
+			var p := Bot.best_cell(b, b.units[r])
+			if p.x >= 0:
+				await click(_cell_screen(b, p))
 				check(b.units[r].deployed, "deploy %s mid-stage" % b.units[r].m["name"])
 		var reserve: int = b.deploy_cost(b.units[r]) if r >= 0 else 0
 		# Field draft: open it if hidden, reroll once, then buy the first affordable card.
@@ -434,8 +484,8 @@ func _stage_node(id: String) -> Vector2:
 	return main.current._node_pos(Game.region_index(String(s["region"])), int(s["ring"]), 1 if id.ends_with("b") else 0)
 
 
-func _pad_screen(b, pad: int) -> Vector2:
-	return b.pads[pad] + Vector2(0, 20)
+func _cell_screen(b, cell: Vector2i) -> Vector2:
+	return b.placement_position(cell) + Vector2(0, 20)
 
 
 func _best_reserve(b) -> int:
@@ -473,11 +523,46 @@ func wait_for_screen(name: String, max_frames: int) -> void:
 
 
 func hover(pos: Vector2) -> void:
+	get_viewport().warp_mouse(pos)
 	var mm := InputEventMouseMotion.new()
 	mm.position = pos
 	mm.global_position = pos
 	get_viewport().push_input(mm, true)
 	await frames(2)
+
+
+func drag_start(from: Vector2, to: Vector2) -> void:
+	await hover(from)
+	var down := InputEventMouseButton.new()
+	down.button_index = MOUSE_BUTTON_LEFT
+	down.button_mask = MOUSE_BUTTON_MASK_LEFT
+	down.pressed = true
+	down.position = from
+	down.global_position = from
+	get_viewport().push_input(down, true)
+	await frames(2)
+	var last := from
+	for i in 8:
+		var next := from.lerp(to, float(i + 1) / 8.0)
+		get_viewport().warp_mouse(next)
+		var mm := InputEventMouseMotion.new()
+		mm.position = next
+		mm.global_position = next
+		mm.relative = next - last
+		mm.button_mask = MOUSE_BUTTON_MASK_LEFT
+		get_viewport().push_input(mm, true)
+		last = next
+		await frames(2)
+
+
+func drag_end(at: Vector2) -> void:
+	var up := InputEventMouseButton.new()
+	up.button_index = MOUSE_BUTTON_LEFT
+	up.position = at
+	up.global_position = at
+	up.pressed = false
+	get_viewport().push_input(up, true)
+	await frames(3)
 
 
 func click(pos: Vector2) -> void:

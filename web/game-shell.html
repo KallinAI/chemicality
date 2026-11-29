@@ -4,28 +4,29 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#0c191f">
-  <title>Towers — VanillaK Games</title>
-  <meta name="description" content="Build a squad of elemental creatures and defend your way across a strange world. Play Towers by VanillaK Games.">
+  <title>Chemicality — VanillaK Games</title>
+  <meta name="description" content="Build a squad of elemental creatures and defend your way across a strange world. Play Chemicality by VanillaK Games.">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="canonical" href="https://vanillak.games/towers/">
+  <link rel="canonical" href="https://vanillak.games/chemicality/">
   <style>
-    :root{color-scheme:dark;font-family:Arial,Helvetica,sans-serif;color:#eef0dc;background:#0c191f}*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}#canvas{display:block;width:100%;height:100%;outline:none;touch-action:none}#loading{position:fixed;inset:0;overflow:auto;display:flex;align-items:center;justify-content:center;padding:30px;background:linear-gradient(#07151dc9,#07151dee),url('/assets/towers-world.png') center/cover}#panel{width:min(470px,100%);text-align:center;padding:32px 24px}.label{font-size:.875rem;letter-spacing:.18em;color:#a5dec2}h1{font-size:clamp(3.8rem,14vw,6rem);font-family:Impact,'Arial Narrow',Arial,sans-serif;margin:12px 0 20px;letter-spacing:.04em}#message{line-height:1.6;font-size:1rem}progress{display:block;width:100%;height:7px;margin:24px 0;accent-color:#a5dec2}#detail{font-size:.875rem;color:#acbfb9;line-height:1.7}#links{margin-top:28px;display:flex;justify-content:center;gap:24px}a,button{font:inherit;color:#a5dec2;background:transparent;border:0;text-underline-offset:4px;cursor:pointer}button{text-decoration:underline}a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #ecdf83;outline-offset:4px}details{margin-top:26px;color:#becfc5;font-size:.875rem;line-height:1.8}summary{cursor:pointer}details p{text-align:left}#retry{display:none}noscript{position:fixed;inset:0;padding:3rem;background:#0c191f;font-size:1.25rem}#error{color:#f6c4a0;white-space:pre-wrap;overflow-wrap:anywhere}
+    :root{color-scheme:dark;font-family:Arial,Helvetica,sans-serif;color:#eef0dc;background:#0c191f}*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}#canvas{display:block;width:100%;height:100%;outline:none;touch-action:none}#loading{position:fixed;inset:0;overflow:auto;display:flex;align-items:center;justify-content:center;padding:30px;background:linear-gradient(#07151dc9,#07151dee),url('/assets/chemicality-world.png') center/cover}#panel{width:min(650px,100%);text-align:center;padding:32px 24px}.label{font-size:.875rem;letter-spacing:.18em;color:#a5dec2}h1{font-size:clamp(2.1rem,8vw,5.2rem);font-family:Impact,'Arial Narrow',Arial,sans-serif;margin:12px 0 20px;letter-spacing:.04em}.game-tagline{font-size:.9375rem;color:#becfc5;line-height:1.6;margin:-8px 0 24px}#message{line-height:1.6;font-size:1rem}progress{display:block;width:100%;height:7px;margin:24px 0;accent-color:#a5dec2}#detail{font-size:.875rem;color:#acbfb9;line-height:1.7}#links{margin-top:28px;display:flex;justify-content:center;gap:24px}a,button{font:inherit;color:#a5dec2;background:transparent;border:0;text-underline-offset:4px;cursor:pointer}button{text-decoration:underline}a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #ecdf83;outline-offset:4px}details{margin-top:26px;color:#becfc5;font-size:.875rem;line-height:1.8}summary{cursor:pointer}details p{text-align:left}#retry{display:none}noscript{position:fixed;inset:0;padding:3rem;background:#0c191f;font-size:1.25rem}#error{color:#f6c4a0;white-space:pre-wrap;overflow-wrap:anywhere}
   </style>
   $GODOT_HEAD_INCLUDE
 </head>
 <body>
-  <canvas id="canvas" tabindex="0" aria-label="Towers game">Your browser needs canvas support to play Towers.</canvas>
-  <section id="loading" aria-label="Loading Towers"><div id="panel">
-    <p class="label">VANILLAK GAMES PRESENTS</p><h1>TOWERS</h1>
+  <canvas id="canvas" tabindex="0" aria-label="Chemicality game">Your browser needs canvas support to play Chemicality.</canvas>
+  <section id="loading" aria-label="Loading Chemicality"><div id="panel">
+    <p class="label">VANILLAK GAMES PRESENTS</p><h1>CHEMICALITY</h1>
+    <p class="game-tagline">Strange creatures. Eight cores. One way home.</p>
     <p id="message" role="status">Preparing your world…</p>
     <progress id="progress" aria-label="Game download progress"></progress>
     <p id="detail">The first visit downloads the game and its creature artwork.<br>Your progress will be saved in this browser.</p>
     <p id="error" role="alert"></p>
-    <details><summary>How to play</summary><p>Click a squad creature, then a glowing pad to deploy it.<br>Space: next wave · Q: selected creature’s ability<br>F: game speed · P: pause · Esc: cancel selection<br>A keyboard and mouse give you the best experience.</p></details>
-    <label style="display:block;margin-top:20px;font-size:.875rem;color:#acbfb9;line-height:1.6"><input id="share-runs" type="checkbox"> Share gameplay logs to help improve Towers.</label>
+    <details><summary>How to play</summary><p>Drag a squad creature onto open ground. Paths and other creatures block placement.<br>Space: next wave · Q: selected creature’s ability<br>F: game speed · P: pause · Esc: cancel selection<br>A keyboard and mouse give you the best experience.</p></details>
+    <label style="display:block;margin-top:20px;font-size:.875rem;color:#acbfb9;line-height:1.6"><input id="share-runs" type="checkbox"> Share gameplay logs to help improve Chemicality.<br>You can change this anytime in the game’s Settings.</label>
     <div id="links"><a href="/">Back to VanillaK</a><button id="retry" type="button">Try again</button></div>
   </div></section>
-  <noscript>Enable JavaScript to play Towers. <a href="/">Back to VanillaK</a></noscript>
+  <noscript>Enable JavaScript to play Chemicality. <a href="/">Back to VanillaK</a></noscript>
   <script id="godot-config" type="application/json">$GODOT_CONFIG</script>
   <script src="$GODOT_URL"></script>
   <script type="module">
@@ -44,7 +45,15 @@
       });
       logsAvailable = true;
     } catch { /* The game can still start if the logging asset is unavailable. */ }
-    window.VanillaKRunLogs = logs;
+    window.VanillaKRunLogs = {
+      available: logsAvailable,
+      get enabled() { return logs.enabled; },
+      record: line => logs.record(line),
+      setEnabled(value) {
+        logs.setEnabled(value);
+        shareRuns.checked = logs.enabled;
+      },
+    };
     const shareRuns = document.getElementById('share-runs');
     shareRuns.checked = logs.enabled;
     shareRuns.disabled = !logsAvailable;

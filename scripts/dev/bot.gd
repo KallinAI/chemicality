@@ -9,7 +9,7 @@ const RARITY_RANK := {"common": 1, "rare": 2, "epic": 3}
 static func step(b) -> void:
 	if b.over:
 		return
-	# Deploy the reserve creature with the most damage here (type matchup x rough DPS), on the pad
+	# Deploy the reserve creature with the most damage here (type matchup x rough DPS), on open ground
 	# covering the most path. Support creatures wait until 2 are out.
 	var deployed_n := 0
 	for u in b.units:
@@ -27,9 +27,9 @@ static func step(b) -> void:
 				best_score = score
 				next = u
 	if next != null and b.charge >= b.deploy_cost(next):
-		var pad := best_pad(b, next)
-		if pad >= 0:
-			b.act("deploy", {"unit": next.uid, "pad": pad})
+		var cell := best_cell(b, next)
+		if cell.x >= 0:
+			b.act("deploy", {"unit": next.uid, "cell": [cell.x, cell.y]})
 	var all_out: bool = next == null
 	var reserve: int = 0 if next == null else b.deploy_cost(next)
 
@@ -50,7 +50,7 @@ static func step(b) -> void:
 		if u.deployed and u.active_cd <= 0.0 and b.charge >= b.active_cost(u) + reserve:
 			if _enemies_in_range(b, u) >= 2:
 				b.act("active", {"unit": u.uid})
-	# Upgrades: each machine pushes one path to tier 4 (path = uid % 2), then the other to tier 2.
+	# Upgrades: each creature pushes one path to tier 4 (path = uid % 2), then the other to tier 2.
 	# Cheapest affordable upgrade first, keeping Charge for the next deploy.
 	var best_u = null
 	var best_p := -1
@@ -87,26 +87,28 @@ static func _dps(b, u) -> float:
 	return b.stat_damage(u) * b.stat_rate(u) * n
 
 
-## The free pad covering the most path (every lane), with a bonus for a vent of the machine's element.
-static func best_pad(b, u) -> int:
-	var r: float = b.stat_range(u)
-	var best := -1
-	var best_score := -1.0
-	for i in b.pads.size():
-		if not b.can_deploy_on(i):
+## Open ground covering the most path across every lane. Sample lanes once per search.
+static func best_cell(b, u) -> Vector2i:
+	var radius_squared: float = b.stat_range(u) * b.stat_range(u)
+	var samples: Array[Vector2] = []
+	for lane in b.lanes.size():
+		var d := 0.0
+		while d < b.lane_len(lane):
+			samples.append(b.pos_at(d, lane))
+			d += 4.0
+	var best := Vector2i(-1, -1)
+	var best_score := -1
+	for cell in b.placement_cells:
+		if not b.can_deploy_at(cell):
 			continue
-		var score := 0.0
-		for lane in b.lanes.size():
-			var d := 0.0
-			while d < b.lane_len(lane):
-				if b.pos_at(d, lane).distance_to(b.pads[i]) <= r:
-					score += 1.0
-				d += 4.0
-		if String(b.vents.get(i, "")) == u.cls:
-			score *= 1.3
+		var score := 0
+		var pos: Vector2 = b.placement_position(cell)
+		for sample in samples:
+			if sample.distance_squared_to(pos) <= radius_squared:
+				score += 1
 		if score > best_score:
 			best_score = score
-			best = i
+			best = cell
 	return best
 
 

@@ -111,13 +111,12 @@ def pads_for(paths, count=12, rng_r=70):
         if len(picked)>=count: break
     return [list(p) for p in picked]
 
-def render(paths, pads, vents):
+def render(paths):
     g=[['.' for _ in range(W)] for _ in range(H)]
     for k,p in enumerate(paths):
         pts=[center(c) for c in p]
         for y in range(H):
             for x in range(W):
                 if min(seg_dist(center((x,y)),a,b) for a,b in zip(pts,pts[1:]))<11 and g[y][x]=='.': g[y][x]='#' if k==0 else '='
-    for i,(x,y) in enumerate(pads): g[y][x]='V' if any(v[0]==i for v in vents) else 'P'
     ex,ey=paths[0][-1]; g[ey][ex]='C'
     return "\n".join("".join(r) for r in g)

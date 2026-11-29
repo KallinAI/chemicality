@@ -2,6 +2,7 @@ extends Control
 ## Records the actual creature renderer and combat simulation in four close-up panels.
 ## godot --path . --fixed-fps 30 -- --creature-showcase=/tmp/creature_movie
 
+const Bot = preload("res://scripts/dev/bot.gd")
 const Battle = preload("res://scripts/battle/battle.gd")
 const Art = preload("res://scripts/art.gd")
 const FX = preload("res://scripts/creature_fx.gd")
@@ -28,7 +29,7 @@ func _ready() -> void:
 		b.setup(Game.stage_by_id("nw1"), Game.bench_machines(), 131)
 		b.charge = 100000
 		var u = b.units[0]
-		b.deploy(u, 0)
+		b.deploy(u, Bot.best_cell(b, u))
 		u.pos = Vector2(75 + (i % 2) * 320, 118 + (i / 2) * 158)
 		u.cooldown = i * 0.08
 		b.lanes[0] = {"pts": PackedVector2Array([u.pos + Vector2(43, -10), u.pos + Vector2(83, -10)]), "cum": [0.0, 40.0], "len": 40.0}

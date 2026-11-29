@@ -81,7 +81,7 @@ export function createRunLogClient({build, storage = null, enabled = true,
       const revision = entry.revision;
       const body = JSON.stringify({schema: 1, id: entry.id, build: entry.build, log: entry.log, truncated: entry.truncated});
       try {
-        const response = await send("/api/towers/runs", {
+        const response = await send("/api/chemicality/runs", {
           method: "POST", mode: "same-origin", credentials: "omit",
           headers: {"Content-Type": "application/json"}, body,
           keepalive: Boolean(keepalive && encoder.encode(body).byteLength < 60000),

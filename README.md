@@ -1,6 +1,8 @@
-# Towers (v0.4)
+# Chemicality (v0.5)
 
-A tower defense game about named, persistent elemental creatures from the periodic table. Element
+Strange creatures. Eight cores. One way home.
+
+A creature defense game about named, persistent elemental companions from the periodic table. Element
 classes react with each other, and the campaign covers 49 stages around a crash site.
 
 **v0.4: 32 unique elemental companions.** Every species has its own stats, attack, active,
@@ -21,7 +23,7 @@ and [environment artwork](assets/art/README.md) document the built-in generation
 
 ## Play
 
-Browser: **https://vanillak.games/towers/**. The studio homepage is
+Browser: **https://vanillak.games/chemicality/** (old `/towers/` links redirect here). The studio homepage is
 **https://vanillak.games/**. See [web deployment](docs/WEB_DEPLOYMENT.md) for builds,
 Cloudflare setup, and browser save behavior.
 
@@ -36,7 +38,9 @@ The window opens at the largest integer multiple of 640x360 that fits your scree
 
 | Input | Action |
 | --- | --- |
-| Click a squad creature (or `1`-`8`), then a glowing pad | Deploy it |
+| Drag a reserve creature onto open ground | Snap to the grid and deploy it |
+| Click a squad creature (or `1`-`8`), then open ground | Deploy without dragging |
+| Settings (title menu or in-stage `...`) | Change online gameplay log sharing; pauses the stage |
 | Click a deployed creature | Select it: range, stats, upgrade paths, targeting, active |
 | `Space` | Start the next wave, or call it early for bonus Charge (this closes an open draft) |
 | `Q` | Fire the selected creature's active ability |
@@ -50,7 +54,7 @@ The window opens at the largest integer multiple of 640x360 that fits your scree
 ## How it plays
 
 - **8 classes, unique creatures.** Each element group is a class. The class sets the element, type chart, reactions,
-  vents and salvage. Each creature in it has its own attack, active and upgrades. Examples from the roster:
+  and salvage. Each creature in it has its own attack, active and upgrades. Examples from the roster:
   - **Alkali:** Cinderkit, Brineback, Kettlehorn, and Sunbelly mix rapid sparks, salt artillery, close defense, and solar clusters.
   - **Transition:** armor-stripping Lodestone, chaining Coppercoil, elite hunter Anvilwing, and gold-gathering Auricrow.
   - **Halogen (F, Cl, Br, I):** acid.
@@ -73,7 +77,7 @@ The window opens at the largest integer multiple of 640x360 that fits your scree
 - **Field draft.** After every 3rd cleared wave (`draft_every`), 4 cards in their class's color, only ones that apply to
   your squad and none you've already seen this stage. Cards last the rest of the stage. Buy any number with Charge (each
   costs 15% more than the last), or reroll. The draft closes when the next wave starts. 48 cards in `cards.json`.
-- **Element vents.** Some pads glow with an element. A creature of that element on a vent deals +30% damage and has more range.
+- **Open grid placement.** Drag reserve creatures onto any open ground on the 20 px grid. Each creature occupies a 2×2 footprint. Paths, the beacon and occupied footprints block placement. Invalid drops cost nothing. Vents and their bonuses have been removed.
 - **Conditions.** Each run rolls weather-like modifiers (Acid Rain, Ion Storm, Swarm, Volatile Air and more). Harder wave
   sets roll more of them. The squad screen shows them before you launch.
 - **Stage difficulty.** Enemy health, traits, waves and Charge scaling come from the stage and its region's wave set.
@@ -129,7 +133,7 @@ Balance lives in `data/*.json`, with no code changes needed:
 
 | File | Contents |
 | --- | --- |
-| `economy.json` | Charge, squad size, deploy costs and economy scaling, wave set per region (`tier_waves`), XP curve and level scaling, crits, cards, vents, mastery |
+| `economy.json` | Charge, squad size, deploy costs and economy scaling, wave set per region (`tier_waves`), XP curve and level scaling, crits, cards, mastery |
 | `creatures/*.json` | One file per creature: stats, attack, active, passives, upgrade paths, look ([guide](docs/CREATURES.md)) |
 | `machines.json` | The starting creatures for a new game |
 | `upgrades.json` | Upgrade tier costs and the one-capstone rule |
@@ -138,7 +142,7 @@ Balance lives in `data/*.json`, with no code changes needed:
 | `cards.json` | Field draft cards |
 | `enemies.json` | Enemy kinds (bosses: Titan, Warden, Behemoth, Colossus) and traits |
 | `waves.json` | Wave sets for rings 1-3 and the finale, each with its `ring` and `hp_scale` |
-| `stages.json` | Regions and all 49 stages: guaranteed creature rewards (`creature`), paths, lanes, pads, vents, unlock chain, boss, HP |
+| `stages.json` | Regions and all 49 stages: guaranteed creature rewards (`creature`), paths, lanes, unlock chain, boss, HP |
 | `types.json` | The element chart |
 
 ## Tests

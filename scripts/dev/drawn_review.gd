@@ -1,4 +1,6 @@
 extends Control
+
+const Bot = preload("res://scripts/dev/bot.gd")
 ## Actual combat renderer, four forms. Add --review-class=alkali for a full family.
 ## godot --path . --fixed-fps 30 -- --drawn-review=/tmp/towers_drawn_review
 
@@ -45,7 +47,7 @@ func _ready() -> void:
 		b.setup(Game.stage_by_id("nw1"), Game.bench_machines(), 8192)
 		b.charge = 100000
 		var u = b.units[0]
-		b.deploy(u, 0)
+		b.deploy(u, Bot.best_cell(b, u))
 		var origin := Vector2((i % 2) * PANEL.x, 48 + (i / 2) * PANEL.y)
 		u.pos = origin + Vector2(119, 170)
 		u.visual_scale = 4.1 if id in ["Ar", "Br"] else 4.8

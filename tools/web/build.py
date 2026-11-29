@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export Towers and assemble the Cloudflare site. No credentials required."""
+"""Export Chemicality and assemble the Cloudflare site. No credentials required."""
 import argparse
 import gzip
 import hashlib
@@ -91,20 +91,20 @@ def build(skip_export=False):
         shutil.copyfile(WEB / name, SITE / name)
     if (WEB / "assets").exists():
         shutil.copytree(WEB / "assets", SITE / "assets", dirs_exist_ok=True)
-    shutil.copyfile(ROOT / "assets/art/title-creatures-v1.png", SITE / "assets/towers-world.png")
+    shutil.copyfile(ROOT / "assets/art/title-creatures-v1.png", SITE / "assets/chemicality-world.png")
     shutil.copyfile(ROOT / "docs/previews/command-center/command-center.png", SITE / "assets/command-center.png")
     for creature_id in ["Na", "Cu", "Ne"]:
         creature = json.loads((ROOT / f"data/creatures/{creature_id}.json").read_text())
         shutil.copyfile(ROOT / "assets/art" / creature["animation"]["atlas"], SITE / f"assets/{creature_id}.png")
     (SITE / "robots.txt").write_text("User-agent: *\nAllow: /\nSitemap: https://vanillak.games/sitemap.xml\n")
-    (SITE / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://vanillak.games/</loc></url><url><loc>https://vanillak.games/towers/</loc></url></urlset>\n')
+    (SITE / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://vanillak.games/</loc></url><url><loc>https://vanillak.games/chemicality/</loc></url></urlset>\n')
 
     files = sorted(p for p in GAME.iterdir() if p.suffix in [".js", ".pck", ".wasm"])
     digest = hashlib.sha256(html.encode())
     for path in files:
         digest.update(path.read_bytes())
     build_id = digest.hexdigest()[:16]
-    prefix = f"/towers/builds/{build_id}"
+    prefix = f"/chemicality/builds/{build_id}"
     build_dir = SITE / prefix.lstrip("/")
     build_dir.mkdir(parents=True, exist_ok=True)
     chunks_dir = SITE / "towers/chunks"
@@ -139,12 +139,14 @@ def build(skip_export=False):
                            for path in files if path.suffix in [".wasm", ".pck"]}
     html = html[:config_match.start(2)] + json.dumps(config) + html[config_match.end(2):]
     html = html.replace('src="index.js"', f'src="builds/{build_id}/index.js"')
-    (SITE / "towers/index.html").write_text(html)
+    (SITE / "chemicality/index.html").write_text(html)
+    # The old HTML is replaced by a redirect; retain immutable assets for open tabs.
+    (SITE / "towers/index.html").unlink(missing_ok=True)
 
     oversized = [str(p.relative_to(SITE)) for p in SITE.rglob("*") if p.is_file() and p.stat().st_size > 25 * 1024 * 1024]
     if oversized:
         raise SystemExit("Assets exceed Cloudflare's limit: " + ", ".join(oversized))
-    print(f"Built VanillaK Games + Towers ({build_id}) in {SITE}")
+    print(f"Built VanillaK Games + Chemicality ({build_id}) in {SITE}")
 
 
 if __name__ == "__main__":

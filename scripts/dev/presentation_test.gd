@@ -57,7 +57,7 @@ func run() -> void:
 			var b = st.battle
 			b.charge = 100000
 			var u = b.units[0]
-			b.deploy(u, 4)
+			b.deploy(u, Bot.best_cell(b, u))
 			u.cooldown = 0
 			st.selected = u
 			var nearest := 0.0

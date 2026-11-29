@@ -1,8 +1,9 @@
 # Online playtest logs
 
-Browser runs upload to `POST https://vanillak.games/api/towers/runs`, which writes
+Chemicality browser runs upload to `POST https://vanillak.games/api/chemicality/runs`, which writes
 to the private `towers-playtests` Cloudflare D1 database in the personal VanillaK
-account. There is no public read endpoint. The Cloudflare API token never reaches
+account. The previous `/api/towers/runs` endpoint remains an alias for open tabs.
+There is no public read endpoint. The Cloudflare API token never reaches
 the browser, the exported game, or Git.
 
 The existing desktop JSONL logs remain local. Automated tests and replays never
@@ -24,7 +25,10 @@ upload runs. Only normal browser gameplay uses the uploader.
 - A run is limited to 512 KiB. Oversized runs are marked truncated, never presented
   as complete replays. Duplicate or older checkpoints cannot replace a finished
   run. Different tabs and repeated local `R-0001` IDs have different upload UUIDs.
-- The loading screen has a remembered “Share gameplay logs” checkbox. Browser
+- The remembered “Share gameplay logs” switch is always accessible in Settings,
+  from the title menu or the in-stage `...` button. Opening Settings pauses the
+  stage and restores its previous pause state when closed. The loading screen
+  also has the same preference. Browser
   Global Privacy Control / Do Not Track disable collection by default. Opting out
   clears pending uploads; it does not remove logs that were already received.
 - A daily scheduled job deletes logs more than 30 days after their first upload.

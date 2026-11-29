@@ -75,12 +75,13 @@ func _suite_unit() -> void:
 	_check_drawn_animation()
 	_check_building_blocks()
 	_check_reactions()
-	_check_vents_lanes_conditions()
+	_check_grid_lanes_conditions()
 	_check_upgrades()
 	_check_draft_timing()
 	_check_unlocks_and_discoveries()
 	_check_starters()
 	_check_replay()
+	_check_save_location()
 	_check_save_roundtrip()
 	_check_missing_creature()
 	_check_migration()
@@ -241,7 +242,7 @@ func _solo_battle(id: String):
 	var b = Battle.new()
 	b.setup(Game.stage_by_id("nw1"), Game.bench_machines(), 777)
 	b.charge = 100000
-	b.act("deploy", {"unit": 0, "pad": Bot.best_pad(b, b.units[0])})
+	b.act("deploy", {"unit": 0, "cell": _cell_args(Bot.best_cell(b, b.units[0]))})
 	return b
 
 
@@ -333,9 +334,9 @@ func _check_reactions() -> void:
 	b.setup(Game.stage_by_id("nw1"), Game.bench_machines(), 777)
 	b.charge = 100000
 	# Sodium and Chlorine covering the same stretch should set off Salt Bursts.
-	var na_pad: int = Bot.best_pad(b, b.units[0])
-	b.act("deploy", {"unit": 0, "pad": na_pad})
-	b.act("deploy", {"unit": 2, "pad": _pad_near(b, b.pads[na_pad])})
+	var na_cell: Vector2i = Bot.best_cell(b, b.units[0])
+	b.act("deploy", {"unit": 0, "cell": _cell_args(na_cell)})
+	b.act("deploy", {"unit": 2, "cell": _cell_args(_cell_near(b, b.placement_position(na_cell)))})
 	var t := 0
 	while not b.over and b.wave_idx < 4 and t < 60000:
 		if b.can_call_wave():
@@ -351,25 +352,51 @@ func _check_reactions() -> void:
 	_check(classes.size() == 8, "every class takes part in at least one reaction")
 
 
-func _check_vents_lanes_conditions() -> void:
+func _check_grid_lanes_conditions() -> void:
 	Game.new_game(["A", "B", "C"])
 	var st := Game.stage_by_id("nw1")
 	var b = Battle.new()
 	b.setup(st, Game.bench_machines(), 99)
-	var vent_pad := -1
-	for v in st["vents"]:
-		if String(v[1]) == "alkali":
-			vent_pad = int(v[0])
-	if vent_pad < 0:
-		vent_pad = int(st["vents"][0][0])
-		st["vents"][0][1] = "alkali"
-		b = Battle.new()
-		b.setup(st, Game.bench_machines(), 99)
 	b.charge = 100000
 	var u = b.units[0]
 	var before: float = b.stat_damage(u)
-	b.act("deploy", {"unit": 0, "pad": vent_pad})
-	_check(b.on_vent(u) and b.stat_damage(u) > before * 1.2, "a creature on its element's vent hits harder")
+	var range_before: float = b.stat_range(u)
+	var cell: Vector2i = Bot.best_cell(b, u)
+	var charge_before: int = b.charge
+	var cost: int = b.deploy_cost(u)
+	_check(b.act("deploy", {"unit": 0, "cell": _cell_args(cell)}) and u.pos == b.placement_position(cell)
+		and b.charge == charge_before - cost, "grid deployment snaps to a footprint and spends Charge once")
+	_check(is_equal_approx(b.stat_damage(u), before) and is_equal_approx(b.stat_range(u), range_before), "terrain no longer grants vent damage or range bonuses")
+	var rejected := true
+	charge_before = b.charge
+	for overlap in [cell, cell + Vector2i(1, 0), cell + Vector2i(0, 1), cell + Vector2i(1, 1)]:
+		rejected = rejected and not b.act("deploy", {"unit": 1, "cell": _cell_args(overlap)})
+	for outside in [Vector2i(-1, 0), Vector2i(23, 4), Vector2i(4, 15), Vector2i(100, 100)]:
+		rejected = rejected and not b.act("deploy", {"unit": 1, "cell": _cell_args(outside)})
+	var road: Vector2i = b.blocked_cells.keys()[0]
+	rejected = rejected and not b.act("deploy", {"unit": 1, "cell": _cell_args(road)})
+	_check(rejected and b.charge == charge_before and not b.units[1].deployed and b.occupied_cells.size() == 4,
+		"overlapping, path and out-of-bounds placements never spend Charge or occupy cells")
+	var next: Vector2i = _cell_near(b, u.pos)
+	_check(b.act("deploy", {"unit": 1, "cell": _cell_args(next)}) and b.occupied_cells.size() == 8,
+		"neighboring creatures have separate footprints")
+	var insufficient = Battle.new()
+	insufficient.setup(st, Game.bench_machines(), 99)
+	insufficient.charge = 0
+	_check(not insufficient.deploy(insufficient.units[0], cell) and insufficient.occupied_cells.is_empty(), "unaffordable drops leave the creature in reserve")
+	var all_maps := true
+	var full_bench := Game.bench_machines().duplicate(true)
+	while full_bench.size() < Game.bench_size():
+		full_bench.append(Game.make_machine("Na", "Grid tester"))
+	for stage in Game.stages:
+		var grid = Battle.new()
+		grid.setup(stage, full_bench, 99)
+		grid.charge = 1000000
+		all_maps = all_maps and grid.placement_cells.size() > 20
+		for creature in grid.units:
+			var spot: Vector2i = Bot.best_cell(grid, creature)
+			all_maps = all_maps and spot.x >= 0 and grid.deploy(creature, spot)
+	_check(all_maps, "all 49 maps offer open ground and can fit a full squad of eight")
 
 	var lanes_stage := Game.stage_by_id("n3")
 	var b2 = Battle.new()
@@ -408,7 +435,7 @@ func _check_upgrades() -> void:
 	b.setup(Game.stage_by_id("nw1"), Game.bench_machines())
 	b.charge = 100000
 	var u = b.units[0]
-	b.act("deploy", {"unit": 0, "pad": 0})
+	b.act("deploy", {"unit": 0, "cell": _cell_args(Bot.best_cell(b, u))})
 	for i in 3:
 		b.act("upgrade", {"unit": 0, "path": 0})
 	for i in 3:
@@ -417,7 +444,7 @@ func _check_upgrades() -> void:
 	b.act("upgrade", {"unit": 0, "path": 0})
 	_check(ok_cross and u.tiers[0] == 4 and u.tiers[1] == 2 and not b.upgrade_info(u, 1)["can"], "upgrade paths: one path to tier 4, the other capped at 2 (%s)" % str(u.tiers))
 	var dmg_before: float = b.stat_damage(b.units[1])
-	b.act("deploy", {"unit": 1, "pad": 3})
+	b.act("deploy", {"unit": 1, "cell": _cell_args(Bot.best_cell(b, b.units[1]))})
 	b.act("upgrade", {"unit": 1, "path": 0})
 	_check(b.stat_damage(b.units[1]) > dmg_before or b.upgrade_tiers(b.units[1]) == 1, "an upgrade is bought and applied")
 	var spent: int = int(b.ledger_out.get("upgrade", 0))
@@ -435,7 +462,7 @@ func _check_draft_timing() -> void:
 	b.setup(Game.stage_by_id("nw1"), Game.bench_machines())
 	b.charge = 100000
 	for i in 3:
-		b.act("deploy", {"unit": i, "pad": Bot.best_pad(b, b.units[i])})
+		b.act("deploy", {"unit": i, "cell": _cell_args(Bot.best_cell(b, b.units[i]))})
 	var offered_mid_wave := false
 	var early_draft := false
 	var t := 0
@@ -647,6 +674,16 @@ func _check_replay() -> void:
 		print("      expected %s\n      replayed %s" % [JSON.stringify(r["expected"]), JSON.stringify(r["actual"])])
 
 
+func _check_save_location() -> void:
+	# A branding change must still open the previous desktop/browser save directory.
+	var legacy_dir := "godot/app_userdata/Towers" if OS.has_feature("web") or OS.has_feature("linuxbsd") else "Godot/app_userdata/Towers"
+	var root := "/userfs" if OS.has_feature("web") else OS.get_data_dir()
+	_check(ProjectSettings.globalize_path("user://save.json") == root.path_join(legacy_dir).path_join("save.json"),
+		"Chemicality still uses the original Towers save location")
+	_check(ProjectSettings.get_setting("application/config/custom_user_dir_name.web") == "godot/app_userdata/Towers",
+		"browser saves retain the case-sensitive legacy user directory")
+
+
 func _check_save_roundtrip() -> void:
 	Game.new_game(["A", "B", "C"])
 	Game.save["points"]["noble"] = 42
@@ -792,8 +829,8 @@ func _machine_scenario(model_id: String, path: int) -> Dictionary:
 	b.setup(Game.stage_by_id("nw1"), Game.bench_machines(), 4242)
 	b.charge = 100000
 	var u = b.units[0]
-	b.act("deploy", {"unit": 0, "pad": Bot.best_pad(b, u)})
-	b.act("deploy", {"unit": 1, "pad": _pad_near(b, u.pos)})
+	b.act("deploy", {"unit": 0, "cell": _cell_args(Bot.best_cell(b, u))})
+	b.act("deploy", {"unit": 1, "cell": _cell_args(_cell_near(b, u.pos))})
 	var capstone: String = b.upgrade_paths(u)[path]["tiers"][3]["name"]
 	for i in 4:
 		b.act("upgrade", {"unit": 0, "path": path})
@@ -825,13 +862,18 @@ func _approaching(b, u) -> bool:
 	return false
 
 
-func _pad_near(b, pos: Vector2) -> int:
-	var best := -1
+func _cell_args(cell: Vector2i) -> Array:
+	return [cell.x, cell.y]
+
+
+func _cell_near(b, pos: Vector2) -> Vector2i:
+	var best := Vector2i(-1, -1)
 	var bd := INF
-	for i in b.pads.size():
-		if b.can_deploy_on(i) and b.pads[i].distance_to(pos) < bd:
-			bd = b.pads[i].distance_to(pos)
-			best = i
+	for cell in b.placement_cells:
+		var distance: float = b.placement_position(cell).distance_to(pos)
+		if b.can_deploy_at(cell) and distance < bd:
+			bd = distance
+			best = cell
 	return best
 
 

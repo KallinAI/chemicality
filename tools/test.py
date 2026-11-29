@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the Towers test suites, only as much as the change needs. Progress prints live.
+"""Run the Chemicality test suites, only as much as the change needs. Progress prints live.
 
   python3 tools/test.py                  # quick: suites affected by files changed since the last passing run
   python3 tools/test.py unit creatures   # specific suites

@@ -53,8 +53,6 @@
   "multi_kill_min": 3,
   "card_cost_step": 0.15,
   "xp_growth": 1.008,
-  "vent_damage": 0.3,
-  "vent_range": 0.1,
   "mastery_damage": 0.1,
   "bounty_scaling": 0.6,
   "start_charge_bonus": 15

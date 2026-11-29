@@ -10,8 +10,13 @@ config_version=5
 
 [application]
 
-config/name="Towers"
-config/description="Illustrated tower defense with unique, persistent elemental creatures."
+config/name="Chemicality"
+config/description="Strange creatures. Eight cores. One way home."
+; Keep the original save/log directory when the displayed game name changes.
+config/use_custom_user_dir=true
+config/custom_user_dir_name="Godot/app_userdata/Towers"
+config/custom_user_dir_name.linuxbsd="godot/app_userdata/Towers"
+config/custom_user_dir_name.web="godot/app_userdata/Towers"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://icon.svg"

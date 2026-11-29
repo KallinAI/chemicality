@@ -32,7 +32,7 @@ test("uploads periodic snapshots and a finished run with one stable anonymous ru
   await client.flush({keepalive: true});
   assert.equal(calls.length, 2);
   assert.equal(calls[0].payload.id, calls[1].payload.id);
-  assert.equal(calls[1].url, "/api/towers/runs");
+  assert.equal(calls[1].url, "/api/chemicality/runs");
   assert.equal(calls[1].options.credentials, "omit");
   assert.equal(calls[1].options.keepalive, true);
   assert.equal(calls[1].payload.log.split("\n").filter(Boolean).length, 3);
@@ -115,4 +115,29 @@ test("invalid local input and permanent server rejection cannot create retry loo
   await client.flush();
   assert.equal(values.has(queueKey), false);
   assert.equal(timers.size, 0);
+});
+
+
+test("an in-game opt-out is remembered after reloading, and opt-in starts with the next stage", async t => {
+  const first = setup(t);
+  first.record(start);
+  first.record(action);
+  first.client.setEnabled(false);
+  assert.equal(first.values.get("vanillak.towers.share-runs.v1"), "off");
+  assert.equal(first.values.has(queueKey), false);
+  first.client.dispose();
+  const reloaded = setup(t, {storage: first.storage});
+  assert.equal(reloaded.client.enabled, false);
+  reloaded.record(start);
+  await reloaded.client.flush();
+  assert.equal(reloaded.calls.length, 0);
+  reloaded.client.setEnabled(true);
+  reloaded.record(action);
+  await reloaded.client.flush();
+  assert.equal(reloaded.calls.length, 0);
+  reloaded.record(start);
+  reloaded.record(end);
+  await reloaded.client.flush();
+  assert.equal(reloaded.calls.length, 1);
+  assert.equal(first.values.get("vanillak.towers.share-runs.v1"), "on");
 });

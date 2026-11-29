@@ -41,7 +41,7 @@ export async function instantiateVerifiedWasm({response, url, size, digest, impo
     try {
       if (attempt) {
         onRetry();
-        const retryUrl = new URL(url, globalThis.location?.href || "https://vanillak.games/towers/");
+        const retryUrl = new URL(url, globalThis.location?.href || "https://vanillak.games/chemicality/");
         retryUrl.searchParams.set("retry", crypto.randomUUID());
         response = await retryFetch(retryUrl.href, {cache: "reload", signal: AbortSignal.timeout(timeoutMs)});
       }

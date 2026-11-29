@@ -32,7 +32,6 @@ The **class** (`"class"`) sets the element and everything elemental:
 - its color
 - the type chart (who it is strong or weak against)
 - elemental reactions with other classes
-- which vents boost it
 - its usual region; the actual discovery stage is assigned in `stages.json`
 - mastery (+10% damage after the region's Behemoth)
 - which class cards the field draft offers
@@ -91,10 +90,9 @@ Scaling outside your numbers:
 - Levels add damage and range with diminishing returns: +21% damage at Lv 2, +60% at Lv 25, +76% at Lv 50,
   +87% at Lv 75. Range grows +7% by Lv 25 and +11% by Lv 75. `level_damage`, `level_range` and `level_curve` in
   `economy.json` set this.
-- A vent of the creature's class adds +30% damage and +10% range.
 - Mastery adds +10% damage.
 - Every effect that deals damage (DoT, fields, fallout, bursts) scales with the creature's whole
-  damage multiplier: level, upgrades, cards, auras, vents and buffs.
+  damage multiplier: level, upgrades, cards, auras and buffs.
 
 For calibration, base enemy HP (before wave growth, stage and wave-set multipliers): crawler 30,
 skitter 18 (fast), brute 95 (armor 3), titan 900 (a boss). Armor removes 10% of hit damage per point (max 70%). It doesn't
