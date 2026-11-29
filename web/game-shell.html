@@ -29,6 +29,7 @@
   <script id="godot-config" type="application/json">$GODOT_CONFIG</script>
   <script src="$GODOT_URL"></script>
   <script type="module">
+    import {startVerifiedGame} from '/assets/wasm-loader.mjs';
     const config = JSON.parse(document.getElementById('godot-config').textContent);
     let logStorage = null;
     try { logStorage = localStorage; } catch { /* Storage may be blocked. */ }
@@ -69,7 +70,9 @@
     if (missing.length) {
       failed('This browser is missing: ' + missing.join(', '));
     } else {
-      engine.startGame({onProgress(current, total) {
+      startVerifiedGame(engine, config, {onRetry() {
+        message.textContent = 'Retrying the game engine download…';
+      }, onProgress(current, total) {
         if (current > 0 && total > 0) {
           progress.value = current;
           progress.max = total;

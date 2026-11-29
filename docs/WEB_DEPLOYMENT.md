@@ -124,6 +124,13 @@ Verify live downloads after deployment by decompressing the HTTP responses once
 and comparing their hashes to the corresponding local `.pck` and `.wasm`. A
 successful page request alone does not verify the game downloads.
 
+The browser buffers the complete WebAssembly engine and checks its decoded size
+and SHA-256 against the exported `fileHashes` before compilation. A partial or
+corrupt response receives one fresh download attempt. The Godot module factory
+uses buffered instantiation and propagates initialization failures to the loading
+screen instead of leaving its promise pending. Check actual browser startup as
+well as file hashes; the shell adapter targets the pinned Godot 4.7.2 export API.
+
 Progress uses Godot's browser `user://` storage (IndexedDB). Saves belong to that
 browser and origin; they do not synchronize with native saves, other browsers, or
 devices. Clearing site data removes the browser save. The application adds no

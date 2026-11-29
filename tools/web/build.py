@@ -135,6 +135,8 @@ def build(skip_export=False):
     config["executable"] = "builds/" + build_id + "/index"
     config["mainPack"] = config["executable"] + ".pck"
     config["fileSizes"] = {"builds/" + build_id + "/" + key: value for key, value in config["fileSizes"].items()}
+    config["fileHashes"] = {"builds/" + build_id + "/" + path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+                           for path in files if path.suffix in [".wasm", ".pck"]}
     html = html[:config_match.start(2)] + json.dumps(config) + html[config_match.end(2):]
     html = html.replace('src="index.js"', f'src="builds/{build_id}/index.js"')
     (SITE / "towers/index.html").write_text(html)
