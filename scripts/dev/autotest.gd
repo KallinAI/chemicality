@@ -1,0 +1,1084 @@
+extends Node
+## Headless test suites. Usually run through tools/test.py, which picks suites from what changed
+## and runs balance stages in parallel. Direct use:
+##   godot --headless --path . -- --autotest --test=unit,creatures
+##   godot --headless --path . -- --autotest --test=creatures --creature=K
+##   godot --headless --path . -- --autotest --test=balance --stage=n2 --runs=8 --squad=Na:6,Cu:5,Cl:6
+##   godot --headless --path . -- --autotest --test=campaign
+##   godot --headless --path . -- --autotest --test=campaign --econ=bench_size:6   (override economy.json numbers)
+##
+## Suites (each prints its own time):
+##   unit      Creature data validation, every attack building block (synthetic test creatures),
+##             upgrades, draft timing, unlocks, discoveries, replay determinism, saves, migration,
+##             defeat. A few seconds.
+##   creatures Every creature, each capstone path, plus its active, in a short fight. Seconds.
+##             ("machines" still works as a name for it.)
+##   balance   The bot plays full stages (--stage=, --ring=, --runs=, --squad=, --tier=). Slow per stage.
+##   campaign  The bot plays the whole campaign, recruiting as it goes. Slowest.
+## Never writes the real save; logs go to user://runs_dev.
+
+const Battle = preload("res://scripts/battle/battle.gd")
+const Bot = preload("res://scripts/dev/bot.gd")
+const RunLog = preload("res://scripts/battle/run_log.gd")
+const Replay = preload("res://scripts/dev/replay.gd")
+const Schema = preload("res://scripts/creature_schema.gd")
+const Evolution = preload("res://scripts/evolution.gd")
+const Motion = preload("res://scripts/creature_motion.gd")
+const DrawnAnimation = preload("res://scripts/creature_animation.gd")
+
+const DEFAULT_SUITES := ["unit", "creatures"]
+const RUNS := 5
+const MAX_TICKS := 400000
+
+var fails := 0
+var opts := {}
+
+
+func _ready() -> void:
+	Game.persist = false
+	var suites: Array = DEFAULT_SUITES.duplicate()
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--test="):
+			suites = Array(a.trim_prefix("--test=").split(","))
+		elif a.begins_with("--") and a.contains("="):
+			opts[a.trim_prefix("--").get_slice("=", 0)] = a.get_slice("=", 1)
+	# --econ=bench_size:6,deploy_step:0.4 overrides economy.json numbers for this run (balance experiments).
+	for pair in String(opts.get("econ", "")).split(",", false):
+		var key := pair.get_slice(":", 0)
+		_check(Game.econ.has(key), "--econ: economy.json has '%s'" % key)
+		Game.econ[key] = float(pair.get_slice(":", 1))
+		print("economy override: %s = %s" % [key, Game.econ[key]])
+	for suite in suites:
+		var t0 := Time.get_ticks_msec()
+		print("\n=== %s ===" % suite)
+		match suite:
+			"unit":
+				_suite_unit()
+			"creatures", "machines":
+				_suite_creatures()
+			"balance":
+				_suite_balance()
+			"campaign":
+				_suite_campaign()
+			_:
+				_check(false, "unknown suite '%s'" % suite)
+		print("--- %s took %.1fs" % [suite, (Time.get_ticks_msec() - t0) / 1000.0])
+	print("\nAUTOTEST DONE (%d check failures)" % fails)
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+# --- unit -------------------------------------------------------------------
+
+func _suite_unit() -> void:
+	_check_creature_data()
+	_check_creature_presentation()
+	_check_drawn_animation()
+	_check_building_blocks()
+	_check_reactions()
+	_check_vents_lanes_conditions()
+	_check_upgrades()
+	_check_draft_timing()
+	_check_unlocks_and_discoveries()
+	_check_starters()
+	_check_replay()
+	_check_save_roundtrip()
+	_check_missing_creature()
+	_check_migration()
+	_check_discovery_migration()
+	_check_defeat()
+
+
+## Every creature file in data/creatures parses and validates, and the validator catches mistakes.
+func _check_creature_data() -> void:
+	for e in Game.creature_errors:
+		print("    " + String(e))
+	_check(Game.creature_errors.is_empty(), "all %d creature files are valid (%d problems)" % [Game.models.size(), Game.creature_errors.size()])
+	var bad := {"id": "bad", "class": "plasma", "name": "x", "rarity": "common", "desc": "", "stats": {"damage": "lots"},
+		"attack": {"delivery": "laser", "effects": [{"type": "splash", "radius": 10, "size": 3}]},
+		"active": {"name": "a", "desc": "", "effects": []},
+		"upgrades": [{"name": "p", "tiers": [{"name": "t", "desc": "", "mods": {"splash.size": 1, "dmg": 0.1}}]}]}
+	var errs := "\n".join(Schema.validate(bad, "res://data/creatures/bad.json"))
+	var caught := true
+	for want in ["class: 'plasma'", "stats.damage", "attack.delivery", "attack.effects[0].size", "mods.splash.size", "mods.dmg", "active.effects", "needs exactly 2 paths", "needs exactly 4 tiers"]:
+		if not errs.contains(want):
+			caught = false
+			print("    validator missed: " + want)
+	_check(caught, "the validator reports bad classes, deliveries, parameters and modifiers")
+	var template = JSON.parse_string(FileAccess.get_file_as_string("res://data/creatures/_TEMPLATE.json"))
+	var t_errs := Schema.validate(template, "res://data/creatures/NEW.json") if template is Dictionary else ["unparseable"]
+	for e in t_errs:
+		print("    " + String(e))
+	_check(t_errs.is_empty(), "data/creatures/_TEMPLATE.json is a valid starting point")
+	# Card modifiers use the same vocabulary as upgrades.
+	var card_errs := []
+	for c in Game.cards:
+		var dotted := {}
+		for k in c["mods"]:
+			if String(k).contains(".") or Schema.PERCENT_MODS.has(k) or Schema.FLAT_STAT_MODS.has(k):
+				dotted[k] = c["mods"][k]
+		Schema.check_mods(dotted, "cards.json: " + String(c["id"]), func(where, msg): card_errs.append("%s: %s" % [where, msg]))
+		for i in (c.get("add_effects", []) as Array).size():
+			Schema._check_effect(c["add_effects"][i], "cards.json: %s.add_effects[%d]" % [c["id"], i], false, func(where, msg): card_errs.append("%s: %s" % [where, msg]))
+	for e in card_errs:
+		print("    " + String(e))
+	_check(card_errs.is_empty(), "every card modifier and added effect is valid (%d cards)" % Game.cards.size())
+
+
+func _check_creature_presentation() -> void:
+	var styles := {}
+	var valid_forms := true
+	for id in Game.models:
+		var cd := Game.model(id)
+		styles[String(cd["look"].get("attack_style", ""))] = true
+		var seen := {}
+		for level in Evolution.LEVELS:
+			var f := Evolution.form(cd, level)
+			var look := Evolution.appearance(cd, level)
+			seen["%s:%s" % [look.get("atlas", ""), look.get("sprite", 0)]] = true
+			valid_forms = valid_forms and int(f.get("level", 0)) == level and ResourceLoader.exists("res://assets/art/" + String(look.get("atlas", "")))
+		valid_forms = valid_forms and seen.size() == 4
+	_check(valid_forms, "all 32 creatures have four distinct, available painted forms")
+	_check(styles.size() == 32, "all 32 creatures have individual attack signatures")
+	var boundaries := true
+	for pair in [[1, 0], [24, 0], [25, 1], [49, 1], [50, 2], [74, 2], [75, 3], [99, 3], [100, 3]]:
+		boundaries = boundaries and Evolution.tier(pair[0]) == pair[1]
+	_check(boundaries and Evolution.next_level(74) == 75 and Evolution.next_level(75) == 0 and Evolution.next_level(100) == 0, "evolution thresholds are exactly 25, 50 and 75")
+	var moving := true
+	for motion in Schema.MOTIONS:
+		var look := {"motion": motion}
+		var idle := Motion.pose(look, Vector2.RIGHT, 0.1, 0, -1, false, 0)
+		var winding := Motion.pose(look, Vector2.RIGHT, 0.1, 1, -1, false, 0)
+		var striking := Motion.pose(look, Vector2.RIGHT, 0.1, 0, 0.2, false, 0)
+		moving = moving and idle != winding and winding != striking
+	_check(moving, "procedural fallback rigs preserve distinct idle, windup and strike poses")
+	var b = _solo_battle("Fe")
+	var u = b.units[0]
+	var enemy := Battle.Enemy.new()
+	enemy.pos = u.pos + Vector2(25, 0)
+	enemy.hp = 10000
+	enemy.max_hp = 10000
+	enemy.etype = "transition"
+	b.enemies.append(enemy)
+	u.cooldown = 0
+	b._update_unit(u, Battle.STEP)
+	_check(u.windup_left > 0 and b.shots.is_empty(), "a creature winds up before releasing its attack")
+	for i in 35:
+		b._update_unit(u, Battle.STEP)
+	_check(u.shot_count == 1 and not b.shots.is_empty() and u.attack_left > 0, "windup releases projectiles and enters recovery")
+	u.level = 24
+	u.live_xp = 0
+	b._gain_xp(u, Game.xp_to_next(24))
+	_check(u.level == 25 and u.evolution_flash > 0 and Evolution.form_name(u.cd, u.level) == "Ironcurl", "crossing an evolution level changes form and starts the transformation")
+	var old_save := Game.make_machine("Fe", "Old Friend")
+	old_save["level"] = 75
+	_check(Evolution.form_name(Game.model(old_save["model"]), old_save["level"]) == "Lodestar Guard" and old_save["name"] == "Old Friend", "existing companions evolve from saved levels while keeping their names")
+	var invalid := Game.model("Fe").duplicate(true)
+	invalid["evolutions"][1]["level"] = 24
+	invalid["evolutions"][2]["look"]["sprite"] = 20
+	var errors := "\n".join(Schema.validate(invalid, "res://data/creatures/Fe.json"))
+	_check(errors.contains("evolutions[1].level") and errors.contains("evolutions[2].look.sprite"), "validation catches incorrect evolution thresholds and atlas cells")
+
+
+func _check_drawn_animation() -> void:
+	var classes := {}
+	var usable := true
+	for id in DrawnAnimation.ROSTER:
+		var cd := Game.model(id)
+		usable = usable and DrawnAnimation.available(cd)
+		classes[cd["class"]] = true
+		for level in Evolution.LEVELS:
+			var first := DrawnAnimation.region(cd, level, 0)
+			var release := DrawnAnimation.region(cd, level, 3)
+			usable = usable and first.has_area() and release.has_area() and first != release
+			var right := DrawnAnimation.emitter(cd, level, Vector2.RIGHT)
+			var left := DrawnAnimation.emitter(cd, level, Vector2.LEFT)
+			usable = usable and not right.is_zero_approx() and is_equal_approx(right.x, -left.x) and is_equal_approx(right.y, left.y)
+	_check(usable and classes.size() == 8 and DrawnAnimation.ROSTER.size() == Game.models.size(), "all 32 creatures have drawn attacks in four forms, with mirrored anatomical emitters")
+	var bad := Game.model("Na").duplicate(true)
+	bad["animation"]["anchors"] = [0.8]
+	bad["animation"]["emitters"][3] = ["mouth", 0.5]
+	var errors := "\n".join(Schema.validate(bad, "res://data/creatures/Na.json"))
+	_check(errors.contains("animation.anchors") and errors.contains("animation.emitters[3][0]"), "animation validation locates invalid pivots and anatomical emitters")
+	for id in DrawnAnimation.ROSTER:
+		var b = _solo_battle(id)
+		var u = b.units[0]
+		var enemy := Battle.Enemy.new()
+		enemy.pos = u.pos + Vector2(25, 0)
+		enemy.hp = 10000
+		enemy.max_hp = 10000
+		enemy.etype = "transition"
+		b.enemies.append(enemy)
+		u.cooldown = 0
+		b._update_unit(u, Battle.STEP)
+		_check(u.windup_left > 0 and b.shots.is_empty() and u.beam_targets.is_empty(), "%s performs its drawn windup before damage is released" % id)
+		for i in 24:
+			b._update_unit(u, Battle.STEP)
+		var delivery := String(u.atk["delivery"])
+		if delivery in ["bolt", "lob", "line"]:
+			_check(not b.shots.is_empty() and b.shots[0].origin.is_equal_approx(b.attack_origin(u)), "%s releases its projectile from its anatomical emitter" % id)
+		elif delivery == "beam":
+			_check(not u.beam_targets.is_empty(), "%s starts channeling after its drawn windup" % id)
+		else:
+			_check(u.shot_count > 0 and enemy.hp < enemy.max_hp and u.attack_left > 0, "%s releases its %s and enters recovery" % [id, delivery])
+		u.level = 99
+		u.live_xp = 0
+		u.evolution_flash = 0
+		b._gain_xp(u, Game.xp_to_next(99))
+		_check(u.level == 100 and u.evolution_flash == 0 and Evolution.tier(u.level) == 3, "%s keeps its fourth form at level 100" % id)
+		u.beam_targets.clear()
+		u.beam_target = null
+		for e in b.enemies:
+			e.dots.clear()
+			e.damage_by.clear()
+
+
+func _solo_battle(id: String):
+	Game.new_game(["A", "B", "C"])
+	var m := Game.make_machine(id, id)
+	m["level"] = 4
+	Game.save["machines"] = [m]
+	Game.save["bench"] = [m["id"]]
+	var b = Battle.new()
+	b.setup(Game.stage_by_id("nw1"), Game.bench_machines(), 777)
+	b.charge = 100000
+	b.act("deploy", {"unit": 0, "pad": Bot.best_pad(b, b.units[0])})
+	return b
+
+
+## Synthetic creatures (not from data/) so every delivery, effect, active target and passive runs at
+## least once, whatever the designer's creatures happen to use.
+func _check_building_blocks() -> void:
+	var effects := []
+	for t in Schema.EFFECTS:
+		effects.append({"type": t})
+	effects[1]["chance"] = 0.5
+	effects[2]["every"] = 2
+	var tier := func(n: int, mods: Dictionary, extra := {}) -> Dictionary:
+		var d := {"name": "T%d" % n, "desc": "test", "mods": mods}
+		d.merge(extra)
+		return d
+	var path := {"name": "Test", "tiers": [
+		tier.call(1, {"damage": 0.2, "rate": 0.1}),
+		tier.call(2, {"splash.radius": 5, "attack.targets": 1, "dot.dps": 1, "crit": 0.05}),
+		tier.call(3, {}, {"add_effects": [{"type": "slow", "amount": 0.2}], "add_passives": [{"type": "income", "charge": 1}]}),
+		tier.call(4, {"active.cooldown": -0.5, "range": 0.1, "speed": 0.1, "aura.strength": 0.2, "armor_pierce": 1}),
+	]}
+	var targets: Array = Schema.ACTIVE_TARGETS
+	var ids := []
+	var valid := true
+	for d in Schema.DELIVERIES:
+		var id := "_t_" + String(d)
+		var cd := {
+			"id": id, "class": Schema.CLASSES[ids.size() % Schema.CLASSES.size()], "name": "Test " + String(d), "rarity": "common", "desc": "test",
+			"stats": {"damage": 14, "rate": 1.5, "range": 85, "crit": 0.1},
+			"attack": {"delivery": d, "targets": 2, "effects": effects.duplicate(true)},
+			"active": {"name": "Test", "desc": "test", "cost": 1, "cooldown": 1.0, "target": targets[ids.size() % targets.size()], "duration": 2.0,
+				"effects": [{"type": "damage"}, {"type": "buff", "damage": 0.5, "rate": 0.5, "targets": 1, "jumps": 1, "ramp_full": true, "aura": 1.0},
+					{"type": "shards", "count": 4}, {"type": "field", "radius": 0}, {"type": "stun"}, {"type": "nova"}]},
+			"passives": [{"type": "aura", "damage": 0.1, "rate": 0.1, "radius": 200}, {"type": "income"}],
+			"upgrades": [path.duplicate(true), path.duplicate(true)],
+		}
+		var errs := Schema.validate(cd, "res://test/%s.json" % id)
+		for e in errs:
+			print("    " + String(e))
+		valid = valid and errs.is_empty()
+		Game.models[id] = Schema.with_defaults(cd)
+		ids.append(id)
+	_check(valid, "a creature using every delivery, effect, active effect and passive validates")
+
+	var bad := []
+	var income := 0
+	for id in ids:
+		var b = _solo_battle(id)
+		var u = b.units[0]
+		if id == ids[0]:
+			var r0: float = b._effect(u, "splash")["radius"]
+			var slows: int = u.atk["effects"].filter(func(e): return e["type"] == "slow").size()
+			for i in 4:
+				b.act("upgrade", {"unit": 0, "path": 0})
+			var slows_after: int = u.atk["effects"].filter(func(e): return e["type"] == "slow").size()
+			_check(is_equal_approx(float(b._effect(u, "splash")["radius"]), r0 + 5.0) and slows_after == slows + 1 and b._passive(u, "income")["charge"] > 0,
+				"upgrades tune effect parameters (splash.radius) and add effects (slow)")
+			b._apply_card({"id": "t", "scope": String(u.cls), "rarity": "common", "name": "t", "desc": "t", "mods": {"splash.radius": 9}, "add_effects": [{"type": "stun", "time": 0.1}]})
+			_check(is_equal_approx(float(b._effect(u, "splash")["radius"]), r0 + 14.0), "cards tune the same parameters (splash.radius +9)")
+		else:
+			for i in 4:
+				b.act("upgrade", {"unit": 0, "path": 1})
+			for i in 2:
+				b.act("upgrade", {"unit": 0, "path": 0})
+		var fired := false
+		var t := 0
+		while t < 3600 and not b.over and b.waves_cleared < 3:
+			if b.can_call_wave() and b.wave_idx < 3:
+				b.act("wave")
+			# Hold fire until the active has gone off once: strong test creatures otherwise kill
+			# everything the tick it enters range, before a targeted active can find anyone.
+			if not fired and _approaching(b, u):
+				u.cooldown = maxf(u.cooldown, 0.1)
+				fired = b.act("active", {"unit": 0})
+			b.update(Battle.STEP)
+			t += 1
+		income += int(b.earned.get("income", 0))
+		if u.damage <= 0.0 or not fired:
+			bad.append("%s (%s active): dmg %d, active %s" % [id, u.active["target"], roundi(u.damage), "fired" if fired else "never fired"])
+	_check(bad.is_empty(), "every delivery deals damage and every active target type fires%s" % ("" if bad.is_empty() else " " + str(bad)))
+	_check(income > 0, "income passives pay out on wave clear")
+	for id in ids:
+		Game.models.erase(id)
+
+
+func _check_reactions() -> void:
+	Game.new_game(["A", "B", "C"])
+	var b = Battle.new()
+	b.setup(Game.stage_by_id("nw1"), Game.bench_machines(), 777)
+	b.charge = 100000
+	# Sodium and Chlorine covering the same stretch should set off Salt Bursts.
+	var na_pad: int = Bot.best_pad(b, b.units[0])
+	b.act("deploy", {"unit": 0, "pad": na_pad})
+	b.act("deploy", {"unit": 2, "pad": _pad_near(b, b.pads[na_pad])})
+	var t := 0
+	while not b.over and b.wave_idx < 4 and t < 60000:
+		if b.can_call_wave():
+			b.act("wave")
+		b.update(Battle.STEP)
+		t += 1
+	_check(int(b.reaction_counts.get("salt", 0)) > 0, "Sodium + Chlorine trigger Salt Bursts (%s)" % JSON.stringify(b.reaction_counts))
+	_check(Game.reaction_for("halogen", "alkali").get("id", "") == "salt" and Game.reaction_for("alkali", "noble").is_empty(), "reaction lookup works both ways; non-reacting pairs return nothing")
+	var classes := []
+	for t2 in Game.type_order:
+		if Game.reactions_for([t2] + Game.type_order).size() > 0:
+			classes.append(t2)
+	_check(classes.size() == 8, "every class takes part in at least one reaction")
+
+
+func _check_vents_lanes_conditions() -> void:
+	Game.new_game(["A", "B", "C"])
+	var st := Game.stage_by_id("nw1")
+	var b = Battle.new()
+	b.setup(st, Game.bench_machines(), 99)
+	var vent_pad := -1
+	for v in st["vents"]:
+		if String(v[1]) == "alkali":
+			vent_pad = int(v[0])
+	if vent_pad < 0:
+		vent_pad = int(st["vents"][0][0])
+		st["vents"][0][1] = "alkali"
+		b = Battle.new()
+		b.setup(st, Game.bench_machines(), 99)
+	b.charge = 100000
+	var u = b.units[0]
+	var before: float = b.stat_damage(u)
+	b.act("deploy", {"unit": 0, "pad": vent_pad})
+	_check(b.on_vent(u) and b.stat_damage(u) > before * 1.2, "a creature on its element's vent hits harder")
+
+	var lanes_stage := Game.stage_by_id("n3")
+	var b2 = Battle.new()
+	b2.setup(lanes_stage, Game.bench_machines(), 5)
+	var lane_counts := {}
+	for w in b2.waves:
+		for g in w["groups"]:
+			lane_counts[int(g.get("lane", 0))] = true
+	_check(b2.lanes.size() == 2 and lane_counts.size() == 2, "each region's last two stages have two lanes and both get enemies")
+
+	var m1 := Game.roll_mutators(Game.stage_by_id("n2"), 1234, 3)
+	var m2 := Game.roll_mutators(Game.stage_by_id("n2"), 1234, 3)
+	_check(m1 == m2 and m1.size() >= 1, "conditions are decided by the seed (%s)" % str(m1))
+
+	var b3 = Battle.new()
+	b3.setup(st, Game.bench_machines(), 99, 0)
+	# Progress elsewhere must never inflate this stage's enemies, traits or Charge economy.
+	for done in Game.stages.slice(0, 24):
+		Game.save["cleared"][done["id"]] = true
+	Game.save["route"] = ["nw"]
+	var b4 = Battle.new()
+	b4.setup(st, Game.bench_machines(), 99, 0)
+	_check(is_equal_approx(b3.hp_mult, b4.hp_mult) and b3.waves == b4.waves and is_equal_approx(b3.econ_f, b4.econ_f) and b3.charge == b4.charge,
+		"clearing other stages does not change a replay's HP, enemy traits, waves or Charge economy")
+	var later = Battle.new()
+	later.setup(Game.stage_by_id("nw1b"), Game.bench_machines(), 99, 0)
+	_check(later.hp_mult > b4.hp_mult, "the next stage gets harder through its own settings")
+	var late_region = Battle.new()
+	late_region.setup(st, Game.bench_machines(), 99, 6)
+	_check(late_region.waves.size() > b4.waves.size(), "later regions still use their harder wave sets")
+
+
+func _check_upgrades() -> void:
+	Game.new_game(["A", "B", "C"])
+	var b = Battle.new()
+	b.setup(Game.stage_by_id("nw1"), Game.bench_machines())
+	b.charge = 100000
+	var u = b.units[0]
+	b.act("deploy", {"unit": 0, "pad": 0})
+	for i in 3:
+		b.act("upgrade", {"unit": 0, "path": 0})
+	for i in 3:
+		b.act("upgrade", {"unit": 0, "path": 1})
+	var ok_cross: bool = u.tiers[0] == 3 and u.tiers[1] == 2
+	b.act("upgrade", {"unit": 0, "path": 0})
+	_check(ok_cross and u.tiers[0] == 4 and u.tiers[1] == 2 and not b.upgrade_info(u, 1)["can"], "upgrade paths: one path to tier 4, the other capped at 2 (%s)" % str(u.tiers))
+	var dmg_before: float = b.stat_damage(b.units[1])
+	b.act("deploy", {"unit": 1, "pad": 3})
+	b.act("upgrade", {"unit": 1, "path": 0})
+	_check(b.stat_damage(b.units[1]) > dmg_before or b.upgrade_tiers(b.units[1]) == 1, "an upgrade is bought and applied")
+	var spent: int = int(b.ledger_out.get("upgrade", 0))
+	# Each path's own tier costs (or upgrades.json's), scaled by the run's economy factor (econ_f).
+	var expected := 0
+	for buy in [[0, 0, 0], [0, 0, 1], [0, 0, 2], [0, 1, 0], [0, 1, 1], [0, 0, 3], [1, 0, 0]]:
+		var costs: Array = b.upgrade_paths(b.units[buy[0]])[buy[1]].get("costs", Game.upgrades["costs"])
+		expected += roundi(float(costs[buy[2]]) * b.econ_f)
+	_check(spent == expected, "upgrades charge the listed tier costs (%d spent, %d expected)" % [spent, expected])
+
+
+func _check_draft_timing() -> void:
+	Game.new_game(["A", "B", "C"])
+	var b = Battle.new()
+	b.setup(Game.stage_by_id("nw1"), Game.bench_machines())
+	b.charge = 100000
+	for i in 3:
+		b.act("deploy", {"unit": i, "pad": Bot.best_pad(b, b.units[i])})
+	var offered_mid_wave := false
+	var early_draft := false
+	var t := 0
+	while b.offer.is_empty() and t < 120000:
+		if b.can_call_wave() and b.field_clear():
+			b.act("wave")
+		b.update(Battle.STEP)
+		if not b.offer.is_empty() and not b.field_clear():
+			offered_mid_wave = true
+		if not b.offer.is_empty() and b.waves_cleared < b.draft_every():
+			early_draft = true
+		t += 1
+	_check(not b.offer.is_empty() and b.field_clear() and not offered_mid_wave and not early_draft and b.waves_cleared == b.draft_every(),
+		"the draft opens after wave %d (every %d waves), only once the field is clear" % [b.waves_cleared, b.draft_every()])
+	_check(b.offer.size() == int(Game.econ["draft_size"]), "it offers %d cards" % b.offer.size())
+	var first_offer: Array = b.offer.map(func(c): return c["id"])
+	b.reroll()
+	_check(b.offer.all(func(c): return not first_offer.has(c["id"])), "a reroll shows cards you haven't seen this stage")
+	b.act("wave")
+	_check(b.offer.is_empty(), "calling the next wave closes the draft")
+	var leaked_offer := false
+	while b.wave_idx < 3 and t < 120000:
+		if b.can_call_wave():
+			b.act("wave")
+		b.update(Battle.STEP)
+		if not b.offer.is_empty() and not b.field_clear():
+			leaked_offer = true
+		t += 1
+	_check(not leaked_offer, "no draft is ever open while enemies are on the field")
+
+
+## New games start with 3 random companions: commons, different elements, at most one support creature.
+func _check_starters() -> void:
+	var rules: Dictionary = Game.starter_rules
+	var trios := {}
+	var bad := []
+	for i in 300:
+		var t := Game.roll_starters()
+		trios[",".join(t)] = true
+		var classes := {}
+		var support := 0
+		for id in t:
+			var cd := Game.model(String(id))
+			classes[cd["class"]] = true
+			if (cd["passives"] as Array).any(func(p): return String(p.get("type", "")) == "aura"):
+				support += 1
+			if not (rules.get("rarities", ["common"]) as Array).has(String(cd["rarity"])):
+				bad.append("%s is %s" % [id, cd["rarity"]])
+		var late := t.filter(func(id): return (rules.get("late_bloomers", []) as Array).has(id)).size()
+		if t.size() != int(rules.get("count", 3)) or classes.size() != t.size() or support > int(rules.get("max_support", 1)) or late > int(rules.get("max_late_bloomers", 99)):
+			bad.append(",".join(t))
+	_check(bad.is_empty(), "random starters: %d commons of different elements, at most %d support and %d late bloomer (%s)" % [int(rules.get("count", 3)), int(rules.get("max_support", 1)), int(rules.get("max_late_bloomers", 99)), str(bad.slice(0, 3))])
+	_check(trios.size() > 20, "starting trios vary (%d different in 300 rolls)" % trios.size())
+	var pick := Game.roll_starters()
+	Game.new_game(["A", "B", "C"], pick)
+	_check(Game.bench_machines().map(func(m): return String(m["model"])) == pick and pick.all(func(id): return Game.has_met(String(id))),
+		"a new game starts with the rolled trio (%s), all met" % ",".join(pick))
+	Game.new_game(["A", "B", "C"], ["I", "Fu", "Ca"])
+	var rec := Game.recommended_stage()
+	var rt := Game.stage_type(rec)
+	_check(Game.type_mult("halogen", rt) > 1.0 or Game.type_mult("carbon", rt) > 1.0, "the suggested first stage is one the squad counters (Sporefin, Buckyorb, Chalkshell -> %s)" % rec.get("name", "?"))
+
+
+## Discovery rewards are deterministic; replaying a declined reward is the only retry needed.
+func _check_discoveries() -> void:
+	Game.new_game(["A", "B", "C"], ["Na", "Fe", "Cl"])
+	_check(Game.pending_find().is_empty() and Game.has_met("Fe") and not Game.has_met("Au"), "starters are met; no discovery is pending before a victory")
+	var assigned := []
+	var valid := true
+	for reg in Game.regions:
+		var rid := String(reg["id"])
+		var residents := Game.region_residents(rid)
+		valid = valid and residents.size() == 4
+		for suffix in ["1", "1b", "2b", "3b"]:
+			var st := Game.stage_by_id(rid + suffix)
+			var id := Game.stage_creature(st)
+			valid = valid and id != "" and Game.model(id)["class"] == reg["type"]
+			if id != "":
+				valid = valid and (String(Game.model(id)["rarity"]) == "rare") == (suffix == "3b")
+				assigned.append(id)
+		valid = valid and Game.stage_creature(Game.stage_by_id(rid + "2")) == "" and Game.stage_creature(Game.stage_by_id(rid + "3")) == ""
+	_check(valid and assigned.size() == Game.models.size() and Game.models.keys().all(func(id): return assigned.count(id) == 1),
+		"all 32 species have one guaranteed home stage: commons at 1A/1B, uncommon at 2B, rare after the final Behemoth")
+	var res := _win("nw1")
+	var find := Game.pending_find().duplicate(true)
+	_check(res["discovery"] == find and find.get("model") == "Cu" and find.get("stage") == "nw1" and bool(find.get("new", false)) and Game.has_met("Cu"),
+		"Rust Hollow I guarantees Coppercoil and queues its reveal automatically")
+	_win("nw1")
+	_check((Game.save["finds"] as Array).size() == 1 and Game.pending_find() == find, "repeated wins cannot replace or duplicate a pending reveal")
+	res = _win("nw1b")
+	_check((res["discovery"] as Dictionary).is_empty() and (Game.save["finds"] as Array).size() == 1, "a species already owned as a starter is skipped")
+	res = _win("nw2")
+	_check((res["discovery"] as Dictionary).is_empty(), "stages without a creature reward do not create a discovery")
+	_win("nw2b")
+	Game.let_go()
+	_check(Game.pending_find().get("model") == "Ti" and Game.owned_count("Cu") == 0, "letting a creature go advances to the next saved discovery")
+	Game.let_go()
+	_win("nw1")
+	_check(Game.pending_find().get("model") == "Cu" and not bool(Game.pending_find().get("new", true)), "replaying its stage meets a declined creature again without calling it a new species")
+	for m in Game.save["machines"]:
+		m["level"] = 40
+	var m := Game.befriend("Forge")
+	_check(m.get("model") == "Cu" and int(m["level"]) == 1 and float(m["xp"]) == 0.0 and (Game.save["bench"] as Array).has(m["id"]), "a named companion starts at level 1 and joins a squad with room")
+	_win("nw1")
+	_check(Game.pending_find().is_empty() and Game.owned_count("Cu") == 1, "replaying an owned creature's stage gives no duplicate")
+	res = Game.apply_results({"stage": Game.stage_by_id("nw3b"), "victory": false, "rows": [], "leftover": 0, "avg_level": 1.0,
+		"points": {}, "core_hp": 0, "core_max": 20, "waves_cleared": 2, "waves_total": 15})
+	_check(Game.pending_find().is_empty() and not Game.has_met("Au") and (res["discovery"] as Dictionary).is_empty(), "a defeat cannot reveal the rare creature")
+	while (Game.save["bench"] as Array).size() < Game.bench_size():
+		var extra := Game.make_machine("Li", "Bench")
+		Game.save["machines"].append(extra)
+		Game.save["bench"].append(extra["id"])
+	_win("nw2b")
+	m = Game.befriend("Wing")
+	_check(Game.owned_count("Ti") == 1 and not (Game.save["bench"] as Array).has(m["id"]) and (Game.save["bench"] as Array).size() == Game.bench_size(), "a full squad still keeps the companion in the roster")
+	Game.new_game(["A", "B", "C"], ["Na", "Fe", "Cl"])
+	for reg in Game.regions:
+		var chain := Game.region_stages(String(reg["id"]))
+		chain.sort_custom(func(a, b): return Game._stage_order(a) < Game._stage_order(b))
+		for st in chain:
+			_win(String(st["id"]))
+			while not Game.pending_find().is_empty():
+				Game.befriend("Companion")
+	_check(Game.models.keys().all(func(id): return Game.owned_count(String(id)) == 1) and (Game.save["machines"] as Array).size() == 32,
+		"clearing all eight regions guarantees the entire roster exactly once, including starter species")
+
+
+## Clears a stage the way a won battle does (Game.apply_results), without playing it.
+func _win(id: String) -> Dictionary:
+	return Game.apply_results({"stage": Game.stage_by_id(id), "victory": true, "rows": [], "leftover": 0, "avg_level": 1.0,
+		"points": {}, "core_hp": 20, "core_max": 20, "waves_cleared": 15, "waves_total": 15})
+
+
+func _first_stage(rid: String) -> Dictionary:
+	return Game.region_stages(rid).filter(func(st): return String(st.get("requires", "")) == "")[0]
+
+
+func _check_unlocks_and_discoveries() -> void:
+	Game.new_game(["A", "B", "C"])
+	var finale := Game.stage_by_id("beacon")
+	var firsts := Game.regions.map(func(r): return _first_stage(String(r["id"])))
+	_check(firsts.all(func(st): return Game.stage_unlocked(st)) and not Game.stage_unlocked(Game.stage_by_id("nw1b")) and not Game.stage_unlocked(finale),
+		"a new game can head in any of the 8 directions; later stages and the beacon are locked")
+	_win("nw1")
+	_check(Game.recommended_stage().get("id") == "nw1b", "the command center recommends the next stage in the active region")
+	_check(Game.current_region() == "nw" and Game.stage_unlocked(Game.stage_by_id("nw1b")) and not Game.stage_unlocked(Game.stage_by_id("ne1")) and Game.stage_unlocked(Game.stage_by_id("nw1")),
+		"clearing Rust Hollow I commits to that region: its next stage opens, other directions lock, cleared stages stay replayable")
+	_check(Game.unlock_hint(Game.stage_by_id("ne1")).contains(String(Game.region("nw")["name"])), "a locked direction says which region to finish (%s)" % Game.unlock_hint(Game.stage_by_id("ne1")))
+	_check(not Game.stage_unlocked(Game.stage_by_id("nw2")), "stages inside a region still unlock in order")
+	var per_region := {}
+	for st in Game.stages:
+		per_region[st["region"]] = int(per_region.get(st["region"], 0)) + 1
+	_check(per_region.size() == 9 and per_region["n"] == 6, "6 stages per region plus the finale (%d stages)" % Game.stages.size())
+	var tw: Array = Game.econ["tier_waves"]
+	_check(Game.wave_key(Game.stage_by_id("nw3b")) == String(tw[0]) and tw.size() == Game.regions.size(), "the first region uses the first wave set throughout, even its Behemoth stage (%s)" % Game.wave_key(Game.stage_by_id("nw3b")))
+	for id in ["nw1b", "nw2", "nw2b", "nw3", "nw3b"]:
+		_win(id)
+	_check(Game.current_region() == "" and Game.regions_completed() == 1 and Game.stage_unlocked(Game.stage_by_id("ne1")) and Game.has_core("transition"),
+		"finishing a region (and its Warden's core) opens every other direction again")
+	_check(String(Game.recommended_stage().get("region", "")) != "nw", "the command center suggests a fresh direction after securing a region")
+	_check(Game.region_tier("nw") == 0 and Game.region_tier("se") == 1 and Game.wave_key(Game.stage_by_id("se1")) == String(tw[1]), "the next region is tier 1, and the one already done stays tier 0")
+	for r in Game.regions:
+		for st in Game.region_stages(String(r["id"])):
+			Game.save["cleared"][st["id"]] = true
+	_check(Game.stage_unlocked(finale) and Game.recommended_stage() == finale, "securing all 8 regions unlocks and recommends the beacon")
+	# Saves from before: finished regions plus the one with the most progress make the route.
+	Game.new_game(["A", "B", "C"])
+	for id in ["n1", "n1b", "n2", "ne1", "sw1"]:
+		Game.save["cleared"][id] = true
+	Game.save.erase("route")
+	Game._normalize()
+	_check(Game.save["route"] == ["n"] and Game.current_region() == "n" and not Game.stage_unlocked(Game.stage_by_id("ne1b")),
+		"an old save continues its furthest region; the others wait their turn (%s)" % str(Game.save["route"]))
+	var playable := Game.type_order.filter(func(t): return Game.is_playable_type(t))
+	_check(playable.size() == 8, "every class has at least one creature (%d of 8)" % playable.size())
+	_check_discoveries()
+	# Level scaling has diminishing returns, and the evolution levels are reachable.
+	_check(Game.level_growth(1) == 0.0 and Game.level_growth(50) - Game.level_growth(25) < Game.level_growth(25) - Game.level_growth(1),
+		"each level adds less than the one before (level_curve %s)" % str(Game.econ["level_curve"]))
+	var to75 := 0.0
+	for lv in range(1, 75):
+		to75 += Game.xp_to_next(lv)
+	_check(to75 < 40000.0, "Lv 75 (the last form) takes %d XP, reachable in a campaign" % roundi(to75))
+
+
+func _check_replay() -> void:
+	# A bot run cut short with a retreat (also an action) still exercises every logged action type.
+	Game.new_game(["A", "B", "C"])
+	var log := RunLog.new()
+	var id := Game.next_run_id()
+	log.open(id, "nw1")
+	var b = Battle.new()
+	b.setup(Game.stage_by_id("nw1"), Game.bench_machines())
+	b.logger = log.write
+	b.log_start(id)
+	var t := 0
+	while not b.over and t < MAX_TICKS:
+		Bot.step(b)
+		if b.wave_idx >= 7 and b.field_clear():
+			b.act("retreat")
+			break
+		b.update(Battle.STEP)
+		t += 1
+	log.close({"stage": "nw1", "victory": b.victory})
+	var data := Replay.load_run(log.path)
+	var r := Replay.run_headless(data)
+	_check(r["match"], "replay of %s reproduces the run exactly (%d actions, tick %d)" % [id, (data["actions"] as Array).size(), b.tick])
+	if not r["match"]:
+		print("      expected %s\n      replayed %s" % [JSON.stringify(r["expected"]), JSON.stringify(r["actual"])])
+
+
+func _check_save_roundtrip() -> void:
+	Game.new_game(["A", "B", "C"])
+	Game.save["points"]["noble"] = 42
+	Game.save["cores"]["alkali"] = true
+	_win("nw1")
+	_win("nw2b")
+	var finds: Array = (Game.save["finds"] as Array).duplicate(true)
+	var before: Array = (Game.save["machines"] as Array).duplicate(true)
+	Game.persist = true
+	Game.save_path = "user://autotest_save.json"
+	Game.save_game()
+	Game.load_game()
+	var after: Array = Game.save["machines"]
+	var ok: bool = after.size() == before.size() and Game.points("noble") == 42 and Game.has_core("alkali") and Game.save["finds"] == finds and finds.size() == 2
+	for i in mini(before.size(), after.size()):
+		for key in ["id", "name", "type", "model", "level", "kills", "mvps"]:
+			if before[i][key] != after[i][key] or typeof(before[i][key]) != typeof(after[i][key]):
+				ok = false
+				print("  mismatch %s.%s: %s vs %s" % [before[i]["name"], key, before[i][key], after[i][key]])
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Game.save_path))
+	Game.persist = false
+	Game.save_path = Game.SAVE_PATH
+	_check(ok, "save round-trip preserves creatures, salvage, cores and the pending reveal queue")
+
+
+## A save that names a creature whose data file is gone loads with its class's first creature.
+func _check_missing_creature() -> void:
+	Game.new_game(["A", "B", "C"])
+	Game.save["machines"][0]["model"] = "Zz"
+	Game.persist = true
+	Game.save_path = "user://autotest_missing.json"
+	Game.save_game()
+	Game.load_game()
+	var m: Dictionary = Game.save["machines"][0]
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Game.save_path))
+	Game.persist = false
+	Game.save_path = Game.SAVE_PATH
+	_check(m["model"] == Game.default_model(String(m["type"])), "a removed creature falls back to %s on load" % Game.default_model(String(m["type"])))
+
+
+func _check_migration() -> void:
+	var v1 := {"version": 1, "next_id": 4, "total_stages": 2, "stages_since_drop": 2, "cleared": {"nw1": true}, "log": ["x"],
+		"bench": [1, 2, 3], "machines": [
+			{"id": 1, "name": "Orla", "type": "alkali", "element": "Na", "level": 6, "xp": 10.0, "kills": 82, "damage": 1.0, "stages_cleared": 2, "mvps": 1, "deployments": 2},
+			{"id": 2, "name": "Bramble", "type": "transition", "element": "Cu", "level": 5, "xp": 3.0, "kills": 45, "damage": 1.0, "stages_cleared": 2, "mvps": 0, "deployments": 2},
+			{"id": 3, "name": "Odd", "type": "noble", "element": "Zz", "level": 1, "xp": 0.0, "kills": 0, "damage": 0.0, "stages_cleared": 0, "mvps": 0, "deployments": 0}]}
+	Game.save_path = "user://autotest_v1.json"
+	var f := FileAccess.open(Game.save_path, FileAccess.WRITE)
+	f.store_string(JSON.stringify(v1))
+	f.close()
+	Game.load_game()
+	var ms: Array = Game.save["machines"]
+	var ok: bool = int(Game.save["version"]) == Game.SAVE_VERSION and ms[0]["model"] == "Na" and ms[1]["model"] == "Cu" \
+		and ms[2]["model"] == Game.default_model("noble") and int(ms[0]["level"]) == 6 and not Game.save.has("stages_since_drop") \
+		and Game.points("alkali") == 0 and Game.cores() == 0
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Game.save_path))
+	Game.save_path = Game.SAVE_PATH
+	_check(ok, "v1 save migrates: Na/Cu keep their element, unknown element falls back to %s" % Game.default_model("noble"))
+
+
+## Existing progress earns its fixed rewards once; preserve any already pending exploration find.
+func _check_discovery_migration() -> void:
+	Game.new_game(["A", "B", "C"], ["Na", "Fe", "Cl"])
+	Game.save["version"] = 2
+	Game.save.erase("finds")
+	Game.save["explore"] = {"nw": 3}
+	Game.save["found"] = {"model": "Ti", "region": "nw", "new": true}
+	Game.save["cleared"] = {"nw1": true, "nw1b": true, "nw2b": true, "nw3b": true}
+	var original: Array = (Game.save["machines"] as Array).duplicate(true)
+	Game.save_path = "user://autotest_discovery_migration.json"
+	var f := FileAccess.open(Game.save_path, FileAccess.WRITE)
+	f.store_string(JSON.stringify(Game.save))
+	f.close()
+	Game.load_game()
+	var finds: Array = (Game.save["finds"] as Array).duplicate(true)
+	_check(Game.save["machines"] == original and finds.map(func(find): return String(find["model"])) == ["Ti", "Cu", "Au"] and not Game.save.has("explore") and not Game.save.has("found"),
+		"v2 save keeps owned creatures and the pending find, then queues unowned past rewards without duplicates")
+	Game.persist = true
+	Game.save_game()
+	Game.load_game()
+	_check(Game.save["finds"] == finds and int(Game.save["version"]) == Game.SAVE_VERSION, "migration survives a second load without granting rewards twice")
+	Game.let_go()
+	Game.save_game()
+	Game.load_game()
+	_check(Game.pending_find().get("model") == "Cu" and (Game.save["finds"] as Array).size() == 2, "letting a migrated reward go stays resolved after reload")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Game.save_path))
+	Game.persist = false
+	Game.save_path = Game.SAVE_PATH
+	# A deleted creature cannot leave a broken modal in either save format.
+	Game.save["finds"].append({"model": "Zz", "region": "nw"})
+	Game._normalize()
+	_check((Game.save["finds"] as Array).size() == 2, "pending discoveries of removed creatures are discarded safely")
+
+
+func _check_defeat() -> void:
+	# Nobody deployed: waves must leak, drain the core, and end the stage as a loss.
+	Game.new_game(["A", "B", "C"])
+	var b = Battle.new()
+	b.setup(Game.stages[0], Game.bench_machines())
+	var t := 0
+	while not b.over and t < MAX_TICKS:
+		if b.can_call_wave():
+			b.act("wave")
+		b.update(Battle.STEP)
+		t += 1
+	var res := Game.apply_results(b.summary())
+	_check(b.over and not b.victory and b.core_hp == 0 and not res["victory"], "core-lost path (ended at wave %d)" % b.wave_idx)
+
+
+# --- creatures --------------------------------------------------------------
+
+## Each creature at level 5 with one path at tier 4 (its capstone) and the other at tier 2, next to an
+## ally, through 4 quick waves; fires its active once. Catches broken creatures fast.
+## --creature=K (or --model=K) runs just one.
+func _suite_creatures() -> void:
+	var only := String(opts.get("creature", opts.get("model", "")))
+	if only != "" and not Game.models.has(only):
+		_check(false, "no creature '%s' (is data/creatures/%s.json valid? see the warnings above)" % [only, only])
+	for id in Game.models:
+		if only != "" and id != only:
+			continue
+		for p in 2:
+			var r := _machine_scenario(String(id), p)
+			var ok: bool = r["damage"] > 0.0 and r["tiers"][p] == 4 and r["active"]
+			# An aura must reach and buff the ally deployed beside it (support damage needs the ally to land hits).
+			if r["aura"]:
+				ok = ok and r["ally_buffed"]
+			_check(ok, "%-3s %-11s capstone %s: %d dmg, %d kills%s%s" % [id, Game.model_name(String(id)), r["capstone"], roundi(r["damage"]), r["kills"],
+				(", %d support" % roundi(r["support"]) if r["support"] > 0.0 else (", aura buffs ally" if r["ally_buffed"] else (", AURA NEVER REACHED ALLY" if r["aura"] else ""))), "" if r["active"] else ", ACTIVE NEVER FIRED"])
+
+
+func _machine_scenario(model_id: String, path: int) -> Dictionary:
+	Game.new_game(["A", "B", "C"])
+	Game.save["machines"] = []
+	Game.save["bench"] = []
+	var ally := Game.default_model("transition") if Game.model(model_id)["class"] != "transition" else Game.default_model("alkali")
+	for spec in [[model_id, 5], [ally, 1]]:
+		var m := Game.make_machine(String(spec[0]), String(spec[0]))
+		m["level"] = int(spec[1])
+		Game.save["machines"].append(m)
+		Game.save["bench"].append(m["id"])
+	var b = Battle.new()
+	b.setup(Game.stage_by_id("nw1"), Game.bench_machines(), 4242)
+	b.charge = 100000
+	var u = b.units[0]
+	b.act("deploy", {"unit": 0, "pad": Bot.best_pad(b, u)})
+	b.act("deploy", {"unit": 1, "pad": _pad_near(b, u.pos)})
+	var capstone: String = b.upgrade_paths(u)[path]["tiers"][3]["name"]
+	for i in 4:
+		b.act("upgrade", {"unit": 0, "path": path})
+	for i in 2:
+		b.act("upgrade", {"unit": 0, "path": 1 - path})
+	var used_active := false
+	var ally_buffed := false
+	var buddy = b.units[1]
+	for t in 2700:
+		if b.can_call_wave() and b.wave_idx < 4:
+			b.act("wave")
+		# Strong creatures kill enemies on the tick they enter range, so try as they approach.
+		if not used_active and _approaching(b, u):
+			used_active = b.act("active", {"unit": 0})
+		b.update(Battle.STEP)
+		if buddy.supporters.has(u) and buddy.buff_dmg + buddy.buff_range + buddy.buff_rate + buddy.buff_crit > 0.0:
+			ally_buffed = true
+		if b.over:
+			break
+	return {"damage": u.damage, "kills": u.kills, "support": u.support, "tiers": u.tiers, "active": used_active, "capstone": capstone,
+		"aura": b.has_aura(u), "ally_buffed": ally_buffed}
+
+
+func _approaching(b, u) -> bool:
+	var r: float = b.stat_range(u) + 40.0
+	for e in b.enemies:
+		if e.alive and u.pos.distance_to(e.pos) <= r:
+			return true
+	return false
+
+
+func _pad_near(b, pos: Vector2) -> int:
+	var best := -1
+	var bd := INF
+	for i in b.pads.size():
+		if b.can_deploy_on(i) and b.pads[i].distance_to(pos) < bd:
+			bd = b.pads[i].distance_to(pos)
+			best = i
+	return best
+
+
+# --- balance ----------------------------------------------------------------
+
+func _suite_balance() -> void:
+	var only := String(opts.get("stage", ""))
+	var ring := int(opts.get("ring", "0"))
+	var squad := String(opts.get("squad", ""))
+	var runs := int(opts.get("runs", str(RUNS)))
+	print("%s, %d runs per stage, tier %d (%s waves)" % ["Squad " + squad if squad != "" else "Fresh level-1 starters", runs, _balance_tier(), Game.econ["tier_waves"][_balance_tier()]])
+	for stage in Game.stages:
+		if only != "" and stage["id"] != only:
+			continue
+		if ring > 0 and int(stage["ring"]) != ring:
+			continue
+		var wins := 0
+		var core_sum := 0
+		var waves_sum := 0
+		var leftover_sum := 0
+		var cards_sum := 0
+		var upgrades_sum := 0
+		var reactions_sum := 0
+		var secs := 0.0
+		var died_at := []
+		for i in runs:
+			Game.new_game(["A", "B", "C"])
+			if squad != "":
+				_set_squad(squad)
+			var b = _play(stage, Game.bench_machines(), _balance_tier())
+			if b.victory:
+				wins += 1
+			else:
+				died_at.append(b.waves_cleared + 1)
+			core_sum += b.core_hp
+			waves_sum += b.waves_cleared
+			leftover_sum += b.charge
+			cards_sum += b.cards_bought.size()
+			for u in b.units:
+				upgrades_sum += b.upgrade_tiers(u)
+			for k in b.reaction_counts:
+				reactions_sum += int(b.reaction_counts[k])
+			secs += b.time
+		print("%-18s wins %d/%d  core %4.1f  waves %4.1f  left %3.0f  cards %4.1f  upg %4.1f  react %3.0f  %3.0fs%s" % [
+			stage["name"], wins, runs, float(core_sum) / runs, float(waves_sum) / runs, float(leftover_sum) / runs,
+			float(cards_sum) / runs, float(upgrades_sum) / runs, float(reactions_sum) / runs, secs / runs, ("  lost at wave " + str(died_at)) if not died_at.is_empty() else ""])
+
+
+## "Na:6,Cu:5,Cl:6" -> replace the bench with those models at those levels.
+func _set_squad(spec: String) -> void:
+	Game.save["machines"] = []
+	Game.save["bench"] = []
+	for part in spec.split(","):
+		var bits := part.split(":")
+		var m := Game.make_machine(bits[0], bits[0])
+		m["level"] = int(bits[1]) if bits.size() > 1 else 1
+		Game.save["machines"].append(m)
+		Game.save["bench"].append(m["id"])
+
+
+# --- campaign ---------------------------------------------------------------
+
+func _suite_campaign() -> void:
+	print("One region at a time: the bot heads in the direction its squad counters best, clears that region's")
+	print("6 stages in order, then picks again; the beacon last. Recruits guaranteed creatures after wins;")
+	print("replays recent stages when stuck.")
+	Game.new_game(["Pip", "Rivet", "Moss"])
+	var stuck := false
+	while Game.regions_completed() < Game.regions.size() and not stuck:
+		var rid := Game.current_region()
+		if rid == "":
+			rid = _pick_region()
+			var reg := Game.region(rid)
+			print("  -> region %d of 8: %s (%s, %s waves)" % [Game.regions_completed() + 1, reg["name"], Game.type_name(String(reg["type"])), Game.wave_key(_first_stage(rid))])
+		for st in _region_chain(rid):
+			if Game.save["cleared"].has(st["id"]):
+				continue
+			if not _campaign_stage(st):
+				stuck = true
+				break
+	if not stuck:
+		_campaign_stage(Game.stage_by_id("beacon"))
+	var pts := {}
+	for t in Game.type_order:
+		if Game.points(t) > 0:
+			pts[t] = Game.points(t)
+	print("    %s: regions %d/8, cores %d/8, creatures %d, salvage left: %s" % ["STUCK" if stuck else "DONE", Game.regions_completed(), Game.cores(), (Game.save["machines"] as Array).size(), JSON.stringify(pts)])
+
+
+## Up to 3 tries; if they all fail, replay the two most recently cleared stages for XP and salvage,
+## then 3 more tries. Returns whether the stage was cleared.
+func _campaign_stage(stage: Dictionary) -> bool:
+	for round in 2:
+		for attempt in 3:
+			if _campaign_play(stage, "try %d" % (round * 3 + attempt + 1)):
+				return true
+		if round == 0:
+			var recent: Array = (Game.save["cleared"] as Dictionary).keys().slice(-2)
+			for id in recent:
+				_campaign_play(Game.stage_by_id(String(id)), "grind")
+	return false
+
+
+func _campaign_play(stage: Dictionary, tag: String) -> bool:
+	_pick_bench(stage)
+	var b = _play(stage, Game.bench_machines())
+	var res := Game.apply_results(b.summary())
+	var squad := []
+	for r in res["rows"]:
+		squad.append("%s%s L%d" % [r["m"]["model"], "*" if r["mvp"] else "", r["m"]["level"]])
+	var career: Array = res["rows"].map(func(r): return _career_xp(r["m"]))
+	career.sort()
+	var extra := ""
+	if res["core"] != "":
+		extra = "  CORE %s (%d/8)" % [res["core"], Game.cores()]
+	if res["ending"]:
+		extra = "  ENDING"
+	var react := 0
+	for k in res["reactions"]:
+		react += int(res["reactions"][k])
+	print("%-19s %s %-6s core %2d/%2d  waves %2d/%d  cards %2d  react %4d  xp %5.1fk  [%s]%s" % [
+		stage["name"], "WIN " if res["victory"] else "LOSS", tag, res["core_hp"], res["core_max"], res["waves_cleared"], res["waves_total"],
+		(res["cards"] as Array).size(), react, float(career[-1]) / 1000.0, " ".join(squad), extra])
+	_recruit_all()
+	return res["victory"]
+
+
+## The direction a sensible player picks: where their strongest creatures have the best type matchups.
+func _pick_region() -> String:
+	var mine: Array = (Game.save["machines"] as Array).duplicate()
+	mine.sort_custom(func(a, b): return int(a["level"]) > int(b["level"]))
+	mine = mine.slice(0, Game.bench_size())
+	var best := ""
+	var best_score := -1.0
+	for r in Game.regions:
+		var rid := String(r["id"])
+		if Game.region_complete(rid):
+			continue
+		var score := 0.0
+		for m in mine:
+			score += Game.type_mult(String(m["type"]), String(r["type"]))
+		if score > best_score:
+			best_score = score
+			best = rid
+	return best
+
+
+## A region's stages in play order, following each stage's "requires".
+func _region_chain(rid: String) -> Array:
+	var chain := [_first_stage(rid)]
+	var rest := Game.region_stages(rid)
+	while chain.size() < rest.size():
+		var prev := String(chain[-1]["id"])
+		var next := rest.filter(func(st): return String(st.get("requires", "")) == prev)
+		if next.is_empty():
+			break
+		chain.append(next[0])
+	return chain
+
+
+## Every XP point a creature has earned (its level's worth plus progress toward the next).
+func _career_xp(m: Dictionary) -> float:
+	var total := float(m["xp"])
+	for lv in range(1, int(m["level"])):
+		total += Game.xp_to_next(lv)
+	return total
+
+
+## Best squad for the stage, the way a sensible player picks: level times type advantage, then a nudge
+## for machines that complete a reaction with someone already picked.
+func _pick_bench(stage: Dictionary) -> void:
+	var rt := Game.stage_type(stage)
+	var pool: Array = (Game.save["machines"] as Array).duplicate()
+	var picked := []
+	var classes := []
+	while picked.size() < Game.bench_size() and not pool.is_empty():
+		var best = null
+		var best_score := -1.0
+		for m in pool:
+			# About 70% of a region's enemies are its element; the rest are mixed.
+			var share := float(Game.econ["region_type_share"]) if rt != "" else 0.0
+			var mult := share * (Game.type_mult(m["type"], rt) if rt != "" else 1.0) + (1.0 - share)
+			# Strength from level (not the raw level number, so any XP curve picks alike), the creature's own
+			# damage output, and type advantage.
+			var score := (1.0 + float(Game.econ["level_damage"]) * Game.level_growth(int(m["level"]))) * _base_dps(String(m["model"])) * mult
+			if Game.reactions_for(classes + [m["type"]]).size() > Game.reactions_for(classes).size():
+				score *= 1.25
+			if classes.count(m["type"]) >= 2:
+				score *= 0.7
+			if score > best_score:
+				best_score = score
+				best = m
+		picked.append(best)
+		classes.append(best["type"])
+		pool.erase(best)
+	Game.save["bench"] = picked.map(func(m): return int(m["id"]))
+
+
+## A creature's damage per second from its file (support creatures count as an average attacker).
+func _base_dps(model_id: String) -> float:
+	var cd := Game.model(model_id)
+	for p in cd.get("passives", []):
+		if String(p.get("type", "")) == "aura":
+			return 10.0
+	var n := float(maxi(1, int(cd["attack"].get("targets", 1))))
+	if String(cd["attack"]["delivery"]) == "pulse":
+		n = 3.0
+	return float(cd["stats"]["damage"]) * float(cd["stats"]["rate"]) * n
+
+
+## Accept all guaranteed stage rewards before choosing the next squad.
+func _recruit_all() -> void:
+	while not Game.pending_find().is_empty():
+		Game.befriend(Game.random_names(1)[0])
+
+
+# --- helpers ----------------------------------------------------------------
+
+## The region wave set for balance runs: --tier=N, otherwise the first region.
+func _balance_tier() -> int:
+	if opts.has("tier"):
+		return int(opts["tier"])
+	return 0
+
+
+func _play(stage: Dictionary, bench: Array, tier: int = -1):
+	var b = Battle.new()
+	b.setup(stage, bench, 0, tier)
+	if opts.has("log"):
+		var log := RunLog.new()
+		var id := Game.next_run_id()
+		log.open(id, String(stage["id"]))
+		b.logger = log.write
+		b.log_start(id)
+		b.ended.connect(func(v): log.close({"stage": stage["id"], "victory": v}))
+		print("    log: " + log.path)
+	var t := 0
+	while not b.over and t < MAX_TICKS:
+		Bot.step(b)
+		b.update(Battle.STEP)
+		t += 1
+	if not b.over:
+		push_error("Stage %s did not finish in time" % stage["id"])
+	return b
+
+
+func _check(ok: bool, what: String) -> void:
+	print("%s  %s" % ["PASS" if ok else "FAIL", what])
+	if not ok:
+		fails += 1

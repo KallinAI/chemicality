@@ -1,0 +1,183 @@
+extends Control
+## Pre-stage squad picker: choose up to Game.bench_size() creatures from your roster for the bench.
+
+const UI = preload("res://scripts/ui.gd")
+
+var main
+var params := {}
+var stage: Dictionary
+var region: Dictionary
+var bench: Array = []
+var note := ""
+## The run's seed is rolled here so the squad screen can show this run's conditions.
+var seed_value := 0
+var mutator_ids: Array = []
+
+
+func _ready() -> void:
+	stage = params["stage"]
+	region = Game.region(String(stage["region"]))
+	bench = (Game.save["bench"] as Array).duplicate()
+	seed_value = (randi() % 2000000000) + 1
+	mutator_ids = Game.roll_mutators(stage, seed_value)
+	_rebuild()
+
+
+func _rebuild() -> void:
+	for c in get_children():
+		remove_child(c)
+		c.queue_free()
+	var rtype := Game.stage_type(stage)
+	var rcol := Game.stage_color(stage)
+	add_child(UI.backdrop())
+
+	# Header
+	add_child(UI.place(UI.rect(UI.PANEL_DARK), 0, 0, 640, 20))
+	add_child(UI.place(UI.label("%s  -  %s" % [stage["name"], Game.stage_place(stage)], 9, rcol), 8, 3, 400, 14))
+	add_child(UI.place(UI.label("PREPARE / DEPLOY", 8, UI.ACCENT), 520, 4, 116, 12))
+	var reward := Game.stage_creature(stage)
+	if reward != "" and note == "":
+		var who := Game.model_name(reward) if Game.has_met(reward) else "Unknown %s creature" % String(Game.model(reward)["rarity"])
+		var reward_hint := UI.rich("{leaf} %s%s" % [who, " / in your roster" if Game.owned_count(reward) > 0 else " / clear to meet"], 8, UI.GOOD if Game.owned_count(reward) > 0 else UI.WARN, HORIZONTAL_ALIGNMENT_CENTER)
+		add_child(UI.place(reward_hint, 90, 338, 438, 12))
+
+	add_child(UI.place(UI.panel(), 4, 24, 632, 66))
+	add_child(UI.place(UI.wrap_label(String(stage["blurb"]), 620, 8, UI.TEXT), 10, 27, 620, 12))
+	var counters := ", ".join(Game.counters_of(rtype).map(func(t): return Game.type_name(t))) if rtype != "" else ""
+	var resisted := ", ".join(Game.resisted_by(rtype).map(func(t): return Game.type_name(t))) if rtype != "" else ""
+	var share := roundi(float(Game.econ["region_type_share"]) * 100.0)
+	var l1 := UI.label("Enemies of every element converge on the beacon. Bring your strongest, most varied squad." if rtype == "" else "Enemies here are mostly %s (~%d%%).  Hits harder (x1.5): %s.   Resisted (x0.5): %s." % [Game.type_name(rtype).to_upper(), share, counters, resisted], 8, rcol.lightened(0.2))
+	add_child(UI.place(l1, 10, 43, 620, 12))
+	var wcfg := Game.wave_config(stage)
+	var boss_name := String(Game.enemies[stage.get("boss", wcfg["boss"])]["name"])
+	var l2 := UI.rich("{wave} %d waves   {crown} elites every %dth   {skull} the %s at the end   {salvage} %s" % [int(wcfg["count"]), int(wcfg["elite_every"]), boss_name, "mixed salvage" if rtype == "" else "mostly " + Game.type_name(rtype)], 8, UI.DIM)
+	if stage.get("boss_stage", false):
+		l2 = UI.rich("{wave} %d waves   {crown} elites every %dth   {skull} the %s guards the %s core   {salvage} mostly %s" % [int(wcfg["count"]), int(wcfg["elite_every"]), boss_name, Game.type_name(rtype), Game.type_name(rtype)], 8, UI.DIM)
+	add_child(UI.place(l2, 10, 55, 620, 12))
+	var cond := ""
+	var vent_types := []
+	for v in stage.get("vents", []):
+		vent_types.append("%s%s" % [UI.salvage_icon(String(v[1])), Game.type_name(String(v[1]))])
+	if not vent_types.is_empty():
+		cond += "Vents: " + " ".join(vent_types) + " (that element hits 30% harder on them)."
+	if stage.get("extra_paths", []).size() > 0:
+		cond += "   {wave} Two lanes."
+	for id in mutator_ids:
+		var m := Game.mutator(String(id))
+		cond += "   {%s} %s: %s" % [String(m.get("icon", "wave")), m["name"], m["desc"]]
+	var l3 := UI.rich(cond, 7, UI.WARN if not mutator_ids.is_empty() else UI.DIM)
+	l3.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	add_child(UI.place(l3, 10, 67, 620, 22))
+
+	# Inventory
+	add_child(UI.place(UI.label("01 / ROSTER / SELECT YOUR SQUAD", 7, UI.DIM), 8, 94, 310, 10))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(UI.place(scroll, 4, 106, 422, 220))
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 4)
+	grid.add_theme_constant_override("v_separation", 4)
+	scroll.add_child(grid)
+	for m in Game.save["machines"]:
+		grid.add_child(_card(m, rtype))
+
+	# Bench
+	add_child(UI.place(UI.panel(), 432, 94, 204, 232))
+	var slots := Game.bench_size()
+	add_child(UI.place(UI.label("SQUAD  %d/%d" % [bench.size(), slots], 8, UI.TEXT), 438, 97, 120, 12))
+	add_child(UI.place(UI.label("READY", 6, UI.FAINT), 596, 99, 34, 10))
+	# 30px slots fit 6; bigger squads get compact slots with the matchup beside the name.
+	var row := 30 if slots <= 6 else floori(180.0 / slots)
+	var compact := row < 30
+	for i in slots:
+		var y := 110 + i * row
+		if i < bench.size():
+			var m := Game.machine_by_id(int(bench[i]))
+			var col := Game.type_color(m["type"])
+			var ps := row - 2 if compact else 24
+			add_child(UI.place(UI.portrait(String(m.get("model", m["type"])), ps, int(m["level"])), 438, y + (0 if compact else 2), ps, ps))
+			add_child(UI.place(UI.label(String(m["name"]), 9, col.lightened(0.2)), 466 if compact else 470, y - (1 if compact else 0), 110, 12))
+			add_child(UI.place(UI.label("%s %s  Lv %d" % [Game.form_name(String(m.get("model", m["element"])), int(m["level"])), Game.type_name(m["type"]), int(m["level"])], 7, UI.DIM), 466 if compact else 470, y + (10 if compact else 12), 120, 10))
+			var mult := Game.type_mult(m["type"], rtype) if rtype != "" else 1.0
+			if mult != 1.0:
+				var ml := UI.label(UI.fmt_mult(mult) if compact else "%s here" % UI.fmt_mult(mult), 7, UI.WARN if mult > 1.0 else UI.BAD)
+				if compact:
+					ml.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+				add_child(UI.place(ml, 546 if compact else 470, y + (0 if compact else 21), 38 if compact else 100, 10))
+			add_child(UI.place(UI.button("remove", _toggle.bind(int(m["id"])), 7), 588, y + (3 if compact else 6), 42, 16))
+		else:
+			add_child(UI.place(UI.label("%02d / EMPTY SLOT" % (i + 1), 7, UI.FAINT), 445, y + (5 if compact else 8), 120, 10))
+	# Reactions this squad can set off.
+	var classes := []
+	for id in bench:
+		var t := String(Game.machine_by_id(int(id)).get("type", ""))
+		if t != "" and not classes.has(t):
+			classes.append(t)
+	var rx := []
+	for r in Game.reactions_for(classes):
+		rx.append("%s%s %s" % [UI.salvage_icon(String(r["pair"][0])), UI.salvage_icon(String(r["pair"][1])), r["name"]])
+	add_child(UI.place(UI.label("REACTIONS", 6, UI.ACCENT), 438, 291, 100, 9))
+	var rl := UI.rich("  ".join(rx) if not rx.is_empty() else "None yet: pair elements that react (e.g. Alkali + Halogen).", 6, UI.TEXT if not rx.is_empty() else UI.FAINT)
+	rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	add_child(UI.place(rl, 438, 300, 194, 24))
+
+	if note != "":
+		var nl := UI.label(note, 8, UI.BAD)
+		nl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		add_child(UI.place(nl, 120, 334, 400, 12))
+
+	add_child(UI.place(UI.button("Back", func(): main.goto("hub"), 9), 8, 332, 70, 22))
+	var go := UI.primary(UI.button("LAUNCH", _launch, 10))
+	go.disabled = bench.is_empty()
+	add_child(UI.place(go, 536, 332, 100, 22))
+
+
+func _card(m: Dictionary, rtype: String) -> Control:
+	var col := Game.type_color(m["type"])
+	var in_bench := bench.has(int(m["id"]))
+	var b := UI.button("", _toggle.bind(int(m["id"])), 8)
+	b.toggle_mode = true
+	b.set_pressed_no_signal(in_bench)
+	b.custom_minimum_size = Vector2(208, 62)
+	b.add_child(UI.place(UI.portrait(String(m.get("model", m["type"])), 30, int(m["level"])), 6, 6, 30, 30))
+	var name_label := UI.label(String(m["name"]), 10, col.lightened(0.2))
+	name_label.clip_text = true
+	b.add_child(UI.place(name_label, 43, 4, 120, 14))
+	var lv := UI.label("Lv %d" % int(m["level"]), 8, UI.TEXT)
+	lv.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	b.add_child(UI.place(lv, 163, 5, 38, 12))
+	var t: Dictionary = Game.types[m["type"]]
+	var mid := String(m.get("model", m["element"]))
+	b.add_child(UI.place(UI.label("%s (%s) / %s" % [Game.form_name(mid, int(m["level"])), mid, t["name"]], 7, UI.DIM), 43, 19, 150, 10))
+	var mult := Game.type_mult(m["type"], rtype) if rtype != "" else 1.0
+	var ml := UI.label("%s vs region" % UI.fmt_mult(mult), 7, UI.WARN if mult > 1 else (UI.BAD if mult < 1 else UI.DIM))
+	b.add_child(UI.place(ml, 43, 30, 96, 10))
+	if in_bench:
+		b.add_child(UI.place(UI.label("READY", 6, UI.ACCENT), 171, 31, 32, 9))
+	var xp_need := Game.xp_to_next(int(m["level"]))
+	UI.meter(b, 7, 46, 194, float(m["xp"]) / xp_need, col)
+	var stats := "%s / %d kills / %d MVP" % [t["role"], int(m["kills"]), int(m["mvps"])]
+	b.add_child(UI.place(UI.label(stats, 6, UI.FAINT), 7, 50, 194, 10))
+	b.tooltip_text = "%s: %s\nXP %d/%d / %d stages cleared" % [Game.model_name(mid), String(Game.model(mid).get("desc", t["blurb"])), floori(float(m["xp"])), roundi(xp_need), int(m["stages_cleared"])]
+
+	return b
+
+
+func _toggle(id: int) -> void:
+	note = ""
+	if bench.has(id):
+		bench.erase(id)
+	elif bench.size() >= Game.bench_size():
+		note = "The squad holds %d creatures. Remove one first." % Game.bench_size()
+	else:
+		bench.append(id)
+	call_deferred("_rebuild")
+
+
+func _launch() -> void:
+	if bench.is_empty():
+		return
+	Game.save["bench"] = bench
+	Game.save_game()
+	main.goto("stage", {"stage": stage, "seed": seed_value})

@@ -1,0 +1,8 @@
+file 'alkali.mp4'
+file 'alkaline.mp4'
+file 'transition.mp4'
+file 'metalloid.mp4'
+file 'carbon.mp4'
+file 'halogen.mp4'
+file 'noble.mp4'
+file 'radioactive.mp4'

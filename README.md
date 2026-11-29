@@ -1,0 +1,161 @@
+# Towers (v0.4)
+
+A tower defense game about named, persistent elemental creatures from the periodic table. Element
+classes react with each other, and the campaign covers 49 stages around a crash site.
+
+**v0.4: 32 unique elemental companions.** Every species has its own stats, attack, active,
+passives, and two upgrade paths. The [bestiary](docs/BESTIARY.md) describes the whole roster.
+[Designing creatures](docs/CREATURES.md) is the authoring guide.
+
+Creatures have **four forms: levels 1, 25, 50 and 75**. The level cap remains 100.
+Species-specific projectiles, beams, arcs, fields and actives accompany animated windups, strikes
+and recoveries. The field guide's **EVOLUTIONS** button previews every form and its attack movement.
+All 32 creatures now use drawn animation cels with moving jaws, legs, tails, wings, trunks and tentacles.
+See [the animation artwork](assets/art/attacks/README.md) for the roster and exact art prompts.
+Existing saves keep their companions; saved levels select the appropriate form automatically.
+
+Eight painted biomes, illustrated enemies, a reactor and crashed survey ship, cinematic title
+scenery, and a shaded planetary survey map surround the companions. All artwork ships in
+`assets/art/`; there are no runtime downloads. [Creature artwork and prompts](assets/art/CREATURES.md)
+and [environment artwork](assets/art/README.md) document the built-in generation workflow.
+
+## Play
+
+```sh
+godot --path ~/Documents/towers
+```
+
+Or open Godot, choose **Import**, select `project.godot`, then press **F5**.
+The window opens at the largest integer multiple of 640x360 that fits your screen.
+
+### Controls
+
+| Input | Action |
+| --- | --- |
+| Click a squad creature (or `1`-`8`), then a glowing pad | Deploy it |
+| Click a deployed creature | Select it: range, stats, upgrade paths, targeting, active |
+| `Space` | Start the next wave, or call it early for bonus Charge (this closes an open draft) |
+| `Q` | Fire the selected creature's active ability |
+| `T` / targeting button | Cycle targeting: first, last, strongest, weakest |
+| `D` | Show or hide the field draft |
+| `F` / top-bar buttons | Cycle speed 1x / 2x / 3x |
+| `P` | Pause |
+| `Esc` / right-click | Cancel selection |
+| Hover an enemy | Its type, HP, armor, shield, traits, residues, and your squad's multipliers against it |
+
+## How it plays
+
+- **8 classes, unique creatures.** Each element group is a class. The class sets the element, type chart, reactions,
+  vents and salvage. Each creature in it has its own attack, active and upgrades. Examples from the roster:
+  - **Alkali:** Cinderkit, Brineback, Kettlehorn, and Sunbelly mix rapid sparks, salt artillery, close defense, and solar clusters.
+  - **Transition:** armor-stripping Lodestone, chaining Coppercoil, elite hunter Anvilwing, and gold-gathering Auricrow.
+  - **Halogen (F, Cl, Br, I):** acid.
+  - **Noble:** Lanternray and Starwhale channel light, Dreamdrift controls crowds, and Miragefox fires at multiple targets.
+  - **Earth (Mg, Ca, Sr, Ba; the alkaline earth metals):** slowing and stunning flares.
+  - **Metalloid (B, Si, Ge, Sb):** support auras and target marks. Aura creatures share the XP of the creatures they boost.
+  - **Carbon (graphite, fullerene, nanotube, diamond):** piercing shards.
+  - **Radioactive (Th, U, Pu, Po):** radiation fields whose kills burst in chain reactions.
+- **Elemental reactions.** Every direct hit leaves its element's residue on the enemy for 3s. Hitting it with an element
+  that reacts triggers a named reaction. There are 12, listed in `data/reactions.json`, for example:
+  - Alkali + Halogen: **Salt Burst**
+  - Transition + Halogen: **Galvanic Corrosion**
+  - Noble + Transition: **Plasma Arc**
+  - Carbon + Radioactive: **Moderated Fission**
+  - Metalloid + Earth: **Vitrify**
+
+  The squad screen and the stage sidebar list the reactions your squad can trigger.
+- **Upgrade paths.** Each creature has its own 2 paths of 4 tiers. One path can reach its tier-4 capstone; the other
+  stops at tier 2. Costs rise per tier, so you can't max out every creature.
+- **Field draft.** After every 3rd cleared wave (`draft_every`), 4 cards in their class's color, only ones that apply to
+  your squad and none you've already seen this stage. Cards last the rest of the stage. Buy any number with Charge (each
+  costs 15% more than the last), or reroll. The draft closes when the next wave starts. 48 cards in `cards.json`.
+- **Element vents.** Some pads glow with an element. A creature of that element on a vent deals +30% damage and has more range.
+- **Conditions.** Each run rolls weather-like modifiers (Acid Rain, Ion Storm, Swarm, Volatile Air and more). Harder wave
+  sets roll more of them. The squad screen shows them before you launch.
+- **Stage difficulty.** Enemy health, traits, waves and Charge scaling come from the stage and its region's wave set.
+  Clearing other stages does not make old stages harder. Opening stages have gentler enemies every time you play them.
+- **Squads of 8.** Bring up to 8 creatures into a stage (`bench_size` in `economy.json`). Each deploy costs more than the
+  last, so the 7th and 8th are a real investment.
+- **Leveling and forms.** XP needed grows slowly (0.8% per level), so a creature you field often reaches its second form
+  around the end of the third region, its third around the end of the sixth, and its fourth in the last. Levels add damage,
+  range and deploy cost with diminishing returns (`level_curve`): +21% damage at Lv 2, +43% at Lv 10, +60% at Lv 25,
+  +76% at Lv 50, +87% at Lv 75, +96% at Lv 100.
+- **Random starters.** A new game rolls 3 commons of different elements (at most one support creature and one
+  late bloomer; rules in `machines.json`). The map suggests the region they counter best, and each region's opening stage has a gentler HP setting, so any trio can win its opener.
+- **New creatures start at level 1.** Creatures below the squad's average level earn 2.5x XP until they catch up.
+- **Campaign: one region at a time.** Pick any of the 8 directions from the crash site. Once you clear a region's first
+  stage you're committed: the other directions stay locked until you clear all 6 of its stages. Then pick the next.
+  Cleared stages can always be replayed. Each region's stages, in order:
+  - **1A, 1B:** openers with a Titan.
+  - **2A:** a Warden guards the region's element core.
+  - **2B:** a Titan.
+  - **3A:** two lanes and a Warden.
+  - **3B:** two lanes and a Behemoth. Beating it masters the class: +10% damage for that class's creatures, forever.
+
+  Each region gets harder with how many regions you've already secured: `tier_waves` in `economy.json` gives the wave
+  set for the 1st through 8th region (now ring-1 waves for regions 1-3, ring-2 for 4-6, ring-3 for 7-8). Within a
+  region, `hp_mult` in `stages.json` rises from 1.0 to 1.45 toward the Behemoth. Securing all 8 regions unlocks
+  **The Beacon**, the finale.
+- **Guaranteed creature discoveries.** Each region introduces its two common creatures after **1A** and **1B**, its
+  uncommon after **2B**, and its rare after the final **3B Behemoth**. These are fixed rewards (`"creature"` on a stage
+  in `stages.json`). On returning to camp, a short reveal lets you name the creature and bring it along at level 1,
+  or let it go. Replaying its stage lets you meet a declined creature again. Species already in your roster are skipped.
+  Reveals are saved until you decide. Existing saves receive any unowned rewards from stages already cleared.
+- **Command center.** The planetary map sits beside the next mission, a six-stage region route, the next creature
+  discovery and your ready squad. **Journal** opens the story and activity notes on a separate screen.
+- **Field guide.** Every species by element, where it lives, and its four forms. Species you haven't met show as
+  silhouettes, with the stage to clear to meet them. Region book icons open their local guide.
+- **Salvage.** Defeated natives still drop salvage of their element, but nothing spends it right now.
+
+## Run logs
+
+Every stage you play gets a run ID (for example `R-0007`). It's shown at the bottom-left of the map and on the results
+screen; mention it when you give feedback. Logs are in
+`~/Library/Application Support/Godot/app_userdata/Towers/runs/`. Each records the seed, region wave set, conditions and squad,
+plus every action, reaction, leak and level-up, a summary for each wave, and the result. New runs replay exactly. Runs recorded before the removal of global difficulty scaling may diverge (the replay reports changed data):
+
+```sh
+godot --headless --path . -- --replay=R-0007                 # verify it reproduces
+godot --path . -- --replay=R-0007 --shots=/tmp/r7            # watch it; screenshot each wave
+```
+
+## Tuning
+
+Balance lives in `data/*.json`, with no code changes needed:
+
+| File | Contents |
+| --- | --- |
+| `economy.json` | Charge, squad size, deploy costs and economy scaling, wave set per region (`tier_waves`), XP curve and level scaling, crits, cards, vents, mastery |
+| `creatures/*.json` | One file per creature: stats, attack, active, passives, upgrade paths, look ([guide](docs/CREATURES.md)) |
+| `machines.json` | The starting creatures for a new game |
+| `upgrades.json` | Upgrade tier costs and the one-capstone rule |
+| `reactions.json` | The 12 reactions |
+| `mutators.json` | Conditions, and how many each wave set's ring rolls |
+| `cards.json` | Field draft cards |
+| `enemies.json` | Enemy kinds (bosses: Titan, Warden, Behemoth, Colossus) and traits |
+| `waves.json` | Wave sets for rings 1-3 and the finale, each with its `ring` and `hp_scale` |
+| `stages.json` | Regions and all 49 stages: guaranteed creature rewards (`creature`), paths, lanes, pads, vents, unlock chain, boss, HP |
+| `types.json` | The element chart |
+
+## Tests
+
+Run only what your change needs:
+
+```sh
+python3 tools/test.py                  # the suites affected by files changed since the last passing run
+python3 tools/test.py unit creatures   # rules, creature validation, every building block, every creature (~5s)
+python3 tools/test.py creatures --creature=K   # one creature after editing data/creatures/K.json
+python3 tools/test.py balance --ring=2 --squad=Na:30,Cu:30,Cl:30,Si:28,Ne:28,U:28,Fe:26,Li:26 --tier=3
+python3 tools/test.py campaign         # the bot plays the campaign region by region, recruiting as it goes (~1.5 min)
+python3 tools/test.py ui               # windowed click-through playtest with screenshots (~40s)
+godot --path . -- --presentation-test=/tmp/towers_presentation  # all 128 forms and 32 attacks
+```
+
+`balance` runs one Godot process per stage in parallel. Add `--log=1` to write bot run logs you can inspect.
+Dev modes never touch your real save.
+
+### Not yet (from the design doc)
+
+Stacking (Compounds and Molecules), quirks, pair bonds, milestone abilities, the save export code, and audio.
+
+Animation review capture (add `--review-class=alkali` to inspect a whole family): `godot --path . --fixed-fps 30 -- --drawn-review=/tmp/towers_drawn_review`.

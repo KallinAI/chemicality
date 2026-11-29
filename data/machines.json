@@ -1,0 +1,24 @@
+{
+  "starters": [
+    "Na",
+    "Fe",
+    "Cl"
+  ],
+  "random_starters": {
+    "count": 3,
+    "rarities": [
+      "common"
+    ],
+    "distinct_classes": true,
+    "max_support": 1,
+    "late_bloomers": [
+      "Ar",
+      "Th",
+      "U",
+      "Si",
+      "B",
+      "Ca"
+    ],
+    "max_late_bloomers": 1
+  }
+}

@@ -1,0 +1,441 @@
+extends Control
+## Illustrated battlefield. Decoration is deterministic and separate from simulation RNG.
+
+const Art = preload("res://scripts/art.gd")
+const Icons = preload("res://scripts/icons.gd")
+const Visuals = preload("res://scripts/visuals.gd")
+const CreatureFX = preload("res://scripts/creature_fx.gd")
+const Evolution = preload("res://scripts/evolution.gd")
+
+signal pad_clicked(index: int)
+signal unit_clicked(unit)
+signal cancelled()
+
+var battle = null
+var selected = null
+var placing = null
+var hover_pad := -1
+var hover_pos := Vector2(-100, -100)
+var font: Font
+var terrain: Array = []
+var terrain_layer: Control
+
+
+func _ready() -> void:
+	font = ThemeDB.fallback_font
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	clip_contents = true
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(String(battle.stage["id"]))
+	for i in 180:
+		var p := Vector2(rng.randf_range(4, 476), rng.randf_range(4, 336))
+		var blocked := false
+		for lane in battle.lanes:
+			var lp: PackedVector2Array = lane["pts"]
+			for k in range(1, lp.size()):
+				if Geometry2D.get_closest_point_to_segment(p, lp[k - 1], lp[k]).distance_to(p) < 20:
+					blocked = true
+		for pad in battle.pads:
+			if p.distance_to(pad) < 19:
+				blocked = true
+		if not blocked:
+			terrain.append({"pos": p, "kind": rng.randi_range(0, 5), "scale": rng.randf_range(0.6, 1.8)})
+	# Retain static ground geometry instead of rebuilding it on every combat frame.
+	terrain_layer = Control.new()
+	terrain_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	terrain_layer.show_behind_parent = true
+	terrain_layer.draw.connect(func():
+		_draw_ground(battle, 0.0)
+		_draw_road(battle, 0.0)
+	)
+	add_child(terrain_layer)
+
+
+func _gui_input(event: InputEvent) -> void:
+	var mm := event as InputEventMouseMotion
+	if mm != null:
+		hover_pos = mm.position
+		hover_pad = pad_at(mm.position)
+		return
+	var mb := event as InputEventMouseButton
+	if mb == null or not mb.pressed:
+		return
+	if mb.button_index == MOUSE_BUTTON_LEFT:
+		hover_pos = mb.position
+		var p := pad_at(mb.position)
+		if p >= 0:
+			var u = battle.pad_unit[p]
+			if u != null:
+				unit_clicked.emit(u)
+			else:
+				pad_clicked.emit(p)
+		else:
+			cancelled.emit()
+		accept_event()
+	elif mb.button_index == MOUSE_BUTTON_RIGHT:
+		cancelled.emit()
+		accept_event()
+
+
+func pad_at(p: Vector2) -> int:
+	if battle == null:
+		return -1
+	for i in battle.pads.size():
+		var c: Vector2 = battle.pads[i]
+		if absf(p.x - c.x) <= 10.0 and absf(p.y - c.y) <= 10.0:
+			return i
+	return -1
+
+
+func _draw() -> void:
+	if battle == null:
+		return
+	var b = battle
+	var t := Time.get_ticks_msec() / 1000.0
+	var region_col := Game.type_color(b.region_type)
+
+	_draw_atmosphere(b, t)
+	_draw_path_arrows(b, t)
+	_draw_core(b, t)
+
+	# Deployment sockets, with a lit collar and pad ID.
+	for i in b.pads.size():
+		var c: Vector2 = b.pads[i]
+		var available: bool = placing != null and b.can_deploy_on(i)
+		var col := Color("#52686a")
+		if available:
+			col = Color("#77d9c6") * (0.75 + 0.2 * sin(t * 4))
+		if i == hover_pad:
+			col = Color("#d8efd6")
+		draw_circle(c + Vector2(1, 4), 13, Color(0, 0, 0, 0.5))
+		draw_arc(c, 11, 0, TAU, 8, Color("#697278"), 2)
+		draw_arc(c + Vector2(0, 1), 12, 0, PI, 8, Color("#1c2832"), 2)
+		draw_rect(Rect2(c - Vector2(9, 8), Vector2(18, 17)), Color("#101d24"))
+		draw_rect(Rect2(c - Vector2(7, 6), Vector2(14, 13)), Color("#26383d"))
+		for side in [-1, 1]:
+			draw_line(c + Vector2(side * 9, -6), c + Vector2(side * 9, 6), col)
+			draw_line(c + Vector2(-6, side * 8), c + Vector2(6, side * 8), col)
+			for k in [-1, 1]:
+				draw_rect(Rect2(c + Vector2(side * 6, k * 5), Vector2.ONE), Color("#80918c"))
+		var vent := String(b.vents.get(i, ""))
+		if vent != "":
+			var vc := Game.type_color(vent)
+			var pulse := 0.5 + 0.5 * sin(t * 3.0 + i)
+			draw_circle(c, 13, Color(vc, 0.07 + 0.05 * pulse))
+			draw_arc(c, 12, 0, TAU, 16, Color(vc, 0.55 + 0.3 * pulse), 1.5)
+			for k in 4:
+				var a := k * TAU / 4.0 + t * 0.6
+				draw_line(c + Vector2.from_angle(a) * 12.0, c + Vector2.from_angle(a) * 15.0, Color(vc, 0.7), 1.0)
+			if b.pad_unit[i] == null:
+				_text(c + Vector2(-24, 28 if placing != null else 22), Game.type_name(vent).to_upper() + " VENT", 48, 5, vc, HORIZONTAL_ALIGNMENT_CENTER)
+		if b.pad_unit[i] == null:
+			draw_line(c - Vector2(3, 0), c + Vector2(3, 0), Color(col, 0.5))
+			draw_line(c - Vector2(0, 3), c + Vector2(0, 3), Color(col, 0.5))
+			if available:
+				draw_arc(c, 12, t, t + PI * 1.4, 24, Color(col, 0.5))
+				_text(c + Vector2(-10, 19), "%02d" % (i + 1), 20, 6, col, HORIZONTAL_ALIGNMENT_CENTER)
+
+	# Range previews
+	if placing != null and hover_pad >= 0 and b.can_deploy_on(hover_pad):
+		var pc: Vector2 = b.pads[hover_pad]
+		var prev_col := Game.type_color(placing.m["type"])
+		draw_circle(pc, b.stat_range(placing), Color(prev_col, 0.08))
+		draw_arc(pc, b.stat_range(placing), 0, TAU, 48, Color(prev_col, 0.6), 1.0)
+		_draw_unit_body(pc, placing, 0.5)
+	if selected != null and selected.deployed:
+		var sc := Game.type_color(selected.m["type"])
+		draw_circle(selected.pos, b.stat_range(selected), Color(sc, 0.06))
+		draw_arc(selected.pos, b.stat_range(selected), 0, TAU, 48, Color(sc, 0.5), 1.0)
+
+	_draw_puddles(b, t)
+
+	# Creatures
+	for u in b.units:
+		if not u.deployed:
+			continue
+		var col := Game.type_color(u.m["type"])
+		for bt in u.beam_targets:
+			if bt != null and bt.alive:
+				CreatureFX.beam(self, u, bt.pos, b.time)
+		if u.level_flash > 0.0:
+			draw_circle(u.pos, 14.0, Color(1, 0.82, 0.4, 0.35 * u.level_flash))
+		_draw_unit_body(u.pos, u, 1.0)
+		if u.active_time > 0.0:
+			draw_arc(u.pos, 12.0 + sin(t * 10.0), 0, TAU, 24, Color(col, 0.8), 1.5)
+		for k in int(u.tiers[0]):
+			draw_rect(Rect2(u.pos + Vector2(-8 + k * 3, -12), Vector2(2, 2)), Color("#ffd166"))
+		for k in int(u.tiers[1]):
+			draw_rect(Rect2(u.pos + Vector2(-8 + k * 3, -15), Vector2(2, 2)), col.lightened(0.3))
+		if b.has_aura(u):
+			var ar: float = b.aura_radius(u)
+			if ar < 2000.0:
+				draw_arc(u.pos, ar, 0, TAU, 48, Color(col, 0.18 + 0.06 * sin(t * 2.0)), 1.0)
+		if u.active_cd <= 0.0 and b.charge >= b.active_cost(u):
+			draw_circle(u.pos + Vector2(7, -7), 2.0, Color("#ffd166"))
+		if u == selected:
+			for sx in [-1, 1]:
+				for sy in [-1, 1]:
+					var corner: Vector2 = u.pos + Vector2(sx * 17, sy * 15)
+					draw_line(corner, corner - Vector2(sx * 4, 0), Color("#fff0ce"), 1.5)
+					draw_line(corner, corner - Vector2(0, sy * 4), Color("#fff0ce"), 1.5)
+
+	# Enemies
+	for e in b.enemies:
+		if not e.alive:
+			continue
+		_draw_enemy(b, e)
+
+	# Every species owns a projectile silhouette and trail.
+	for shot in b.shots:
+		CreatureFX.projectile(self, shot, b.time)
+
+	# Effects
+	for f in b.fx:
+		var k: float = f.time / f.max_time
+		var a := 1.0 - k
+		match f.kind:
+			"ring":
+				draw_arc(f.pos, f.radius * (0.4 + 0.6 * k), 0, TAU, 32, Color(f.color, a), 1.5)
+			"blast":
+				for j in 8:
+					var dir := Vector2.from_angle(j * TAU / 8 + f.pos.x)
+					draw_line(f.pos + dir * f.radius * k * 0.8, f.pos + dir * f.radius * (k + 0.2), Color(f.color.lightened(0.4), a), 1)
+				draw_circle(f.pos, f.radius * (0.5 + 0.5 * k), Color(f.color, 0.25 * a))
+				draw_arc(f.pos, f.radius * (0.5 + 0.5 * k), 0, TAU, 32, Color(f.color, 0.8 * a), 1.5)
+			"flare":
+				draw_circle(f.pos, f.radius * k, Color(f.color, 0.16 * a))
+				draw_arc(f.pos, f.radius * k, 0, TAU, 40, Color(f.color, 0.9 * a), 2.0)
+			"signature":
+				CreatureFX.burst(self, f, b.time)
+			"arc":
+				if f.style != "":
+					CreatureFX.arc(self, f, b.time)
+					continue
+				draw_polyline(f.points, Color(f.color, a), 2.0)
+				draw_polyline(f.points, Color(1, 1, 1, a), 1.0)
+			"text":
+				var fs: int = f.size
+				var wd := 40.0 + fs * 6.0
+				var tp: Vector2 = f.pos + Vector2(-wd / 2.0, -4 - k * (10.0 + fs))
+				if fs > 7:
+					draw_string_outline(font, tp, f.text, HORIZONTAL_ALIGNMENT_CENTER, wd, fs, 3, Color(0, 0, 0, 0.8 * a))
+				_text(tp, f.text, wd, fs, Color(f.color, a), HORIZONTAL_ALIGNMENT_CENTER)
+
+	# Lower map telemetry never intercepts pad clicks.
+	draw_rect(Rect2(0, 326, 190, 14), Color(0.025, 0.06, 0.08, 0.88))
+	draw_rect(Rect2(370, 326, 110, 14), Color(0.025, 0.06, 0.08, 0.88))
+	_text(Vector2(8, 336), "%s // %s" % [b.run_id if b.run_id != "" else "SECTOR", String(b.stage["id"]).to_upper()], 88, 6, Color("#8ba7a5"))
+	var pip := minf(9.0, 92.0 / maxf(1.0, b.total_waves()))
+	for i in b.total_waves():
+		var wc := Color("#77d9c6") if i < b.waves_cleared else Color("#30464e")
+		if i == b.wave_idx - 1 and not b.field_clear():
+			wc = Color("#e3bd6b")
+		var wv: Dictionary = b.waves[i]
+		var hgt := 5.0 if (wv["boss"] or wv["elite"]) else 3.0
+		draw_rect(Rect2(96 + i * pip, 334 - hgt, pip - 2.0, hgt), wc if not wv["boss"] else wc.lerp(Color("#ff6b6b"), 0.5))
+	_text(Vector2(370, 336), "%02d HOSTILES" % b.enemies.size(), 100, 6, Color("#8ba7a5"), HORIZONTAL_ALIGNMENT_RIGHT)
+	_draw_hover_info(b)
+
+
+func _draw_ground(b, _t: float) -> void:
+	Visuals.biome(terrain_layer, Rect2(Vector2.ZERO, size), b.region_type, Color(0.72, 0.78, 0.83))
+	# A subtle lighting gradient adds depth without changing the play area.
+	for i in 18:
+		terrain_layer.draw_rect(Rect2(0, i * 20, size.x, 20), Color(0.01, 0.025, 0.05, i * 0.005))
+
+
+func _draw_road(b, t: float) -> void:
+	for lane in range(b.lanes.size() - 1, -1, -1):
+		_draw_lane(b, t, lane)
+
+
+func _draw_lane(b, t: float, lane: int) -> void:
+	var path: PackedVector2Array = b.lanes[lane]["pts"]
+	terrain_layer.draw_polyline(path, Color(0.02, 0.025, 0.035, 0.65), 27)
+	for p in path:
+		terrain_layer.draw_circle(p, 12.5, Color("#172329"))
+	terrain_layer.draw_polyline(path, Color("#778087"), 21)
+	for p in path:
+		terrain_layer.draw_circle(p, 10.5, Color("#778087"))
+	terrain_layer.draw_polyline(path, Color("#232a30"), 17)
+	for p in path:
+		terrain_layer.draw_circle(p, 8.5, Color("#232a30"))
+	terrain_layer.draw_polyline(path, Color("#3f484c"), 13)
+	for p in path:
+		terrain_layer.draw_circle(p, 6.5, Color("#3f484c"))
+	var d := 12.0
+	while d < b.lane_len(lane) - 8:
+		var p: Vector2 = b.pos_at(d, lane)
+		var dir: Vector2 = (b.pos_at(d + 1, lane) - p).normalized()
+		var n := dir.orthogonal()
+		terrain_layer.draw_line(p - n * 6, p + n * 6, Color("#303a3f"))
+		if int(d) % 60 == 12:
+			for side in [-1, 1]:
+				terrain_layer.draw_line(p + n * side * 10, p + n * side * 10 + dir * 5, Color("#e2bc76"), 1.5)
+		d += 12
+	# Mark the inbound lane at its first visible point.
+	var entry: Vector2 = b.pos_at(28, lane)
+	terrain_layer.draw_arc(entry, 13, -t * 0.3, PI - t * 0.3, 24, Color(0.9, 0.53, 0.31, 0.6))
+	terrain_layer.draw_string(font, entry + Vector2(15, 3), "INBOUND", HORIZONTAL_ALIGNMENT_LEFT, 60, 6, Color("#cb9870"))
+
+
+func _draw_atmosphere(b, t: float) -> void:
+	var col := Game.type_color(b.region_type) if b.region_type != "" else Color("#8cc9ce")
+	for i in 22:
+		var p := Vector2(fposmod(i * 71.3 + t * (2 + i % 3), 480), fposmod(i * 41.7 - t * (1 + i % 2), 340))
+		draw_circle(p, 0.5 if i % 3 else 0.8, Color(col.lightened(0.3), 0.12 + 0.12 * sin(t + i)))
+
+
+func _draw_core(b, t: float) -> void:
+	var core: Vector2 = b.path[b.path.size() - 1]
+	core = Vector2(clampf(core.x, 26, size.x - 26), clampf(core.y, 24, size.y - 42))
+	var frac := float(b.core_hp) / float(b.core_max)
+	var col := Color("#77d9c6").lerp(Color("#ff6b6b"), 1 - frac)
+	draw_circle(core + Vector2(1, 7), 23, Color(0, 0, 0, 0.5))
+	draw_circle(core + Vector2(0, -3), 23 + sin(t * 2), Color(col, 0.08))
+	Visuals.sprite(self, "props-v3.png", 4, Rect2(core + Vector2(-25, -33), Vector2(50, 50)))
+	for i in 20:
+		var a := i * TAU / 20
+		var v := Vector2.from_angle(a)
+		draw_line(core + v * 23, core + v * 25, col if i < ceili(frac * 20) else Color("#30434c"), 1.5)
+	if b.core_flash > 0:
+		draw_circle(core, 26, Color(1, 0.3, 0.3, b.core_flash))
+	_text(core + Vector2(-25, 33), "REACTOR", 50, 6, col, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _draw_path_arrows(b, t: float) -> void:
+	# Animated chevrons along the path show which way enemies walk.
+	var spacing := 40.0
+	var offset := fmod(t * 20.0, spacing)
+	for lane in b.lanes.size():
+		var d := offset
+		while d < b.lane_len(lane):
+			var p: Vector2 = b.pos_at(d, lane)
+			var ahead: Vector2 = b.pos_at(d + 1.0, lane)
+			var dir := (ahead - p).normalized()
+			if dir != Vector2.ZERO:
+				var n := dir.orthogonal()
+				draw_line(p - dir * 2.0 + n * 3.0, p + dir * 1.0, Color(1, 1, 1, 0.07), 1.0)
+				draw_line(p - dir * 2.0 - n * 3.0, p + dir * 1.0, Color(1, 1, 1, 0.07), 1.0)
+			d += spacing
+
+
+func _draw_unit_body(pos: Vector2, u, alpha: float) -> void:
+	var windup: float = 1.0 - u.windup_left / battle.windup_duration(u) if u.windup_left >= 0 else 0.0
+	var strike: float = 1.0 - u.attack_left / 0.55 if u.attack_left > 0 else -1.0
+	Art.creature(self, pos, u.cd, u.visual_scale, u.aim, battle.time, u.flash, alpha, u.level, windup, strike, not u.beam_targets.is_empty(), u.active_pose)
+	if u.evolution_flash > 0:
+		draw_arc(pos, 18 + (2.4 - u.evolution_flash) * 6, 0, TAU, 40, Color(CreatureFX.color(u.cd), u.evolution_flash / 2.4), 1.5)
+	_text(pos + Vector2(6, 13), str(u.level), 10, 6, Color(Color("#d5e5d8"), alpha * 0.8))
+	_text(pos + Vector2(-14, 13), String(u.model_id), 12, 6, Color(Game.type_color(u.cls).lightened(0.3), alpha * 0.9))
+
+
+func _draw_enemy(b, e) -> void:
+	var col := Game.type_color(e.etype)
+	var body := col.darkened(0.15)
+	if e.flash > 0.0:
+		body = Color.WHITE
+	var outline := col.darkened(0.65)
+	var r: float = e.radius
+	var p: Vector2 = e.pos
+	var tick := Time.get_ticks_msec() / 1000.0
+	var step := sin(tick * e.speed * 0.3 + e.dist * 0.1)
+	draw_circle(p + Vector2(1, 3), r + 1, Color(0, 0, 0, 0.35))
+	if e.elite or e.boss:
+		var glow := 0.5 + 0.5 * sin(tick * 6.0 + e.uid)
+		draw_circle(p, r + 6.0, Color(1, 0.82, 0.4, 0.10 + 0.10 * glow))
+		draw_arc(p, r + 5.0, 0, TAU, 24, Color(1, 0.82, 0.4, 0.55 + 0.3 * glow), 1.0)
+	# Gait and armor distinguish enemies even when their elemental colors match.
+	for side in [-1, 1]:
+		for k in [-1, 1]:
+			var knee := p + Vector2(side * (r + 2), k * 3 + step * k)
+			draw_line(p + Vector2(side * r * 0.5, k * 2), knee, Color("#4d6266"), 1.5)
+			draw_line(knee, knee + Vector2(side * 1, 2), outline, 1.5)
+	var sprite_id := 0
+	match e.kind:
+		"skitter": sprite_id = 1
+		"brute": sprite_id = 2
+		"titan", "warden", "colossus": sprite_id = 3
+	var side := maxf(19, r * 2.9)
+	var tint := Color.WHITE.lerp(col, 0.2)
+	var bob := Vector2(0, step * 0.55)
+	Visuals.sprite(self, "props-v3.png", sprite_id, Rect2(p + bob - Vector2(side / 2, side * 0.65), Vector2(side, side)), tint)
+	# Element collars and eyes preserve matchup information on detailed sprites.
+	draw_arc(p + Vector2(0, 2), r + 3, 0.15, PI - 0.15, 16, Color(col, 0.9), 1.5)
+	draw_circle(p + Vector2(0, -2), 1.1, col.lightened(0.3))
+	if e.flash > 0:
+		draw_circle(p, r + 2, Color(1, 1, 1, minf(0.45, e.flash * 2)))
+	if e.armor > 0.0:
+		draw_arc(p, r + 2.0, 0, TAU, 16, Color(0.75, 0.8, 0.9, 0.35 + 0.1 * e.armor), 1.0)
+	if not e.dots.is_empty():
+		draw_circle(p + Vector2(r, -r), 1.5, Color("#8fdc5a"))
+	if not e.residue.is_empty():
+		var k := 0
+		for cls in e.residue:
+			var a := tick * 4.0 + k * TAU / maxf(1.0, e.residue.size())
+			draw_circle(p + Vector2.from_angle(a) * (r + 4.0), 1.6, Game.type_color(String(cls)).lightened(0.2))
+			k += 1
+	if e.boss or e.elite:
+		var mark_tex: Texture2D = Icons.tex("skull" if e.boss else "crown")
+		draw_texture(mark_tex, p + Vector2(-4, -r - 15), Color("#ff8a7a") if e.boss else Color("#ffd166"))
+	if e.shield > 0.0:
+		draw_arc(p, r + 3.0, -PI / 2, -PI / 2 + TAU * e.shield / maxf(1.0, e.max_shield), 20, Color("#7fd3ff"), 1.5)
+	if e.regen > 0.0:
+		draw_line(p + Vector2(r + 1, r - 3), p + Vector2(r + 5, r - 3), Color("#7bd88f"))
+		draw_line(p + Vector2(r + 3, r - 5), p + Vector2(r + 3, r - 1), Color("#7bd88f"))
+	if e.stun_time > 0.0:
+		draw_arc(p, r + 1.5, 0, TAU, 12, Color(1.0, 1.0, 0.6, 0.9), 1.5)
+	elif e.slow_time > 0.0:
+		draw_arc(p, r + 1.0, 0, TAU, 12, Color(0.6, 0.85, 1.0, 0.6), 1.0)
+	if e.hp < e.max_hp:
+		var w := 12.0 if not (e.elite or e.boss) else 2.0 * r + 8.0
+		var top := p + Vector2(-w / 2.0, -r - 4.0)
+		draw_rect(Rect2(top, Vector2(w, 2)), Color(0, 0, 0, 0.7))
+		draw_rect(Rect2(top, Vector2(w * e.hp / e.max_hp, 2)), Color("#7bd88f").lerp(Color("#ff6b6b"), 1.0 - e.hp / e.max_hp))
+
+
+func _draw_puddles(b, _t: float) -> void:
+	for puddle in b.puddles:
+		CreatureFX.field(self, puddle, b.time)
+
+
+func _draw_hover_info(b) -> void:
+	var lines := []
+	for e in b.enemies:
+		if e.alive and e.pos.distance_to(hover_pos) <= e.radius + 3.0:
+			var d: Dictionary = Game.enemies[e.kind]
+			var s := "%s  %s  %d/%d HP" % [d["name"], Game.type_name(e.etype).to_upper(), ceili(e.hp), ceili(e.max_hp)]
+			if e.armor > 0.0:
+				s += "  armor %d" % roundi(e.armor)
+			if e.shield > 0.0:
+				s += "  shield %d" % ceili(e.shield)
+			lines.append([s, Game.type_color(e.etype)])
+			if not e.residue.is_empty():
+				var names := []
+				for cls in e.residue:
+					names.append(Game.type_name(String(cls)))
+				lines.append(["Residue: " + ", ".join(names), Color("#c7d6d2")])
+			if e.elite or e.boss or not e.affixes.is_empty():
+				var tags: Array = e.affixes.map(func(a): return String(Game.affixes[a]["name"]))
+				if e.boss:
+					tags.push_front("BOSS")
+				elif e.elite:
+					tags.push_front("ELITE")
+				lines.append([" / ".join(tags), Color("#ffd166")])
+			for u in b.units:
+				if u.deployed:
+					var m := Game.type_mult(u.m["type"], e.etype)
+					if m != 1.0:
+						lines.append(["%s deals %s" % [u.m["name"], "x" + ("%.1f" % m).trim_suffix(".0")], Color("#ffd166") if m > 1.0 else Color("#8a93a5")])
+			break
+	if lines.is_empty():
+		return
+	var h := 4.0 + 10.0 * lines.size()
+	var top := Vector2(4, size.y - h - 4)
+	draw_rect(Rect2(top, Vector2(190, h)), Color(0, 0, 0, 0.75))
+	for i in lines.size():
+		_text(top + Vector2(4, 10 + i * 10), lines[i][0], 182, 7, lines[i][1])
+
+
+func _text(pos: Vector2, s: String, width: float, fsize: int, col: Color, align := HORIZONTAL_ALIGNMENT_LEFT) -> void:
+	draw_string(font, pos, s, align, width, fsize, col)
