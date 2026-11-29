@@ -17,19 +17,21 @@
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
-  <main id="main" class="wrap">
-    <section class="identity" aria-labelledby="brand-heading">
-      <h1 id="brand-heading"><img src="/assets/brand/vanillak-logo-card.png" width="1536" height="1024" fetchpriority="high" alt="VanillaK Games"></h1>
-      <p>A little vanilla. A lot of play.</p>
-    </section>
-    <article class="game" aria-labelledby="towers-heading">
-      <a class="game-link" href="/towers/" aria-label="Play Towers">
-        <img class="game-image" src="/assets/towers-world.png" width="1672" height="941" alt="">
-        <div class="game-copy"><h2 id="towers-heading">Towers</h2><p>Elemental creature defense.</p></div>
-        <span class="play">Play</span>
-      </a>
+  <header class="header wrap">
+    <a class="brand" href="/" aria-label="VanillaK Games home">
+      <img src="/assets/brand/vanillak-mark.png" width="56" height="56" alt="">
+      <span class="brand-name">Vanilla<span>K</span><small>GAMES</small></span>
+    </a>
+    <p class="tagline">A little vanilla, <em>a lot of play.</em></p>
+    <nav aria-label="Main navigation"><a href="#games">Games</a><a href="mailto:vanillakgames@gmail.com">Say hello</a></nav>
+  </header>
+  <main id="main" class="wrap games">
+    <article class="game" id="games" aria-labelledby="towers-heading">
+      <a class="game-art" href="/towers/" aria-label="Play Towers"><img src="/assets/towers-world.png" width="1672" height="941" fetchpriority="high" alt="Elemental creatures in the world of Towers."></a>
+      <div class="game-copy"><h1 id="towers-heading">Towers</h1><p>Elemental creatures. Your strategy.</p></div>
+      <a class="play" href="/towers/">Play Towers</a>
     </article>
   </main>
-  <footer class="footer wrap"><a href="mailto:vanillakgames@gmail.com">Say hello</a><small>© 2026 VanillaK Games</small></footer>
+  <footer class="footer wrap"><small>© 2026 VanillaK Games</small><a href="https://caroluskhan.com/">caroluskhan.com</a></footer>
 </body>
 </html>
