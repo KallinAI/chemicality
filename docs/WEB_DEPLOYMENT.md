@@ -55,6 +55,9 @@ when only the homepage changes. Godot shell or game changes require a full build
   two virtual game downloads. Both are ignored by Git.
 - `web/worker.mjs` serves the large game files; regular assets are served directly
   by Cloudflare without running the Worker.
+- Selective `assets.run_worker_first` routing must include `/towers/builds/*` as
+  well as `/api/*`. The virtual `.pck` and `.wasm` URLs need the Worker before
+  Static Assets can return a missing-file response.
 - `/api/towers/runs` accepts private playtest log uploads into D1. Browser retries,
   retention, opt-out, and authenticated retrieval are documented in
   [PLAYTEST_LOGS.md](PLAYTEST_LOGS.md).
@@ -102,6 +105,10 @@ The root DNS records are proxied originless addresses used for Worker routes.
 `www.vanillak.games` is bound directly to the redirect Worker as a Custom Domain.
 This also avoids the previous Wix CNAME routing. A local snapshot of the original
 DNS records is kept in `export/dns-before-first-deploy.json`.
+
+The Workers account has the `vanillak-games.workers.dev` subdomain registered,
+which Cloudflare requires before accepting cron schedules. Both deployed Workers
+keep their `workers.dev` and preview URLs disabled; traffic uses the custom domains.
 
 ## Verification and saves
 

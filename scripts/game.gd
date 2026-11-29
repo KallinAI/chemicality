@@ -2,7 +2,7 @@ extends Node
 ## Autoload "Game": static data tables (from res://data/*.json), the persistent save,
 ## and campaign rules that live outside a single stage (XP, salvage, discoveries, results).
 
-const VERSION := "0.4"
+const VERSION := "0.4.1"
 const Schema = preload("res://scripts/creature_schema.gd")
 const Evolution = preload("res://scripts/evolution.gd")
 const CREATURE_DIR := "res://data/creatures"
