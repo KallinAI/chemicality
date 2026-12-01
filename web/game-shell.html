@@ -71,23 +71,34 @@
       push: (save, delay) => cloud.push(save, delay),
       resolve: (choice, save) => cloud.resolve(choice, save),
       onConflict(done) { cloud.onConflict = (save, updated) => done(save, updated); },
-      // Browsers only allow clipboard reads inside a real input event, and Godot acts a frame
-      // later. So a press arms the paste and the release, a real event, reads the clipboard.
-      // If reading is refused, a browser prompt lets the player paste or type the code.
-      paste(done) {
-        const finish = () => {
-          removeEventListener('pointerup', finish, true);
-          removeEventListener('keyup', finish, true);
-          clearTimeout(timeout);
-          const ask = () => done(prompt('Paste your sync code') ?? '');
-          if (navigator.clipboard?.readText) navigator.clipboard.readText().then(text => done(text), ask);
-          else ask();
-        };
+    };
         addEventListener('pointerup', finish, true);
         addEventListener('keyup', finish, true);
         const timeout = setTimeout(finish, 3000);
       },
     };
+    // Godot draws its text boxes on the canvas and swallows Cmd/Ctrl+V, so the browser never
+    // pastes. While a game text box has focus, send the shortcut to a hidden textarea instead:
+    // the browser pastes there as usual and the text goes to Godot.
+    let pasteTo = null;
+    const pasteBox = Object.assign(document.createElement('textarea'), {tabIndex: -1});
+    pasteBox.setAttribute('aria-hidden', 'true');
+    pasteBox.style.cssText = 'position:fixed;left:-1000px;top:0;width:10px;height:10px;opacity:0';
+    document.body.append(pasteBox);
+    const backToGame = () => { if (document.activeElement === pasteBox) document.getElementById('canvas').focus(); };
+    addEventListener('keydown', e => {
+      if (!pasteTo || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'v') return;
+      e.stopImmediatePropagation();
+      pasteBox.value = '';
+      pasteBox.focus();
+    }, true);
+    pasteBox.addEventListener('paste', e => {
+      e.preventDefault();
+      backToGame();
+      pasteTo(e.clipboardData?.getData('text') ?? '');
+    });
+    pasteBox.addEventListener('keyup', backToGame);
+    window.VanillaKPaste = {listen(callback) { pasteTo = callback; }, stop() { pasteTo = null; }};
     const shareRuns = document.getElementById('share-runs');
     shareRuns.checked = logs.enabled;
     shareRuns.disabled = !logsAvailable;
