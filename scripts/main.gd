@@ -30,6 +30,7 @@ var cloud_box: Control
 var cloud_code_edit: LineEdit
 var confirm_link := false
 var conflict_layer: CanvasLayer
+var paste_callback: JavaScriptObject
 
 
 func _ready() -> void:
@@ -40,6 +41,7 @@ func _ready() -> void:
 	add_child(cloud)
 	cloud.changed.connect(_refresh_cloud_box)
 	cloud.conflict.connect(_show_conflict)
+	_listen_for_paste()
 	var args := OS.get_cmdline_user_args()
 	if "--autotest" in args:
 		Game.persist = false
@@ -121,6 +123,25 @@ func goto(screen: String, params: Dictionary = {}) -> void:
 	s.set("params", params)
 	current = s
 	add_child(s)
+
+
+## On the web, Cmd/Ctrl+V into a text box goes through the page (web/game-shell.html), which
+## hands over the pasted text while a LineEdit has focus.
+func _listen_for_paste() -> void:
+	if not OS.has_feature("web"):
+		return
+	var page = JavaScriptBridge.get_interface("VanillaKPaste")
+	if page == null:
+		return
+	paste_callback = JavaScriptBridge.create_callback(func(args):
+		var box := get_viewport().gui_get_focus_owner()
+		if box is LineEdit and box.editable:
+			box.insert_text_at_caret(String(args[0]).strip_edges()))
+	get_viewport().gui_focus_changed.connect(func(node: Control):
+		if node is LineEdit:
+			page.listen(paste_callback)
+		else:
+			page.stop())
 
 
 func settings_open() -> bool:
@@ -207,13 +228,7 @@ func _refresh_cloud_box() -> void:
 	cloud_code_edit.placeholder_text = "Enter code: XXXX-XXXX-XXXX"
 	cloud_code_edit.max_length = 14
 	cloud_code_edit.add_theme_font_size_override("font_size", 9)
-	cloud_box.add_child(UI.place(cloud_code_edit, 0, 56, 156, 20))
-	# Pastes on button_down: the page reads the clipboard when the mouse is released (cloud.gd).
-	var paste := UI.button("Paste", func(): pass, 9)
-	paste.button_down.connect(func(): cloud.paste(func(text: String):
-		if is_instance_valid(cloud_code_edit):
-			cloud_code_edit.text = text))
-	cloud_box.add_child(UI.place(paste, 160, 56, 50, 20))
+	cloud_box.add_child(UI.place(cloud_code_edit, 0, 56, 210, 20))
 	var link_text := "Replace this save?" if confirm_link else "Link"
 	cloud_box.add_child(UI.place(UI.button(link_text, _link_pressed, 9), 214, 56, 116 if confirm_link else 54, 20))
 	if cloud.message != "":
