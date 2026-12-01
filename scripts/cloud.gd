@@ -65,6 +65,14 @@ func link(text: String) -> void:
 		changed.emit()))
 
 
+## Calls `fn` with clipboard text. A LineEdit's own paste can't read the clipboard on the web.
+func paste(fn: Callable) -> void:
+	if not available():
+		fn.call(DisplayServer.clipboard_get())
+		return
+	bridge.paste(_callback("paste", func(args): fn.call(String(args[0]).strip_edges())))
+
+
 func unlink() -> void:
 	bridge.unlink()
 	message = ""

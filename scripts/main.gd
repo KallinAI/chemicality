@@ -204,12 +204,18 @@ func _refresh_cloud_box() -> void:
 	if Game.has_save():
 		cloud_box.add_child(UI.place(UI.button("Create sync code", cloud.create, 9), 0, 30, 130, 20))
 	cloud_code_edit = LineEdit.new()
-	cloud_code_edit.placeholder_text = "Have a code? XXXX-XXXX-XXXX"
+	cloud_code_edit.placeholder_text = "Enter code: XXXX-XXXX-XXXX"
 	cloud_code_edit.max_length = 14
 	cloud_code_edit.add_theme_font_size_override("font_size", 9)
-	cloud_box.add_child(UI.place(cloud_code_edit, 0, 56, 176, 20))
-	var link_text := "Replace this browser's save?" if confirm_link else "Link"
-	cloud_box.add_child(UI.place(UI.button(link_text, _link_pressed, 9), 182, 56, 148 if confirm_link else 54, 20))
+	cloud_box.add_child(UI.place(cloud_code_edit, 0, 56, 156, 20))
+	# Pastes on button_down: the page reads the clipboard when the mouse is released (cloud.gd).
+	var paste := UI.button("Paste", func(): pass, 9)
+	paste.button_down.connect(func(): cloud.paste(func(text: String):
+		if is_instance_valid(cloud_code_edit):
+			cloud_code_edit.text = text))
+	cloud_box.add_child(UI.place(paste, 160, 56, 50, 20))
+	var link_text := "Replace this save?" if confirm_link else "Link"
+	cloud_box.add_child(UI.place(UI.button(link_text, _link_pressed, 9), 214, 56, 116 if confirm_link else 54, 20))
 	if cloud.message != "":
 		cloud_box.add_child(UI.place(UI.wrap_label(cloud.message, 330, 8, UI.WARN), 0, 82, 330, 24))
 	elif confirm_link:
