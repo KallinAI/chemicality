@@ -448,6 +448,11 @@ func lane_len(lane: int) -> float:
 	return float(lanes[lane]["len"])
 
 
+# Lanes differ in length, so "first" means nearest the reactor, not furthest walked.
+func to_core(e: Enemy) -> float:
+	return lane_len(e.lane) - e.dist
+
+
 # --- Logging ----------------------------------------------------------------
 
 func _log(ev: String, data: Dictionary = {}) -> void:
@@ -945,7 +950,7 @@ func use_active(u: Unit) -> bool:
 			var best: Enemy = null
 			var best_score := -INF
 			for e in in_range:
-				var score: float = (e.hp + e.shield) if a["target"] == "strongest" else e.dist
+				var score: float = (e.hp + e.shield) if a["target"] == "strongest" else -to_core(e)
 				if score > best_score:
 					best_score = score
 					best = e
@@ -1569,13 +1574,13 @@ func pick_target(u: Unit, exclude: Array = []) -> Enemy:
 		var score := 0.0
 		match u.target_mode:
 			"last":
-				score = -e.dist
+				score = to_core(e)
 			"strong":
 				score = e.hp + e.shield
 			"weak":
 				score = -(e.hp + e.shield)
 			_:
-				score = e.dist
+				score = -to_core(e)
 		if score > best_score:
 			best_score = score
 			best = e

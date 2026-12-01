@@ -389,6 +389,26 @@ func _check_grid_lanes_conditions() -> void:
 				if between and sb.cell_center([x, y]).distance_to(sb.path[sb.path.size() - 1]) > 60.0:
 					strips.append("%s at %s" % [s["id"], str(c)])
 	_check(strips.is_empty(), "no stage has a one-tile strip between roads %s" % str(strips))
+	# On 3B the second lane is 320 px shorter, so an enemy there can lead while having walked less.
+	var lb = Battle.new()
+	lb.setup(Game.stage_by_id("sw3b"), Game.bench_machines(), 5)
+	var lu = lb.units[0]
+	lu.pos = Vector2(200, 200)
+	var walked := Battle.Enemy.new()
+	walked.lane = 0
+	walked.dist = 600.0
+	var nearer := Battle.Enemy.new()
+	nearer.lane = 1
+	nearer.dist = 500.0
+	for e in [walked, nearer]:
+		e.pos = lu.pos + Vector2(10, 0)
+		e.hp = 100
+		lb.enemies.append(e)
+	lu.target_mode = "first"
+	var first_pick = lb.pick_target(lu)
+	lu.target_mode = "last"
+	var last_pick = lb.pick_target(lu)
+	_check(lb.lane_len(1) < lb.lane_len(0) and first_pick == nearer and last_pick == walked, "first and last targeting rank enemies by distance left to the reactor across lanes")
 	Game.new_game(["A", "B", "C"])
 	var st := Game.stage_by_id("nw1")
 	var b = Battle.new()
