@@ -71,6 +71,8 @@ var draft_cards: Array = [] # [{button, gems, cost, name, desc, portrait}]
 var draft_tab: Button
 var draft_hidden := false
 var _last_offer_key := ""
+## The draft slot under the mouse; its card's creatures are highlighted in the squad and on the map.
+var hover_draft := -1
 
 
 func _ready() -> void:
@@ -373,6 +375,8 @@ func _build_draft() -> void:
 	var cw := (440.0 - 4.0 * (n - 1)) / n
 	for i in n:
 		var b := UI.button("", _buy_card.bind(i), 7)
+		b.mouse_entered.connect(_hover_draft_card.bind(i, true))
+		b.mouse_exited.connect(_hover_draft_card.bind(i, false))
 		draft_root.add_child(UI.place(b, 6 + i * (cw + 4), 17, cw, 64))
 		var portrait_holder := Control.new()
 		portrait_holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -534,10 +538,41 @@ func _refresh_info() -> void:
 	UI.set_text(detail_label, detail)
 
 
+func _hover_draft_card(i: int, on: bool) -> void:
+	if on:
+		hover_draft = i
+	elif hover_draft == i:
+		hover_draft = -1
+
+
+## While a draft card is hovered, its creatures stay bright in the squad list and get a ring on the
+## map; the rest of the squad dims.
+func _refresh_card_targets() -> void:
+	var targets := []
+	if draft_root.visible and hover_draft >= 0 and hover_draft < battle.offer.size():
+		targets = battle.card_units(battle.offer[hover_draft])
+	var dimmed := hover_draft >= 0 and draft_root.visible
+	for i in squad.size():
+		var lit: bool = not dimmed or targets.has(battle.units[i])
+		squad[i]["button"].modulate = Color.WHITE if lit else Color(1, 1, 1, 0.3)
+	map.highlighted = targets
+
+
+func _card_target_text(card: Dictionary) -> String:
+	var targets: Array = battle.card_units(card)
+	if targets.is_empty():
+		return "Helps the whole run (Charge, upgrades or core), not one creature."
+	var names := []
+	for u in targets:
+		names.append(String(u.m["name"]) + ("" if u.deployed else " (benched)"))
+	return "Strengthens: " + ", ".join(names)
+
+
 func _refresh_draft() -> void:
 	var has_offer: bool = not battle.offer.is_empty() and not finished
 	draft_root.visible = has_offer and not draft_hidden
 	draft_tab.visible = has_offer and draft_hidden
+	_refresh_card_targets()
 	if not has_offer:
 		return
 	UI.set_rich(draft_title, "FIELD DRAFT / AFTER WAVE %d  -  cards last the rest of this stage" % battle.offer_wave)
@@ -554,7 +589,7 @@ func _refresh_draft() -> void:
 		var cost: int = battle.card_cost(card)
 		b.disabled = battle.charge < cost
 		UI.set_rich(c["cost"], "{bolt}%d" % cost, UI.CHARGE if battle.charge >= cost else UI.BAD)
-		b.tooltip_text = "%s\n%s\nLasts the rest of this stage. Each card you buy makes the next one cost %d%% more." % [card["name"], card["desc"], roundi(float(Game.econ.get("card_cost_step", 0.0)) * 100)]
+		b.tooltip_text = "%s\n%s\n%s\nLasts the rest of this stage. Each card you buy makes the next one cost %d%% more." % [card["name"], card["desc"], _card_target_text(card), roundi(float(Game.econ.get("card_cost_step", 0.0)) * 100)]
 
 
 ## Card look: class cards take their class's color; cards for every creature use the accent color.

@@ -28,7 +28,6 @@
   "level_curve": 0.33,
   "bench_size": 8,
   "tier_waves": ["ring1", "ring1", "ring1", "ring2", "ring2", "ring2", "ring3", "ring3"],
-  "catchup_mult": 2.5,
   "crit_chance": 0.05,
   "crit_mult": 2.0,
   "card_cost": {

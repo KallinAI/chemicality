@@ -79,8 +79,6 @@ func _build() -> void:
 				lv = "Lv %d -> %d EVOLVED" % [int(r["level_before"]), int(m["level"])]
 		add_child(UI.place(UI.label(lv, 9, lcol), hx[1], y + 3, 100, 12))
 		var xp_txt := "+%d" % roundi(float(r["xp"]))
-		if r["catchup"]:
-			xp_txt += " (catch-up)"
 		add_child(UI.place(UI.label(xp_txt, 9, UI.CHARGE), hx[2], y + 3, 80, 12))
 		var dmg := "%d" % roundi(float(r["damage"])) if r["deployed"] else "benched"
 		add_child(UI.place(UI.label(dmg, 9, UI.TEXT if r["deployed"] else UI.FAINT), hx[3], y + 3, 70, 12))

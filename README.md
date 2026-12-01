@@ -90,7 +90,7 @@ The window opens at the largest integer multiple of 640x360 that fits your scree
   +76% at Lv 50, +87% at Lv 75, +96% at Lv 100.
 - **Random starters.** A new game rolls 3 commons of different elements (at most one support creature and one
   late bloomer; rules in `machines.json`). The map suggests the region they counter best, and each region's opening stage has a gentler HP setting, so any trio can win its opener.
-- **New creatures start at level 1.** Creatures below the squad's average level earn 2.5x XP until they catch up.
+- **New creatures start at level 1** and level up at the normal XP rate.
 - **Campaign: one region at a time.** Pick any of the 8 directions from the crash site. Once you clear a region's first
   stage you're committed: the other directions stay locked until you clear all 6 of its stages. Then pick the next.
   Cleared stages can always be replayed. Each region's stages, in order:
