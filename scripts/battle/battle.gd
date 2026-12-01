@@ -99,7 +99,6 @@ class Unit:
 	var level := 1
 	var start_level := 1
 	var live_xp := 0.0
-	var catchup := false
 	var cell := Vector2i(-1, -1)
 	var pos := Vector2.ZERO
 	var deployed := false
@@ -221,7 +220,6 @@ var waves_cleared := 0
 var deploys := 0
 var over := false
 var victory := false
-var avg_level := 1.0
 var core_flash := 0.0
 ## Economy factor: harder stages and wave sets scale every Charge amount, income and costs alike,
 ## so spend-vs-bank decisions feel the same at any difficulty.
@@ -307,7 +305,6 @@ func setup(stage_def: Dictionary, bench: Array, seed_value: int = 0, tier_overri
 	waves = WaveGen.generate(wave_cfg, rng, region_type if region_type != "" else String(Game.type_order[0]), share, lanes.size())
 	_build_placement_grid()
 
-	var level_sum := 0
 	for m in bench:
 		var u := Unit.new()
 		u.m = m
@@ -321,11 +318,8 @@ func setup(stage_def: Dictionary, bench: Array, seed_value: int = 0, tier_overri
 		u.level = int(m["level"])
 		u.start_level = u.level
 		u.live_xp = float(m["xp"])
-		level_sum += u.level
 		units.append(u)
-	avg_level = float(level_sum) / maxf(1.0, units.size())
 	for u in units:
-		u.catchup = u.level < avg_level - 0.01
 		_rebuild(u)
 
 	for t in Game.type_order:
@@ -576,6 +570,29 @@ func _card_applies(card: Dictionary) -> bool:
 		if not any:
 			return false
 	return true
+
+
+## Card mods that change Charge, upgrade prices or the core rather than any one creature.
+const RUN_CARD_MODS := ["core_hp_add", "kill_charge_add", "interest_cap_add", "deploy_discount", "oc_discount", "elite_charge_add"]
+
+
+## The squad creatures a card would strengthen: its element (or everyone) with something for the
+## card to change. Empty for cards that only touch the run's economy or core.
+func card_units(card: Dictionary) -> Array:
+	var scope := String(card["scope"])
+	var has_effects := not (card.get("add_effects", []) as Array).is_empty()
+	var out := []
+	for u in units:
+		if scope != "all" and u.cls != scope:
+			continue
+		var helps := has_effects
+		for k in card["mods"]:
+			var key := String(k)
+			if not RUN_CARD_MODS.has(key) and (not key.contains(".") or _can_tune(u, key)):
+				helps = true
+		if helps:
+			out.append(u)
+	return out
 
 
 ## Whether a dotted modifier has something to change on this creature, now or after one of its upgrades.
@@ -2212,7 +2229,7 @@ func _spread_dots(dead: Enemy, by: Unit, reach: float) -> void:
 
 func _gain_xp(u: Unit, amount: float) -> void:
 	u.xp += amount
-	u.live_xp += amount * (float(econ["catchup_mult"]) if u.catchup else 1.0)
+	u.live_xp += amount
 	var cap := int(econ["level_cap"])
 	while u.level < cap and u.live_xp >= Game.xp_to_next(u.level):
 		u.live_xp -= Game.xp_to_next(u.level)
@@ -2337,7 +2354,6 @@ func summary() -> Dictionary:
 		"victory": victory,
 		"leftover": charge,
 		"rows": rows,
-		"avg_level": avg_level,
 		"points": _points_int(),
 		"cards": cards_bought,
 		"reactions": reaction_counts,

@@ -15,6 +15,8 @@ signal cancelled()
 var battle = null
 var selected = null
 var placing = null
+## Creatures to ring, e.g. the ones a hovered draft card would strengthen.
+var highlighted: Array = []
 var hover_cell := Vector2i(-1, -1)
 var hover_pos := Vector2(-100, -100)
 var font: Font
@@ -143,6 +145,9 @@ func _draw() -> void:
 				CreatureFX.beam(self, u, bt.pos, b.time)
 		if u.level_flash > 0.0:
 			draw_circle(u.pos, 14.0, Color(1, 0.82, 0.4, 0.35 * u.level_flash))
+		if highlighted.has(u):
+			draw_circle(u.pos, 15.0, Color(col, 0.16))
+			draw_arc(u.pos, 15.0 + sin(t * 6.0), 0, TAU, 32, Color(col.lightened(0.3), 0.9), 1.5)
 		_draw_unit_body(u.pos, u, 1.0)
 		if u.active_time > 0.0:
 			draw_arc(u.pos, 12.0 + sin(t * 10.0), 0, TAU, 24, Color(col, 0.8), 1.5)

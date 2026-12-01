@@ -481,6 +481,13 @@ func _check_draft_timing() -> void:
 	var first_offer: Array = b.offer.map(func(c): return c["id"])
 	b.reroll()
 	_check(b.offer.all(func(c): return not first_offer.has(c["id"])), "a reroll shows cards you haven't seen this stage")
+	var card := func(id: String) -> Dictionary: return Game.cards.filter(func(c): return c["id"] == id)[0]
+	var cls: String = b.units[0].cls
+	var element_card: Dictionary = Game.cards.filter(func(c): return c["scope"] == cls and not (c.get("add_effects", []) as Array).is_empty())[0]
+	_check(b.card_units(card.call("g_overdrive")).size() == b.units.size(), "an every-creature card strengthens the whole squad")
+	_check(b.card_units(element_card).all(func(u): return u.cls == cls) and b.card_units(element_card).has(b.units[0]),
+		"an element card strengthens only that element's creatures")
+	_check(b.card_units(card.call("g_bulk")).is_empty(), "an economy card strengthens no single creature")
 	b.act("wave")
 	_check(b.offer.is_empty(), "calling the next wave closes the draft")
 	var leaked_offer := false
@@ -568,7 +575,7 @@ func _check_discoveries() -> void:
 	_check(m.get("model") == "Cu" and int(m["level"]) == 1 and float(m["xp"]) == 0.0 and (Game.save["bench"] as Array).has(m["id"]), "a named companion starts at level 1 and joins a squad with room")
 	_win("nw1")
 	_check(Game.pending_find().is_empty() and Game.owned_count("Cu") == 1, "replaying an owned creature's stage gives no duplicate")
-	res = Game.apply_results({"stage": Game.stage_by_id("nw3b"), "victory": false, "rows": [], "leftover": 0, "avg_level": 1.0,
+	res = Game.apply_results({"stage": Game.stage_by_id("nw3b"), "victory": false, "rows": [], "leftover": 0,
 		"points": {}, "core_hp": 0, "core_max": 20, "waves_cleared": 2, "waves_total": 15})
 	_check(Game.pending_find().is_empty() and not Game.has_met("Au") and (res["discovery"] as Dictionary).is_empty(), "a defeat cannot reveal the rare creature")
 	while (Game.save["bench"] as Array).size() < Game.bench_size():
@@ -592,7 +599,7 @@ func _check_discoveries() -> void:
 
 ## Clears a stage the way a won battle does (Game.apply_results), without playing it.
 func _win(id: String) -> Dictionary:
-	return Game.apply_results({"stage": Game.stage_by_id(id), "victory": true, "rows": [], "leftover": 0, "avg_level": 1.0,
+	return Game.apply_results({"stage": Game.stage_by_id(id), "victory": true, "rows": [], "leftover": 0,
 		"points": {}, "core_hp": 20, "core_max": 20, "waves_cleared": 15, "waves_total": 15})
 
 

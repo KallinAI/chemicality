@@ -836,7 +836,6 @@ func apply_results(sum: Dictionary) -> Dictionary:
 	var rows: Array = sum["rows"]
 	var leftover := int(sum["leftover"])
 	var share := float(leftover) * float(econ["leftover_xp_per_charge"]) / maxf(1.0, rows.size())
-	var avg_level := float(sum["avg_level"])
 
 	var mvp_idx := -1
 	var best := 0.0
@@ -850,10 +849,7 @@ func apply_results(sum: Dictionary) -> Dictionary:
 		var r: Dictionary = rows[i]
 		var m: Dictionary = r["m"]
 		var before := int(m["level"])
-		var catchup := before < avg_level - 0.01
 		var xp := float(r["xp"]) + share
-		if catchup:
-			xp *= float(econ["catchup_mult"])
 		var gained := add_xp(m, xp)
 		m["kills"] = int(m["kills"]) + int(r["kills"])
 		m["damage"] = float(m["damage"]) + float(r["damage"])
@@ -872,7 +868,6 @@ func apply_results(sum: Dictionary) -> Dictionary:
 			"kills": int(r["kills"]),
 			"deployed": r["deployed"],
 			"mvp": i == mvp_idx,
-			"catchup": catchup,
 		})
 
 	var earned: Dictionary = sum["points"]

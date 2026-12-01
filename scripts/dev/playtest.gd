@@ -207,15 +207,31 @@ func _run() -> void:
 				shots_taken["draft"] = true
 				await hover(Vector2(-1, -1))
 				await shot("draft")
+				# Prefer a card that strengthens specific creatures over a Charge/core card.
+				var pick := 0
+				for i in b.offer.size():
+					if not b.card_units(b.offer[i]).is_empty():
+						pick = i
+						break
+				var card_button: Button = st.draft_cards[pick]["button"]
+				await hover(card_button.global_position + card_button.size / 2.0)
+				var targets: Array = b.card_units(b.offer[pick])
+				var dim_ok := true
+				for i in st.squad.size():
+					dim_ok = dim_ok and (st.squad[i]["button"].modulate.a == 1.0) == targets.has(b.units[i])
+				check(st.map.highlighted == targets and dim_ok, "hovering a draft card highlights the %d creature(s) it strengthens" % targets.size())
+				await shot("draft_hover")
+				await hover(Vector2(-1, -1))
+				check(st.map.highlighted.is_empty() and st.squad.all(func(e): return e["button"].modulate.a == 1.0), "leaving the card clears the highlight")
 			if not toggled_draft:
 				await key(KEY_D)
 				check(st.draft_hidden and st.draft_tab.visible, "D hides the draft and shows the tab")
-				await click(Vector2(426, 333)) # DRAFT READY tab
+				await click(st.draft_tab.global_position + st.draft_tab.size / 2.0)
 				check(not st.draft_hidden, "the tab reopens the draft")
 				toggled_draft = true
 			if not rerolled and b.charge >= b.reroll_cost() + 40:
 				var before_ids := ",".join(b.offer.map(func(c): return c["id"]))
-				await click(Vector2(366, 264)) # Reroll
+				await click(st.draft_reroll.global_position + st.draft_reroll.size / 2.0)
 				check(b.rerolls == 1, "reroll button rerolls the offer (%s -> %s)" % [before_ids, ",".join(b.offer.map(func(c): return c["id"]))])
 				rerolled = true
 			for i in b.offer.size():
@@ -323,7 +339,7 @@ func _run() -> void:
 	await shot("hub_after_find")
 
 	# Decline another fixed reward, then replay that stage to meet it again.
-	Game.apply_results({"stage": Game.stage_by_id("nw2b"), "victory": true, "rows": [], "leftover": 0, "avg_level": 1.0,
+	Game.apply_results({"stage": Game.stage_by_id("nw2b"), "victory": true, "rows": [], "leftover": 0,
 		"points": {}, "core_hp": 20, "core_max": 20, "waves_cleared": 15, "waves_total": 15})
 	main.goto("hub")
 	await frames(3)
@@ -331,7 +347,7 @@ func _run() -> void:
 	check(Game.pending_find().get("model") == "Ti" and hub.find_release != null, "the later guaranteed reward opens Anvilwing's reveal")
 	await click(hub.find_release.position + hub.find_release.size / 2.0)
 	check(Game.pending_find().is_empty() and Game.owned_count("Ti") == 0, "Let it go closes the reveal without adding the creature")
-	Game.apply_results({"stage": Game.stage_by_id("nw2b"), "victory": true, "rows": [], "leftover": 0, "avg_level": 1.0,
+	Game.apply_results({"stage": Game.stage_by_id("nw2b"), "victory": true, "rows": [], "leftover": 0,
 		"points": {}, "core_hp": 20, "core_max": 20, "waves_cleared": 15, "waves_total": 15})
 	main.goto("hub")
 	await frames(3)
