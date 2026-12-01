@@ -25,7 +25,10 @@ export async function serveDownload(request, assets, entry) {
       status: 503, headers: {"Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8"},
     });
   }
-  const {readable, writable} = new TransformStream();
+  // A native stream pipes outside JavaScript, so a large download uses no Worker CPU
+  // time. Its fixed length keeps Content-Length and errors on a short body; a plain
+  // TransformStream hit the Free plan CPU limit and ended truncated downloads cleanly.
+  const {readable, writable} = new FixedLengthStream(entry.encodedSize);
   // pipeTo propagates backpressure. No complete game file is buffered in Worker memory.
   (async () => {
     try {

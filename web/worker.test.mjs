@@ -5,6 +5,21 @@ import {createHash} from "node:crypto";
 import {serveDownload} from "./downloads.mjs";
 import redirect from "./redirect.mjs";
 
+// Node stand-in for the Workers runtime stream, which rejects a body of the wrong length.
+globalThis.FixedLengthStream ??= class extends TransformStream {
+  constructor(length) {
+    let seen = 0;
+    super({
+      transform(chunk, controller) {
+        seen += chunk.byteLength;
+        if (seen > length) throw new Error("Too many bytes");
+        controller.enqueue(chunk);
+      },
+      flush() { if (seen !== length) throw new Error("Too few bytes"); },
+    });
+  }
+};
+
 const original = Buffer.from("Towers creatures and world data.\n".repeat(10000));
 const compressed = gzipSync(original);
 const split = Math.floor(compressed.length / 3);
@@ -47,6 +62,15 @@ test("an incomplete upload produces a retryable response", async () => {
   const response = await serveDownload(request(), {fetch: async () => new Response("Missing", {status: 404})}, entry);
   assert.equal(response.status, 503);
   assert.equal(response.headers.get("Cache-Control"), "no-store");
+});
+
+test("a part that ends early fails the download instead of truncating it", async () => {
+  const short = {fetch: async request => {
+    const i = Number(new URL(request.url).pathname.match(/(\d+)\.bin$/)[1]);
+    return new Response(i === 2 ? chunks[i].subarray(0, 10) : chunks[i]);
+  }};
+  const response = await serveDownload(request(), short, entry);
+  await assert.rejects(response.arrayBuffer());
 });
 
 test("downloads reject writes", async () => {
