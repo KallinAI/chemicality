@@ -363,6 +363,32 @@ func _check_grid_lanes_conditions() -> void:
 				if is_zero_approx(d1.cross(d2)) and d1.dot(d2) < 0.0:
 					reversals.append("%s at %s" % [s["id"], str(lane[i])])
 	_check(reversals.is_empty(), "no stage lane doubles back on itself %s" % str(reversals))
+	# Parallel roads one tile apart leave a strip no 2x2 creature fits in. Diagonal maps are exempt.
+	var strips := []
+	for s in Game.stages:
+		var diagonal := false
+		for lane in [s["path"]] + (s.get("extra_paths", []) as Array):
+			for i in range(1, lane.size()):
+				diagonal = diagonal or (lane[i][0] != lane[i - 1][0] and lane[i][1] != lane[i - 1][1])
+		if diagonal:
+			continue
+		var sb = Battle.new()
+		sb.setup(s, Game.bench_machines(), 1)
+		var usable := {}
+		for c in sb.placement_cells:
+			for y in Battle.FOOTPRINT.y:
+				for x in Battle.FOOTPRINT.x:
+					usable[c + Vector2i(x, y)] = true
+		for y in Battle.GRID_SIZE.y:
+			for x in Battle.GRID_SIZE.x:
+				var c := Vector2i(x, y)
+				if sb.blocked_cells.has(c) or usable.has(c):
+					continue
+				var between: bool = (sb.blocked_cells.has(c + Vector2i.LEFT) and sb.blocked_cells.has(c + Vector2i.RIGHT)) \
+					or (sb.blocked_cells.has(c + Vector2i.UP) and sb.blocked_cells.has(c + Vector2i.DOWN))
+				if between and sb.cell_center([x, y]).distance_to(sb.path[sb.path.size() - 1]) > 60.0:
+					strips.append("%s at %s" % [s["id"], str(c)])
+	_check(strips.is_empty(), "no stage has a one-tile strip between roads %s" % str(strips))
 	Game.new_game(["A", "B", "C"])
 	var st := Game.stage_by_id("nw1")
 	var b = Battle.new()
