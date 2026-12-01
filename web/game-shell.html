@@ -71,6 +71,22 @@
       push: (save, delay) => cloud.push(save, delay),
       resolve: (choice, save) => cloud.resolve(choice, save),
       onConflict(done) { cloud.onConflict = (save, updated) => done(save, updated); },
+      // Browsers only allow clipboard reads inside a real input event, and Godot acts a frame
+      // later. So a press arms the paste and the release, a real event, reads the clipboard.
+      // If reading is refused, a browser prompt lets the player paste or type the code.
+      paste(done) {
+        const finish = () => {
+          removeEventListener('pointerup', finish, true);
+          removeEventListener('keyup', finish, true);
+          clearTimeout(timeout);
+          const ask = () => done(prompt('Paste your sync code') ?? '');
+          if (navigator.clipboard?.readText) navigator.clipboard.readText().then(text => done(text), ask);
+          else ask();
+        };
+        addEventListener('pointerup', finish, true);
+        addEventListener('keyup', finish, true);
+        const timeout = setTimeout(finish, 3000);
+      },
     };
     const shareRuns = document.getElementById('share-runs');
     shareRuns.checked = logs.enabled;
