@@ -353,6 +353,16 @@ func _check_reactions() -> void:
 
 
 func _check_grid_lanes_conditions() -> void:
+	# A lane that turns straight back along its own road leaves a dead-end stub enemies walk out and back.
+	var reversals := []
+	for s in Game.stages:
+		for lane in [s["path"]] + (s.get("extra_paths", []) as Array):
+			for i in range(1, lane.size() - 1):
+				var d1 := Vector2(lane[i][0] - lane[i - 1][0], lane[i][1] - lane[i - 1][1])
+				var d2 := Vector2(lane[i + 1][0] - lane[i][0], lane[i + 1][1] - lane[i][1])
+				if is_zero_approx(d1.cross(d2)) and d1.dot(d2) < 0.0:
+					reversals.append("%s at %s" % [s["id"], str(lane[i])])
+	_check(reversals.is_empty(), "no stage lane doubles back on itself %s" % str(reversals))
 	Game.new_game(["A", "B", "C"])
 	var st := Game.stage_by_id("nw1")
 	var b = Battle.new()
