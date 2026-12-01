@@ -265,21 +265,37 @@ func _draw_road(b, t: float) -> void:
 			terrain_layer.draw_polyline(path, layer[1], layer[0])
 			for p in path:
 				terrain_layer.draw_circle(p, layer[0] / 2.0 - 1.0, layer[2])
-	for lane in range(b.lanes.size() - 1, -1, -1):
+	for lane in b.lanes.size():
 		_draw_lane(b, t, lane)
 
 
-## Lane markings: cross-ticks, edge dashes and the inbound marker.
+## Distance from p to the nearest lane centerline among the given lane indices.
+func _lane_distance(b, p: Vector2, lanes: Array) -> float:
+	var best := INF
+	for j in lanes:
+		var pts: PackedVector2Array = b.lanes[j]["pts"]
+		for i in range(1, pts.size()):
+			best = minf(best, Geometry2D.get_closest_point_to_segment(p, pts[i - 1], pts[i]).distance_to(p))
+	return best
+
+
+## Lane markings: cross-ticks, edge dashes and the inbound marker. Where a lane merges onto road
+## an earlier lane already marked, it adds nothing, and no edge dash lands on another lane's road.
 func _draw_lane(b, t: float, lane: int) -> void:
+	var earlier := range(lane)
+	var others := range(b.lanes.size()).filter(func(j): return j != lane)
 	var d := 12.0
 	while d < b.lane_len(lane) - 8:
 		var p: Vector2 = b.pos_at(d, lane)
 		var dir: Vector2 = (b.pos_at(d + 1, lane) - p).normalized()
 		var n := dir.orthogonal()
-		terrain_layer.draw_line(p - n * 6, p + n * 6, Color("#303a3f"))
-		if int(d) % 60 == 12:
-			for side in [-1, 1]:
-				terrain_layer.draw_line(p + n * side * 10, p + n * side * 10 + dir * 5, Color("#e2bc76"), 1.5)
+		if _lane_distance(b, p, earlier) > 10.5:
+			terrain_layer.draw_line(p - n * 6, p + n * 6, Color("#303a3f"))
+			if int(d) % 60 == 12:
+				for side in [-1, 1]:
+					var dash: Vector2 = p + n * side * 10
+					if _lane_distance(b, dash + dir * 2.5, others) > 9.5:
+						terrain_layer.draw_line(dash, dash + dir * 5, Color("#e2bc76"), 1.5)
 		d += 12
 	# Mark the inbound lane at its first visible point.
 	var entry: Vector2 = b.pos_at(28, lane)
@@ -321,7 +337,7 @@ func _draw_path_arrows(b, t: float) -> void:
 			var p: Vector2 = b.pos_at(d, lane)
 			var ahead: Vector2 = b.pos_at(d + 1.0, lane)
 			var dir := (ahead - p).normalized()
-			if dir != Vector2.ZERO:
+			if dir != Vector2.ZERO and _lane_distance(b, p, range(lane)) > 1.0:
 				var n := dir.orthogonal()
 				draw_line(p - dir * 2.0 + n * 3.0, p + dir * 1.0, Color(1, 1, 1, 0.07), 1.0)
 				draw_line(p - dir * 2.0 - n * 3.0, p + dir * 1.0, Color(1, 1, 1, 0.07), 1.0)
