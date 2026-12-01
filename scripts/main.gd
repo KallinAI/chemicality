@@ -25,11 +25,21 @@ var settings_layer: CanvasLayer
 var settings_panel: Control
 var sharing_check: CheckButton
 var settings_was_paused := false
+var cloud
+var cloud_box: Control
+var cloud_code_edit: LineEdit
+var confirm_link := false
+var conflict_layer: CanvasLayer
 
 
 func _ready() -> void:
 	theme = UI.make_theme()
 	_fit_window()
+	cloud = preload("res://scripts/cloud.gd").new()
+	cloud.main = self
+	add_child(cloud)
+	cloud.changed.connect(_refresh_cloud_box)
+	cloud.conflict.connect(_show_conflict)
 	var args := OS.get_cmdline_user_args()
 	if "--autotest" in args:
 		Game.persist = false
@@ -131,13 +141,13 @@ func open_settings() -> void:
 	settings_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	settings_layer.add_child(UI.place(settings_panel, 0, 0, 640, 360))
 	settings_panel.add_child(UI.place(UI.rect(Color(0.01, 0.025, 0.04, 0.82)), 0, 0, 640, 360))
-	settings_panel.add_child(UI.place(UI.panel(), 136, 83, 368, 194))
-	settings_panel.add_child(UI.place(UI.label("SETTINGS", 14, UI.TEXT), 152, 98, 300, 20))
-	UI.rule(settings_panel, 152, 126, 336, UI.ACCENT)
+	settings_panel.add_child(UI.place(UI.panel(), 136, 28, 368, 304))
+	settings_panel.add_child(UI.place(UI.label("SETTINGS", 14, UI.TEXT), 152, 40, 300, 20))
+	UI.rule(settings_panel, 152, 66, 336, UI.ACCENT)
 	sharing_check = CheckButton.new()
 	sharing_check.text = "Share gameplay logs"
 	sharing_check.add_theme_font_size_override("font_size", 10)
-	settings_panel.add_child(UI.place(sharing_check, 150, 137, 338, 26))
+	settings_panel.add_child(UI.place(sharing_check, 150, 74, 338, 26))
 	var bridge: JavaScriptObject
 	if OS.has_feature("web"):
 		bridge = JavaScriptBridge.get_interface("VanillaKRunLogs")
@@ -151,9 +161,96 @@ func open_settings() -> void:
 		desc = "Desktop gameplay logs stay on this device. Online sharing can be changed here when playing in a browser."
 	elif not available:
 		desc = "Online log sharing is unavailable in this session. Your game can continue as usual."
-	settings_panel.add_child(UI.place(UI.wrap_label(desc, 330, 8, UI.DIM), 154, 174, 330, 50))
-	settings_panel.add_child(UI.place(UI.button("Done", close_settings, 9), 406, 239, 82, 22))
+	settings_panel.add_child(UI.place(UI.wrap_label(desc, 330, 8, UI.DIM), 154, 104, 330, 40))
+	UI.rule(settings_panel, 152, 150, 336)
+	settings_panel.add_child(UI.place(UI.label("CLOUD SAVE", 10, UI.ACCENT), 154, 158, 200, 14))
+	cloud_box = Control.new()
+	settings_panel.add_child(UI.place(cloud_box, 154, 176, 334, 116))
+	confirm_link = false
+	_refresh_cloud_box()
+	settings_panel.add_child(UI.place(UI.button("Done", close_settings, 9), 406, 300, 82, 22))
 	sharing_check.grab_focus()
+
+
+## The cloud save section of Settings: create or enter a sync code, or show the linked one.
+func _refresh_cloud_box() -> void:
+	if not is_instance_valid(cloud_box):
+		return
+	for c in cloud_box.get_children():
+		cloud_box.remove_child(c)
+		c.queue_free()
+	if not cloud.available():
+		var why := "Cloud saves are available when playing in a browser." if not OS.has_feature("web") else "Cloud saves are unavailable in this session. Your game is still saved in this browser."
+		cloud_box.add_child(UI.place(UI.wrap_label(why, 330, 8, UI.DIM), 0, 0, 330, 30))
+		return
+	var code: String = cloud.code()
+	if code != "":
+		cloud_box.add_child(UI.place(UI.label("Sync code", 8, UI.DIM), 0, 0, 80, 12))
+		var shown := LineEdit.new()
+		shown.text = code
+		shown.editable = false
+		shown.add_theme_font_size_override("font_size", 10)
+		cloud_box.add_child(UI.place(shown, 0, 14, 130, 20))
+		cloud_box.add_child(UI.place(UI.button("Copy", func(): DisplayServer.clipboard_set(code), 9), 136, 14, 54, 20))
+		var state := {"synced": "Saved to the cloud.", "pending": "Uploading your latest progress...", "offline": "Can't reach the cloud right now. Progress will upload when it can.",
+			"conflict": "Choose which save to keep.", "missing": "This code no longer has a save. Unlink and create a new one."}
+		var note := String(state.get(cloud.status(), "Checking the cloud..."))
+		if cloud.checking:
+			note = "Checking the cloud..."
+		cloud_box.add_child(UI.place(UI.wrap_label(note + " Enter this code in Settings on another browser to play the same save there.", 330, 8, UI.TEXT), 0, 40, 330, 30))
+		cloud_box.add_child(UI.place(UI.button("Unlink this browser", cloud.unlink, 9), 0, 76, 130, 20))
+		return
+	cloud_box.add_child(UI.place(UI.wrap_label("Share one save between browsers. Create a sync code here, then enter it on your other browser.", 330, 8, UI.DIM), 0, 0, 330, 22))
+	if Game.has_save():
+		cloud_box.add_child(UI.place(UI.button("Create sync code", cloud.create, 9), 0, 30, 130, 20))
+	cloud_code_edit = LineEdit.new()
+	cloud_code_edit.placeholder_text = "Have a code? XXXX-XXXX-XXXX"
+	cloud_code_edit.max_length = 14
+	cloud_code_edit.add_theme_font_size_override("font_size", 9)
+	cloud_box.add_child(UI.place(cloud_code_edit, 0, 56, 176, 20))
+	var link_text := "Replace this browser's save?" if confirm_link else "Link"
+	cloud_box.add_child(UI.place(UI.button(link_text, _link_pressed, 9), 182, 56, 148 if confirm_link else 54, 20))
+	if cloud.message != "":
+		cloud_box.add_child(UI.place(UI.wrap_label(cloud.message, 330, 8, UI.WARN), 0, 82, 330, 24))
+	elif confirm_link:
+		cloud_box.add_child(UI.place(UI.wrap_label("Linking loads the cloud save. This browser's current progress will be replaced.", 330, 8, UI.WARN), 0, 82, 330, 24))
+
+
+func _link_pressed() -> void:
+	var text := cloud_code_edit.text
+	if Game.has_save() and not confirm_link:
+		confirm_link = true
+		_refresh_cloud_box()
+		cloud_code_edit.text = text
+		return
+	confirm_link = false
+	cloud.link(text)
+
+
+## Both this browser and the cloud copy gained progress; the player picks which to keep.
+func _show_conflict(cloud_text: String) -> void:
+	if is_instance_valid(conflict_layer):
+		conflict_layer.queue_free()
+	close_settings()
+	conflict_layer = CanvasLayer.new()
+	conflict_layer.layer = 30
+	add_child(conflict_layer)
+	var box := Control.new()
+	box.theme = theme
+	box.mouse_filter = Control.MOUSE_FILTER_STOP
+	conflict_layer.add_child(UI.place(box, 0, 0, 640, 360))
+	box.add_child(UI.place(UI.rect(Color(0.01, 0.025, 0.04, 0.88)), 0, 0, 640, 360))
+	box.add_child(UI.place(UI.panel(), 146, 92, 348, 176))
+	box.add_child(UI.place(UI.label("TWO SAVES", 14, UI.TEXT), 162, 104, 300, 20))
+	UI.rule(box, 162, 130, 316, UI.ACCENT)
+	box.add_child(UI.place(UI.wrap_label("Another browser saved progress to the cloud, and this browser has progress the cloud doesn't. Keep one; the other is replaced.", 316, 8, UI.DIM), 162, 138, 316, 34))
+	box.add_child(UI.place(UI.label("Cloud: " + Game.save_summary(cloud_text), 9, UI.TEXT), 162, 178, 316, 14))
+	box.add_child(UI.place(UI.label("This browser: " + Game.save_summary(Game.save_text()), 9, UI.TEXT), 162, 194, 316, 14))
+	var choose := func(choice: String):
+		conflict_layer.queue_free()
+		cloud.resolve(choice, cloud_text)
+	box.add_child(UI.place(UI.primary(UI.button("Use cloud save", choose.bind("cloud"), 9)), 162, 230, 140, 24))
+	box.add_child(UI.place(UI.button("Keep this browser's", choose.bind("local"), 9), 338, 230, 140, 24))
 
 
 func close_settings() -> void:
@@ -162,6 +259,8 @@ func close_settings() -> void:
 	settings_layer.queue_free()
 	settings_panel = null
 	sharing_check = null
+	cloud_box = null
+	cloud_code_edit = null
 	if is_instance_valid(current) and current.get("paused") != null:
 		current.set("paused", settings_was_paused)
 

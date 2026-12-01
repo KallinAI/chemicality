@@ -11,7 +11,12 @@ var confirm_wipe := false
 var starter_picks: Array = []
 
 
+var on_menu := false
+
+
 func _ready() -> void:
+	if main != null and main.cloud != null:
+		main.cloud.changed.connect(func(): if on_menu: _menu())
 	_menu()
 
 
@@ -24,6 +29,7 @@ func _clear() -> void:
 
 func _menu() -> void:
 	_clear()
+	on_menu = true
 	add_child(UI.place(UI.label("EXPEDITION 08   /   FIELD ENGINEERING", 7, UI.ACCENT), 24, 20, 300, 12))
 	var signal_label := UI.outlined(UI.label("BEACON OFFLINE   /   00:08", 7, UI.TEXT), 2)
 	signal_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -41,7 +47,12 @@ func _menu() -> void:
 	for i in Game.type_order.size():
 		add_child(UI.place(UI.rect(Game.type_color(Game.type_order[i])), 240 + i * 20, 152, 16, 3))
 	var y := 180
-	if Game.has_save():
+	if main != null and main.cloud != null and main.cloud.checking:
+		var wait := UI.button("SYNCING...", func(): pass, 10)
+		wait.disabled = true
+		add_child(UI.place(wait, 260, y, 120, 24))
+		y += 30
+	elif Game.has_save():
 		add_child(UI.place(UI.primary(UI.button("CONTINUE", func(): main.goto("hub"), 10)), 260, y, 120, 24))
 		y += 30
 		var wipe_text := "Really erase your save?" if confirm_wipe else "New game"
@@ -65,6 +76,7 @@ func _new_game_pressed() -> void:
 
 func _intro() -> void:
 	_clear()
+	on_menu = false
 	edits.clear()
 	var story := "Your survey ship is a smoking crater. The crust of this world is unusually rich in elements, and the crash woke the elemental creatures that live in it. To get home you'll recover an element core from each of the 8 regions and power a beacon.\n\nThree curious companions followed your beacon's signal to camp. They'll stay with you as they grow. Name them."
 	add_child(UI.place(UI.panel(), 64, 26, 512, 304))

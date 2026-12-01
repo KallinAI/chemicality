@@ -11,6 +11,9 @@ const SAVE_VERSION := 3
 const RARITY_ORDER := ["common", "uncommon", "rare"]
 const RARITY_COLORS := {"common": Color("#b9c7c3"), "uncommon": Color("#77d9c6"), "rare": Color("#ffd166"), "epic": Color("#ff8fd0")}
 
+## After each save is written; the browser build uploads it to the cloud copy (scripts/cloud.gd).
+signal saved
+
 var types: Dictionary = {}
 var type_order: Array = []
 var strong_mult := 1.5
@@ -557,13 +560,49 @@ func _migrate() -> void:
 
 
 func save_game() -> void:
+	if persist and _write_save():
+		saved.emit()
+
+
+func _write_save() -> bool:
 	if not persist:
-		return
+		return false
 	var f := FileAccess.open(save_path, FileAccess.WRITE)
 	if f == null:
 		push_error("Could not write save: %s" % FileAccess.get_open_error())
-		return
+		return false
 	f.store_string(JSON.stringify(save, "\t"))
+	return true
+
+
+func save_text() -> String:
+	return JSON.stringify(save)
+
+
+## Replaces this save with one from the cloud. Not a new save, so it isn't uploaded back.
+func adopt_save(text: String) -> bool:
+	var data = _parse_quietly(text)
+	if typeof(data) != TYPE_DICTIONARY or (data.get("machines", []) as Array).is_empty():
+		return false
+	save = data
+	_normalize()
+	if int(save.get("version", 1)) < SAVE_VERSION:
+		_migrate()
+	_write_save()
+	return true
+
+
+## Cloud text can be anything, so a bad parse is a normal result, not an engine error.
+func _parse_quietly(text: String) -> Variant:
+	var json := JSON.new()
+	return json.data if json.parse(text) == OK else null
+
+
+func save_summary(text: String) -> String:
+	var data = _parse_quietly(text)
+	if typeof(data) != TYPE_DICTIONARY:
+		return "no progress"
+	return "%d stages cleared, %d creatures" % [(data.get("cleared", {}) as Dictionary).size(), (data.get("machines", []) as Array).size()]
 
 
 ## Random companions for a new game, by machines.json "random_starters": `count` creatures of the

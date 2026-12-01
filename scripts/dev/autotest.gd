@@ -83,6 +83,7 @@ func _suite_unit() -> void:
 	_check_replay()
 	_check_save_location()
 	_check_save_roundtrip()
+	_check_cloud_adopt()
 	_check_missing_creature()
 	_check_migration()
 	_check_discovery_migration()
@@ -770,6 +771,33 @@ func _check_save_roundtrip() -> void:
 	Game.persist = false
 	Game.save_path = Game.SAVE_PATH
 	_check(ok, "save round-trip preserves creatures, salvage, cores and the pending reveal queue")
+
+
+## A cloud save replaces this one on disk without being uploaded back as a new save.
+func _check_cloud_adopt() -> void:
+	Game.new_game(["A", "B", "C"])
+	_win("nw1")
+	_win("nw2b")
+	var cloud_text := Game.save_text()
+	Game.new_game(["D", "E", "F"])
+	var uploads := [0]
+	var count := func(): uploads[0] += 1
+	Game.saved.connect(count)
+	Game.persist = true
+	Game.save_path = "user://autotest_cloud.json"
+	var adopted := Game.adopt_save(cloud_text)
+	var on_disk := FileAccess.get_file_as_string(Game.save_path)
+	Game.save_game()
+	var rejected := not Game.adopt_save("{}") and not Game.adopt_save("not json")
+	Game.saved.disconnect(count)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(Game.save_path))
+	Game.persist = false
+	Game.save_path = Game.SAVE_PATH
+	_check(adopted and Game.save["machines"][0]["name"] == "A" and Game.save["machines"][0]["id"] is int and on_disk.contains("\"A\""),
+		"a cloud save replaces the local one on disk with numbers restored")
+	_check(uploads[0] == 1, "adopting a cloud save doesn't upload it back; a normal save does")
+	_check(rejected and Game.save["machines"][0]["name"] == "A", "an empty or unreadable cloud save leaves the current save alone")
+	_check(Game.save_summary(cloud_text) == "2 stages cleared, 3 creatures", "a save summary counts cleared stages and creatures (%s)" % Game.save_summary(cloud_text))
 
 
 ## A save that names a creature whose data file is gone loads with its class's first creature.
