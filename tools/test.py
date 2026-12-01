@@ -22,7 +22,7 @@ campaign and the windowed UI playtest only run when named (it tells you when UI 
 Any "SCRIPT ERROR" or "ERROR:" line fails a run. After a passing run, file timestamps are saved
 in .godot/test_stamp.json so the next bare run only covers new changes.
 """
-import json, os, subprocess, sys, time
+import glob, json, os, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -31,6 +31,9 @@ GODOT = os.environ.get("GODOT", "godot")
 ORDER = ["unit", "creatures", "balance", "campaign", "ui"]
 ALIASES = {"machines": "creatures"}
 T0 = time.time()
+# Wall-clock limits per Godot process. A run past its limit is killed and reported as a failure,
+# so a hang (e.g. an engine left idling after an error) can never stall the runner.
+LIMITS = {"unit": 180, "creatures": 180, "balance": 900, "campaign": 1200, "ui": 300}
 
 # Most specific prefix wins. Screens and UI code are also compiled by every headless run,
 # so a parse error there still fails "unit"; the "ui" suite checks behavior in a real window.
@@ -102,23 +105,62 @@ def is_error(line):
     return "SCRIPT ERROR" in line or line.startswith("ERROR:")
 
 
-def run_headless(args, label, on_line=None):
+def compile_failed(line):
+    return "Failed to load script" in line or "Compilation failed" in line
+
+
+def explain_compile_error():
+    """Godot only says a script failed to load; parse each script (newest edit first) to find why."""
+    paths = sorted(glob.glob(os.path.join(ROOT, "scripts", "**", "*.gd"), recursive=True), key=os.path.getmtime, reverse=True)
+    for path in paths:
+        out = subprocess.run([GODOT, "--headless", "--path", ROOT, "--check-only", "--script", path],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60).stdout
+        found = [l.strip() for l in out.splitlines() if "SCRIPT ERROR" in l or l.strip().startswith("at:")]
+        if found:
+            say(f"  compile error in {os.path.relpath(path, ROOT)}:")
+            for l in found[:6]:
+                say("    " + l)
+            return
+    say("  (no script reported a parse error on its own; check the output above)")
+
+
+def watch(p, label, limit):
+    """Kills p after limit seconds. Returns a flag that is set if that happened."""
+    fired = threading.Event()
+
+    def kill():
+        fired.set()
+        p.kill()
+        say(f"  {label}: TIMED OUT after {limit}s, stopped")
+    timer = threading.Timer(limit, kill)
+    timer.daemon = True
+    timer.start()
+    return timer, fired
+
+
+def run_headless(args, label, on_line=None, limit=180):
     """Runs one headless Godot process; streams each output line to on_line as it arrives."""
     t0 = time.time()
     p = subprocess.Popen([GODOT, "--headless", "--path", ROOT, "--", "--autotest"] + args,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    timer, timed_out = watch(p, label, limit)
     lines = []
+    broken = False
     for line in p.stdout:
         line = line.rstrip("\n")
         lines.append(line)
         if on_line:
             on_line(line)
         # A script that fails to compile leaves Godot idling forever; stop it instead of hanging.
-        if "Failed to load script" in line or "Compilation failed" in line:
+        if compile_failed(line):
+            broken = True
             p.kill()
             break
     p.wait()
-    errors = [l for l in lines if is_error(l)]
+    timer.cancel()
+    if broken:
+        explain_compile_error()
+    errors = [l for l in lines if is_error(l)] + (["TIMED OUT"] if timed_out.is_set() else [])
     return {"label": label, "ok": p.returncode == 0 and not errors, "lines": lines, "errors": errors, "secs": time.time() - t0}
 
 
@@ -136,7 +178,7 @@ def suite_fast(names, passthru, verbose):
     def on_line(l):
         if l.startswith("=== ") or l.startswith("--- ") or "FAIL" in l or "WARNING: Creature data" in l or is_error(l) or (verbose and "PASS" in l):
             say("  " + l.strip())
-    r = run_headless(["--test=" + ",".join(names)] + passthru, label, on_line)
+    r = run_headless(["--test=" + ",".join(names)] + passthru, label, on_line, sum(LIMITS[n] for n in names))
     say(f"{label}: {'ok' if r['ok'] else 'FAILED'} ({r['secs']:.1f}s)")
     return r
 
@@ -148,7 +190,7 @@ def suite_balance(opts, passthru):
     t0 = time.time()
     results = []
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
-        futs = {pool.submit(run_headless, ["--test=balance", "--stage=" + sid] + extra, "balance " + sid): sid for sid in ids}
+        futs = {pool.submit(run_headless, ["--test=balance", "--stage=" + sid] + extra, "balance " + sid, None, LIMITS["balance"]): sid for sid in ids}
         for f in as_completed(futs):
             r = f.result()
             line = next((l for l in r["lines"] if " wins " in l), "(no result)")
@@ -163,7 +205,8 @@ def suite_balance(opts, passthru):
 def suite_campaign(passthru):
     say("campaign: running (prints each stage as the bot finishes it)")
     r = run_headless(["--test=campaign"] + passthru, "campaign",
-                     lambda l: say("  " + l.strip()) if (" WIN " in l or " LOSS " in l or "-> region" in l or "creatures " in l or is_error(l)) else None)
+                     lambda l: say("  " + l.strip()) if (" WIN " in l or " LOSS " in l or "-> region" in l or "creatures " in l or is_error(l)) else None,
+                     LIMITS["campaign"])
     say(f"campaign: {'ok' if r['ok'] else 'FAILED'} ({r['secs']:.1f}s)")
     return r
 
@@ -174,7 +217,9 @@ def suite_ui(verbose):
     t0 = time.time()
     p = subprocess.Popen([GODOT, "--path", ROOT, "--fixed-fps", "30", "--", "--playtest=" + shots],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    timer, timed_out = watch(p, "ui", LIMITS["ui"])
     errors, passes, fails = [], 0, 0
+    broken = False
     seen_fails = {}
     for line in p.stdout:
         line = line.rstrip("\n")
@@ -191,7 +236,8 @@ def suite_ui(verbose):
             if is_error(line):
                 errors.append(line)
             # A script error stops the playtest mid-way and leaves the window idling; close it.
-            if "SCRIPT ERROR" in line:
+            if "SCRIPT ERROR" in line or compile_failed(line):
+                broken = compile_failed(line)
                 p.kill()
                 break
         elif "PLAYTEST:" in line:
@@ -200,6 +246,11 @@ def suite_ui(verbose):
         if n > 1:
             say(f"  (failed {n} times) {key[:100]}")
     p.wait()
+    timer.cancel()
+    if broken:
+        explain_compile_error()
+    if timed_out.is_set():
+        errors.append("TIMED OUT")
     ok = p.returncode == 0 and not errors
     say(f"ui: {'ok' if ok else 'FAILED'} ({time.time() - t0:.1f}s)")
     return {"label": "ui", "ok": ok, "secs": time.time() - t0, "errors": errors}

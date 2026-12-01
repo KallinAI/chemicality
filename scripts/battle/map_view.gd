@@ -252,25 +252,25 @@ func _draw_ground(b, _t: float) -> void:
 		terrain_layer.draw_rect(Rect2(0, i * 20, size.x, 20), Color(0.01, 0.025, 0.05, i * 0.005))
 
 
+## Roads are drawn layer by layer across every lane, so where lanes merge they join into one road
+## instead of one lane's edge stripes crossing the other like an underpass.
+const ROAD_LAYERS := [[27.0, Color(0.02, 0.025, 0.035, 0.65), Color("#172329")], [21.0, Color("#778087"), Color("#778087")],
+	[17.0, Color("#232a30"), Color("#232a30")], [13.0, Color("#3f484c"), Color("#3f484c")]]
+
+
 func _draw_road(b, t: float) -> void:
+	for layer in ROAD_LAYERS:
+		for lane in b.lanes:
+			var path: PackedVector2Array = lane["pts"]
+			terrain_layer.draw_polyline(path, layer[1], layer[0])
+			for p in path:
+				terrain_layer.draw_circle(p, layer[0] / 2.0 - 1.0, layer[2])
 	for lane in range(b.lanes.size() - 1, -1, -1):
 		_draw_lane(b, t, lane)
 
 
+## Lane markings: cross-ticks, edge dashes and the inbound marker.
 func _draw_lane(b, t: float, lane: int) -> void:
-	var path: PackedVector2Array = b.lanes[lane]["pts"]
-	terrain_layer.draw_polyline(path, Color(0.02, 0.025, 0.035, 0.65), 27)
-	for p in path:
-		terrain_layer.draw_circle(p, 12.5, Color("#172329"))
-	terrain_layer.draw_polyline(path, Color("#778087"), 21)
-	for p in path:
-		terrain_layer.draw_circle(p, 10.5, Color("#778087"))
-	terrain_layer.draw_polyline(path, Color("#232a30"), 17)
-	for p in path:
-		terrain_layer.draw_circle(p, 8.5, Color("#232a30"))
-	terrain_layer.draw_polyline(path, Color("#3f484c"), 13)
-	for p in path:
-		terrain_layer.draw_circle(p, 6.5, Color("#3f484c"))
 	var d := 12.0
 	while d < b.lane_len(lane) - 8:
 		var p: Vector2 = b.pos_at(d, lane)
