@@ -72,27 +72,18 @@
       resolve: (choice, save) => cloud.resolve(choice, save),
       onConflict(done) { cloud.onConflict = (save, updated) => done(save, updated); },
     };
-    // Godot draws its text boxes on the canvas and swallows Cmd/Ctrl+V, so the browser never
-    // pastes. While a game text box has focus, send the shortcut to a hidden textarea instead:
-    // the browser pastes there as usual and the text goes to Godot.
+    // Godot draws its text boxes on the canvas and cancels Cmd/Ctrl+V, so the browser never
+    // pastes. While a game text box has focus, keep the shortcut from Godot so the browser fires
+    // its normal paste event, and hand the pasted text to Godot.
     let pasteTo = null;
-    const pasteBox = Object.assign(document.createElement('textarea'), {tabIndex: -1});
-    pasteBox.setAttribute('aria-hidden', 'true');
-    pasteBox.style.cssText = 'position:fixed;left:-1000px;top:0;width:10px;height:10px;opacity:0';
-    document.body.append(pasteBox);
-    const backToGame = () => { if (document.activeElement === pasteBox) document.getElementById('canvas').focus(); };
     addEventListener('keydown', e => {
-      if (!pasteTo || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'v') return;
-      e.stopImmediatePropagation();
-      pasteBox.value = '';
-      pasteBox.focus();
+      if (pasteTo && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v') e.stopImmediatePropagation();
     }, true);
-    pasteBox.addEventListener('paste', e => {
+    addEventListener('paste', e => {
+      if (!pasteTo) return;
       e.preventDefault();
-      backToGame();
       pasteTo(e.clipboardData?.getData('text') ?? '');
-    });
-    pasteBox.addEventListener('keyup', backToGame);
+    }, true);
     window.VanillaKPaste = {listen(callback) { pasteTo = callback; }, stop() { pasteTo = null; }};
     const shareRuns = document.getElementById('share-runs');
     shareRuns.checked = logs.enabled;
