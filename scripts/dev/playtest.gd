@@ -97,6 +97,7 @@ func _run() -> void:
 	# Settings remain available after loading and pause combat while the player changes them.
 	await click(st.settings_button.global_position + st.settings_button.size / 2.0)
 	check(main.settings_open() and st.paused and main.sharing_check != null, "in-game Settings exposes log sharing and pauses the stage")
+	check(main.cloud_box != null and main.cloud_box.get_child_count() > 0, "Settings has a cloud save section")
 	var held_tick: int = b.tick
 	await frames(5)
 	check(b.tick == held_tick, "Settings holds the simulation still")

@@ -1,7 +1,8 @@
 import downloads from "../export/downloads.json";
 import {serveDownload} from "./downloads.mjs";
 import {receiveRun, purgeOldRuns} from "./run-uploads.mjs";
-import {gameRedirect, isRunUpload} from "./game-routing.mjs";
+import {handleSave} from "./cloud-saves.mjs";
+import {gameRedirect, isRunUpload, isCloudSave} from "./game-routing.mjs";
 
 export default {
   async fetch(request, env) {
@@ -9,6 +10,7 @@ export default {
     const redirect = gameRedirect(request);
     if (redirect) return redirect;
     if (isRunUpload(url.pathname)) return receiveRun(request, env);
+    if (isCloudSave(url.pathname)) return handleSave(request, env);
     if (url.pathname.startsWith("/api/")) return new Response("Not found", {status: 404});
     const entry = downloads[url.pathname];
     if (entry) return serveDownload(request, env.ASSETS, entry);

@@ -9,3 +9,7 @@ export function gameRedirect(request) {
 export function isRunUpload(pathname) {
   return pathname === "/api/chemicality/runs" || pathname === "/api/towers/runs";
 }
+
+export function isCloudSave(pathname) {
+  return pathname === "/api/chemicality/save";
+}

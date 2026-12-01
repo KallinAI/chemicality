@@ -1,0 +1,117 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {createCloudSaveClient} from "./assets/cloud-save.mjs";
+
+const stateKey = "vanillak.chemicality.cloud-save.v1";
+const CODE = "ABCDEFGHJKMN";
+
+// A tiny in-memory stand-in for the save endpoint.
+function server() {
+  const saves = new Map();
+  const calls = [];
+  let offline = false;
+  async function fetch(url, options) {
+    if (offline) throw new Error("offline");
+    const body = options.body ? JSON.parse(options.body) : null;
+    calls.push({method: options.method, body, auth: options.headers.Authorization});
+    const code = options.headers.Authorization?.slice(7);
+    const reply = (status, data) => ({status, json: async () => data});
+    if (options.method === "POST") {
+      saves.set(CODE, {version: 1, updated: 1, save: body.save});
+      return reply(201, {code: CODE, version: 1});
+    }
+    const row = saves.get(code);
+    if (!row) return reply(404, {error: "Unknown sync code"});
+    if (options.method === "GET") return reply(200, row);
+    if (body.base !== row.version) return reply(409, row);
+    saves.set(code, {version: row.version + 1, updated: 2, save: body.save});
+    return reply(200, {version: row.version + 1});
+  }
+  return {saves, calls, fetch, set offline(value) { offline = value; }};
+}
+
+function browser(t, remote, values = new Map()) {
+  const storage = {getItem: key => values.get(key), setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)};
+  const timers = new Map();
+  let next = 0;
+  const client = createCloudSaveClient({storage, fetch: remote.fetch, now: () => 5,
+    setTimer: callback => { timers.set(++next, callback); return next; }, clearTimer: id => timers.delete(id)});
+  t.after(() => client.dispose());
+  return {client, values, timers};
+}
+
+test("creating a code uploads the save, and later saves upload against the cloud version", async t => {
+  const remote = server();
+  const {client, values} = browser(t, remote);
+  assert.equal((await client.start()).result, "off");
+  assert.deepEqual(await client.create("save-1"), {result: "ok", code: CODE});
+  client.push("save-2");
+  assert.equal(client.status, "pending");
+  await client.flush();
+  assert.equal(remote.saves.get(CODE).save, "save-2");
+  assert.equal(remote.calls.at(-1).body.base, 1);
+  assert.equal(client.status, "synced");
+  assert.equal(JSON.parse(values.get(stateKey)).base, 2);
+});
+
+test("a second browser links with the code and picks up newer progress on its next start", async t => {
+  const remote = server();
+  const a = browser(t, remote);
+  await a.client.create("save-1");
+  const b = browser(t, remote);
+  assert.equal((await b.client.link("abcd-efgh-jkmn")).save, "save-1");
+  a.client.push("save-2");
+  await a.client.flush();
+  const reopened = browser(t, remote, b.values);
+  assert.deepEqual(await reopened.client.start(), {result: "cloud", save: "save-2", updated: 2});
+  assert.equal((await reopened.client.start()).result, "same");
+});
+
+test("when both browsers saved new progress, neither upload overwrites the other until the player chooses", async t => {
+  const remote = server();
+  const a = browser(t, remote);
+  await a.client.create("save-1");
+  const b = browser(t, remote);
+  await b.client.link(CODE);
+  a.client.push("from-a");
+  await a.client.flush();
+  let offered = null;
+  b.client.onConflict = save => { offered = save; };
+  b.client.push("from-b");
+  await b.client.flush();
+  assert.equal(offered, "from-a");
+  assert.equal(b.client.status, "conflict");
+  assert.equal(remote.saves.get(CODE).save, "from-a");
+  b.client.resolve("local", "from-b");
+  await b.client.flush();
+  assert.equal(remote.saves.get(CODE).save, "from-b");
+  assert.equal(b.client.status, "synced");
+});
+
+test("an offline save stays marked unsent across a reload, so the game resends it", async t => {
+  const remote = server();
+  const first = browser(t, remote);
+  await first.client.create("save-1");
+  remote.offline = true;
+  first.client.push("save-2");
+  await first.client.flush();
+  assert.equal(first.client.status, "offline");
+  assert.equal(first.timers.size, 1);
+  remote.offline = false;
+  const reloaded = browser(t, remote, first.values);
+  assert.equal((await reloaded.client.start()).result, "local");
+  reloaded.client.push("save-2", 0);
+  await reloaded.client.flush();
+  assert.equal(remote.saves.get(CODE).save, "save-2");
+});
+
+test("bad and unknown codes do not link, and unlinking forgets the code", async t => {
+  const remote = server();
+  const {client, values} = browser(t, remote);
+  assert.equal((await client.link("short")).result, "invalid");
+  assert.equal((await client.link("ZZZZZZZZZZZZ")).result, "unknown");
+  await client.create("save-1");
+  client.unlink();
+  assert.equal(client.code, "");
+  assert.equal(values.has(stateKey), false);
+});

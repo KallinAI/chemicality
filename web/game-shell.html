@@ -54,14 +54,32 @@
         shareRuns.checked = logs.enabled;
       },
     };
+    let cloud = null;
+    try {
+      const {createCloudSaveClient} = await import('/assets/cloud-save.mjs');
+      cloud = createCloudSaveClient({storage: logStorage});
+    } catch { /* Saves stay in this browser if the cloud save asset is unavailable. */ }
+    // Godot passes callbacks; results go back as plain strings and numbers.
+    window.VanillaKCloudSave = {
+      available: cloud !== null,
+      get code() { return cloud?.code ?? ''; },
+      get status() { return cloud?.status ?? 'off'; },
+      start: done => cloud.start().then(r => done(r.result, r.save ?? '', r.updated ?? 0)),
+      create: (save, done) => cloud.create(save).then(r => done(r.result, r.code ?? '')),
+      link: (code, done) => cloud.link(code).then(r => done(r.result, r.save ?? '')),
+      unlink: () => cloud.unlink(),
+      push: (save, delay) => cloud.push(save, delay),
+      resolve: (choice, save) => cloud.resolve(choice, save),
+      onConflict(done) { cloud.onConflict = (save, updated) => done(save, updated); },
+    };
     const shareRuns = document.getElementById('share-runs');
     shareRuns.checked = logs.enabled;
     shareRuns.disabled = !logsAvailable;
     shareRuns.addEventListener('change', () => logs.setEnabled(shareRuns.checked));
-    addEventListener('online', () => logs.flush());
-    addEventListener('pagehide', () => logs.flush({keepalive: true}));
+    addEventListener('online', () => { logs.flush(); cloud?.flush(); });
+    addEventListener('pagehide', () => { logs.flush({keepalive: true}); cloud?.flush({keepalive: true}); });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') logs.flush({keepalive: true});
+      if (document.visibilityState === 'hidden') { logs.flush({keepalive: true}); cloud?.flush({keepalive: true}); }
     });
     const engine = new Engine(config);
     const progress = document.getElementById('progress');

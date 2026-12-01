@@ -33,6 +33,10 @@ def main():
         target = ROOT / "export/dns-before-first-deploy.json"
         if not target.exists():
             target.write_text(json.dumps(snapshot, indent=2) + "\n")
+    # The Worker may need a new table, so the database is migrated before it goes live.
+    if not args.dry_run:
+        subprocess.run([str(binary), "d1", "migrations", "apply", "towers-playtests", "--remote"],
+                       cwd=ROOT / "web", env=env, check=True)
     for config in ["wrangler.jsonc", "wrangler.redirect.jsonc"]:
         command = [str(binary), "deploy", "--config", config]
         if args.dry_run:
