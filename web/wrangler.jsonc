@@ -31,8 +31,19 @@
         "limit": 120,
         "period": 60
       }
+    },
+    {
+      "name": "AUTH_EMAILS",
+      "namespace_id": "20261202",
+      "simple": {
+        "limit": 5,
+        "period": 60
+      }
     }
   ],
+  "vars": {
+    "GOOGLE_CLIENT_ID": "974170382153-2dkqkimo1gv88d0re9h0u2ivoi7r9ma0.apps.googleusercontent.com"
+  },
   "routes": [
     {
       "pattern": "https://vanillak.games/*",

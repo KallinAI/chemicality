@@ -115,3 +115,49 @@ test("bad and unknown codes do not link, and unlinking forgets the code", async 
   assert.equal(client.code, "");
   assert.equal(values.has(stateKey), false);
 });
+
+// Sign-in pages leave a session token in the stored state with `fresh` set.
+function signedIn(t, remote, token, hasCloudSave) {
+  if (hasCloudSave) remote.saves.set(token, {version: 4, updated: 9, save: "account-save"});
+  const values = new Map([[stateKey, JSON.stringify({code: token, account: "p@example.com", base: 0, dirty: false, synced: 0, fresh: true})]]);
+  return browser(t, remote, values);
+}
+
+test("signing in to an account with a save offers that save, and keeping this browser's uploads over it", async t => {
+  const remote = server();
+  const {client} = signedIn(t, remote, "s_session", true);
+  assert.equal(client.account, "p@example.com");
+  assert.deepEqual(await client.start(), {result: "fresh", save: "account-save", updated: 9});
+  client.resolve("local", "browser-save");
+  await client.flush();
+  assert.equal(remote.saves.get("s_session").save, "browser-save");
+  assert.equal((await client.start()).result, "same");
+});
+
+test("signing in to a new account uploads this browser's save as the first version", async t => {
+  const remote = server();
+  const original = remote.fetch;
+  remote.fetch = async (url, options) => {
+    // The real server creates an account's save on its first upload, from version 0.
+    if (options.method === "PUT" && !remote.saves.has("s_new") && JSON.parse(options.body).base === 0) {
+      remote.saves.set("s_new", {version: 1, updated: 3, save: JSON.parse(options.body).save});
+      return {status: 200, json: async () => ({version: 1})};
+    }
+    return original(url, options);
+  };
+  const {client} = browser(t, remote, new Map([[stateKey, JSON.stringify({code: "s_new", account: "p@example.com", base: 0, dirty: false, synced: 0, fresh: true})]]));
+  assert.equal((await client.start()).result, "fresh-empty");
+  client.push("browser-save", 0);
+  await client.flush();
+  assert.equal(remote.saves.get("s_new").save, "browser-save");
+  assert.equal(client.status, "synced");
+});
+
+test("an expired session signs the browser out", async t => {
+  const remote = server();
+  remote.fetch = async () => ({status: 401, json: async () => ({error: "Signed out"})});
+  const {client, values} = signedIn(t, remote, "s_old", false);
+  assert.equal((await client.start()).result, "signed-out");
+  assert.equal(client.account, "");
+  assert.equal(values.has(stateKey), false);
+});

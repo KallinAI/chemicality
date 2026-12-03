@@ -71,7 +71,30 @@
       push: (save, delay) => cloud.push(save, delay),
       resolve: (choice, save) => cloud.resolve(choice, save),
       onConflict(done) { cloud.onConflict = (save, updated) => done(save, updated); },
+      get account() { return cloud?.account ?? ''; },
+      signOut: () => cloud.signOut(),
+      requestEmail: (email, done) => cloud.requestEmail(email).then(done),
+      // Google sign-in runs in a popup; if the browser blocks it, the whole tab goes instead.
+      signInGoogle() {
+        const nonce = crypto.randomUUID().replace(/-/g, '');
+        localStorage.setItem('vanillak.chemicality.google-nonce', nonce);
+        const url = '/api/auth/google/start?nonce=' + nonce;
+        localStorage.setItem('vanillak.chemicality.signin-popup', String(Date.now()));
+        if (!window.open(url, 'chemicality-signin', 'popup,width=480,height=640')) {
+          localStorage.removeItem('vanillak.chemicality.signin-popup');
+          location.href = url;
+        }
+      },
+      onSignedIn(done) { signedIn = done; },
     };
+    // A sign-in page in another window or tab stored a new session.
+    let signedIn = () => {};
+    addEventListener('storage', e => {
+      if (!cloud || e.key !== 'vanillak.chemicality.cloud-save.v1') return;
+      const before = cloud.account;
+      cloud.reload();
+      if (cloud.account && cloud.account !== before) signedIn();
+    });
     // Godot draws its text boxes on the canvas and cancels Cmd/Ctrl+V, so the browser never
     // pastes. While a game text box has focus, keep the shortcut from Godot so the browser fires
     // its normal paste event, and hand the pasted text to Godot.

@@ -1,16 +1,23 @@
 // Keeps one browser's save in step with the cloud copy for its sync code. Each upload names
 // the cloud version it was based on, so progress from another browser is never overwritten
 // silently: the server refuses the upload and the player chooses which save to keep.
-const STATE_KEY = "vanillak.chemicality.cloud-save.v1";
+// A signed-in browser keeps its session token where a sync code would go; the sign-in pages
+// (web/auth/) write it with `fresh` set, and the first start() decides which save to keep.
+export const STATE_KEY = "vanillak.chemicality.cloud-save.v1";
 const ENDPOINT = "/api/chemicality/save";
 
 export function createCloudSaveClient({storage = null, fetch: send = globalThis.fetch,
   setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now} = {}) {
-  let state = {code: "", base: 0, dirty: false, synced: 0};
-  try {
-    const saved = JSON.parse(storage?.getItem(STATE_KEY) || "null");
-    if (saved && typeof saved.code === "string" && Number.isInteger(saved.base)) state = {...state, ...saved};
-  } catch { /* Fall back to an unlinked browser. */ }
+  const blank = () => ({code: "", account: "", base: 0, dirty: false, synced: 0, fresh: false});
+  let state = blank();
+  function load() {
+    state = blank();
+    try {
+      const saved = JSON.parse(storage?.getItem(STATE_KEY) || "null");
+      if (saved && typeof saved.code === "string" && Number.isInteger(saved.base)) state = {...state, ...saved};
+    } catch { /* Fall back to an unlinked browser. */ }
+  }
+  load();
   let status = state.code ? "pending" : "off";
   let latest = null;  // Save text waiting to upload; lost on reload, so the game resends it after start().
   let conflict = null;
@@ -41,6 +48,15 @@ export function createCloudSaveClient({storage = null, fetch: send = globalThis.
     return {status: response.status, data};
   }
 
+  function forget(next) {
+    if (timer !== null) { clearTimer(timer); timer = null; }
+    state = blank();
+    latest = null;
+    conflict = null;
+    status = next;
+    persist();
+  }
+
   function schedule(delay) {
     if (!state.code || latest === null || conflict) return;
     if (timer !== null) clearTimer(timer);
@@ -63,6 +79,8 @@ export function createCloudSaveClient({storage = null, fetch: send = globalThis.
         conflict = data;
         status = "conflict";
         onConflict(data.save, data.updated);
+      } else if (code === 401) {
+        forget("signed-out");
       } else if (code === 404) {
         status = "missing";
       } else {
@@ -87,6 +105,7 @@ export function createCloudSaveClient({storage = null, fetch: send = globalThis.
     get code() { return state.code; },
     get status() { return status; },
     get synced() { return state.synced; },
+    get account() { return state.account; },
     set onConflict(callback) { onConflict = callback; },
 
     // Called once the game has loaded its local save. "cloud" means another browser saved
@@ -95,8 +114,24 @@ export function createCloudSaveClient({storage = null, fetch: send = globalThis.
       if (!state.code) return {result: "off"};
       try {
         const {status: code, data} = await request("GET");
+        if (code === 401) { forget("signed-out"); return {result: "signed-out"}; }
+        // A new account has no save yet: the game uploads its own if it has one.
+        if (code === 404 && state.account) {
+          state = {...state, fresh: false, base: 0};
+          status = "synced";
+          persist();
+          return {result: "fresh-empty"};
+        }
         if (code === 404) { status = "missing"; return {result: "missing"}; }
         if (code !== 200) throw new Error("Cloud save unavailable");
+        // Just signed in: the game keeps the account's save unless this browser has its own.
+        if (state.fresh) {
+          state.fresh = false;
+          persist();
+          conflict = data;
+          status = "conflict";
+          return {result: "fresh", save: data.save, updated: data.updated};
+        }
         if (data.version === state.base) {
           status = state.dirty ? "pending" : "synced";
           return {result: state.dirty ? "local" : "same"};
@@ -151,13 +186,31 @@ export function createCloudSaveClient({storage = null, fetch: send = globalThis.
       }
     },
 
-    unlink() {
+    unlink() { forget("off"); },
+
+    // Re-reads the link after a sign-in page in another window changed it.
+    reload() {
       if (timer !== null) { clearTimer(timer); timer = null; }
-      state = {code: "", base: 0, dirty: false, synced: 0};
+      load();
       latest = null;
       conflict = null;
-      status = "off";
-      persist();
+      status = state.code ? "pending" : "off";
+    },
+
+    async signOut() {
+      const token = state.code;
+      forget("off");
+      try { await send("/api/auth/signout", {method: "POST", headers: {Authorization: "Bearer " + token, "Content-Type": "application/json"}, body: "{}", credentials: "omit"}); } catch { /* The session expires on its own. */ }
+    },
+
+    async requestEmail(email) {
+      try {
+        const response = await send("/api/auth/email", {method: "POST", headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({email}), credentials: "omit", signal: AbortSignal.timeout(10000)});
+        return {202: "sent", 400: "invalid", 429: "busy"}[response.status] ?? "unavailable";
+      } catch {
+        return "offline";
+      }
     },
 
     push(save, delay = 3000) {

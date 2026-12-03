@@ -1,5 +1,7 @@
 // Cloud saves keyed by a sync code. Anyone holding the code can read and replace that save,
 // so codes are long random secrets and only their hashes are stored.
+import {isSessionToken, sessionAccount, sha256Hex} from "./accounts.mjs";
+
 export const MAX_SAVE_BYTES = 1024 * 1024;
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const CODE_LENGTH = 12;
@@ -60,10 +62,24 @@ export async function handleSave(request, env, now = Date.now()) {
   } catch {
     return reply(503, {error: "Cloud saves unavailable"}, {"Retry-After": "60"});
   }
-  let code = null;
+  // A sync code, or a session token from signing in (accounts.mjs).
+  const auth = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+  let key = null;
+  let account = null;
   if (request.method !== "POST") {
-    code = normalizeCode(request.headers.get("Authorization")?.replace(/^Bearer\s+/i, ""));
-    if (!code) return reply(404, {error: "Unknown sync code"});
+    if (isSessionToken(auth)) {
+      try {
+        account = await sessionAccount(db, auth, now);
+      } catch {
+        return reply(503, {error: "Cloud saves unavailable"}, {"Retry-After": "60"});
+      }
+      if (!account) return reply(401, {error: "Signed out"});
+      key = account.save_key;
+    } else {
+      const code = normalizeCode(auth);
+      if (!code) return reply(404, {error: "Unknown sync code"});
+      key = await keyFor(code);
+    }
   }
   let body = null;
   if (request.method !== "GET") {
@@ -75,20 +91,27 @@ export async function handleSave(request, env, now = Date.now()) {
   }
   try {
     if (request.method === "POST") {
-      code = newCode();
+      const code = newCode();
       await db.prepare("INSERT INTO saves (key, version, created_at, updated_at, save) VALUES (?, 1, ?, ?, ?)")
         .bind(await keyFor(code), now, now, body.save).run();
       return reply(201, {code, version: 1});
     }
-    const key = await keyFor(code);
     if (request.method === "PUT") {
-      if (!Number.isInteger(body.base) || body.base < 1) return reply(400, {error: "Invalid save"});
-      const result = await db.prepare("UPDATE saves SET save = ?, version = version + 1, updated_at = ? WHERE key = ? AND version = ?")
-        .bind(body.save, now, key, body.base).run();
+      if (!Number.isInteger(body.base) || body.base < 0) return reply(400, {error: "Invalid save"});
+      // An account's first upload creates its save.
+      if (account && !key && body.base === 0) {
+        key = await sha256Hex("chemicality-account-save:" + account.id);
+        await db.prepare("INSERT INTO saves (key, version, created_at, updated_at, save) VALUES (?, 1, ?, ?, ?) ON CONFLICT(key) DO NOTHING")
+          .bind(key, now, now, body.save).run();
+        await db.prepare("UPDATE accounts SET save_key = ? WHERE id = ?").bind(key, account.id).run();
+        return reply(200, {version: 1});
+      }
+      const result = key ? await db.prepare("UPDATE saves SET save = ?, version = version + 1, updated_at = ? WHERE key = ? AND version = ?")
+        .bind(body.save, now, key, body.base).run() : {meta: {changes: 0}};
       if (result.meta.changes === 1) return reply(200, {version: body.base + 1});
     }
-    const row = await db.prepare("SELECT version, updated_at, save FROM saves WHERE key = ?").bind(key).first();
-    if (!row) return reply(404, {error: "Unknown sync code"});
+    const row = key ? await db.prepare("SELECT version, updated_at, save FROM saves WHERE key = ?").bind(key).first() : null;
+    if (!row) return reply(404, {error: account ? "No save yet" : "Unknown sync code"});
     // A PUT reaching here lost a race with another browser: hand back what is stored now.
     return reply(request.method === "PUT" ? 409 : 200, {version: row.version, updated: row.updated_at, save: row.save});
   } catch {
