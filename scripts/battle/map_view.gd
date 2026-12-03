@@ -151,16 +151,17 @@ func _draw() -> void:
 		_draw_unit_body(u.pos, u, 1.0)
 		if u.active_time > 0.0:
 			draw_arc(u.pos, 12.0 + sin(t * 10.0), 0, TAU, 24, Color(col, 0.8), 1.5)
+		# Upgrade pips sit at the bottom left and the ready-active dot at the bottom right.
 		for k in int(u.tiers[0]):
-			draw_rect(Rect2(u.pos + Vector2(-8 + k * 3, -12), Vector2(2, 2)), Color("#ffd166"))
+			draw_rect(Rect2(u.pos + Vector2(-8 + k * 3, 10), Vector2(2, 2)), Color("#ffd166"))
 		for k in int(u.tiers[1]):
-			draw_rect(Rect2(u.pos + Vector2(-8 + k * 3, -15), Vector2(2, 2)), col.lightened(0.3))
+			draw_rect(Rect2(u.pos + Vector2(-8 + k * 3, 13), Vector2(2, 2)), col.lightened(0.3))
 		if b.has_aura(u):
 			var ar: float = b.aura_radius(u)
 			if ar < 2000.0:
 				draw_arc(u.pos, ar, 0, TAU, 48, Color(col, 0.18 + 0.06 * sin(t * 2.0)), 1.0)
 		if u.active_cd <= 0.0 and b.charge >= b.active_cost(u):
-			draw_circle(u.pos + Vector2(7, -7), 2.0, Color("#ffd166"))
+			draw_circle(u.pos + Vector2(8, 11), 2.0, Color("#ffd166"))
 		if u == selected:
 			for sx in [-1, 1]:
 				for sy in [-1, 1]:
@@ -350,8 +351,6 @@ func _draw_unit_body(pos: Vector2, u, alpha: float) -> void:
 	Art.creature(self, pos, u.cd, u.visual_scale, u.aim, battle.time, u.flash, alpha, u.level, windup, strike, not u.beam_targets.is_empty(), u.active_pose)
 	if u.evolution_flash > 0:
 		draw_arc(pos, 18 + (2.4 - u.evolution_flash) * 6, 0, TAU, 40, Color(CreatureFX.color(u.cd), u.evolution_flash / 2.4), 1.5)
-	_text(pos + Vector2(6, 13), str(u.level), 10, 6, Color(Color("#d5e5d8"), alpha * 0.8))
-	_text(pos + Vector2(-14, 13), String(u.model_id), 12, 6, Color(Game.type_color(u.cls).lightened(0.3), alpha * 0.9))
 
 
 func _draw_enemy(b, e) -> void:

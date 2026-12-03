@@ -87,10 +87,11 @@ def build(skip_export=False):
     for path in SITE.rglob("*.import"):
         path.unlink()
     (SITE / "assets").mkdir(exist_ok=True)
-    for name in ["index.html", "style.css", "404.html", "favicon.svg", "_headers", "_redirects"]:
+    for name in ["index.html", "privacy.html", "style.css", "404.html", "favicon.svg", "_headers", "_redirects"]:
         shutil.copyfile(WEB / name, SITE / name)
     if (WEB / "assets").exists():
         shutil.copytree(WEB / "assets", SITE / "assets", dirs_exist_ok=True)
+    shutil.copytree(WEB / "auth", SITE / "auth", dirs_exist_ok=True)
     shutil.copyfile(ROOT / "assets/art/title-creatures-v1.png", SITE / "assets/chemicality-world.png")
     shutil.copyfile(ROOT / "docs/previews/command-center/command-center.png", SITE / "assets/command-center.png")
     for creature_id in ["Na", "Cu", "Ne"]:

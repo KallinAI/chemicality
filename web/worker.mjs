@@ -2,6 +2,7 @@ import downloads from "../export/downloads.json";
 import {serveDownload} from "./downloads.mjs";
 import {receiveRun, purgeOldRuns} from "./run-uploads.mjs";
 import {handleSave} from "./cloud-saves.mjs";
+import {handleAuth, purgeAuth} from "./accounts.mjs";
 import {gameRedirect, isRunUpload, isCloudSave} from "./game-routing.mjs";
 
 export default {
@@ -11,12 +12,13 @@ export default {
     if (redirect) return redirect;
     if (isRunUpload(url.pathname)) return receiveRun(request, env);
     if (isCloudSave(url.pathname)) return handleSave(request, env);
+    if (url.pathname.startsWith("/api/auth/")) return handleAuth(request, env);
     if (url.pathname.startsWith("/api/")) return new Response("Not found", {status: 404});
     const entry = downloads[url.pathname];
     if (entry) return serveDownload(request, env.ASSETS, entry);
     return env.ASSETS.fetch(request);
   },
   scheduled(_event, env, ctx) {
-    ctx.waitUntil(purgeOldRuns(env));
+    ctx.waitUntil(Promise.all([purgeOldRuns(env), purgeAuth(env)]));
   },
 };

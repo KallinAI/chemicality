@@ -11,3 +11,12 @@ test("the game page's startup script parses", () => {
   writeFileSync(file, script);
   assert.doesNotThrow(() => execFileSync(process.execPath, ["--check", file], {stdio: "pipe"}));
 });
+
+test("the sign-in pages' scripts parse", () => {
+  for (const page of ["auth/google.html", "auth/email.html"]) {
+    const html = readFileSync(new URL("./" + page, import.meta.url), "utf8");
+    const file = mkdtempSync(tmpdir() + "/auth-") + "/page.mjs";
+    writeFileSync(file, html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]);
+    assert.doesNotThrow(() => execFileSync(process.execPath, ["--check", file], {stdio: "pipe"}), page);
+  }
+});

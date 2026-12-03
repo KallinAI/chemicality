@@ -28,6 +28,9 @@ var settings_was_paused := false
 var cloud
 var cloud_box: Control
 var cloud_code_edit: LineEdit
+var cloud_email_edit: LineEdit
+var cloud_summary: Label
+var cloud_layer: CanvasLayer
 var confirm_link := false
 var conflict_layer: CanvasLayer
 var paste_callback: JavaScriptObject
@@ -185,56 +188,123 @@ func open_settings() -> void:
 	settings_panel.add_child(UI.place(UI.wrap_label(desc, 330, 8, UI.DIM), 154, 104, 330, 40))
 	UI.rule(settings_panel, 152, 150, 336)
 	settings_panel.add_child(UI.place(UI.label("CLOUD SAVE", 10, UI.ACCENT), 154, 158, 200, 14))
-	cloud_box = Control.new()
-	settings_panel.add_child(UI.place(cloud_box, 154, 176, 334, 116))
-	confirm_link = false
+	cloud_summary = UI.wrap_label("", 330, 8, UI.DIM)
+	settings_panel.add_child(UI.place(cloud_summary, 154, 176, 330, 30))
+	var manage := UI.button("Sign in & cloud save", open_cloud, 9)
+	manage.disabled = not cloud.available()
+	settings_panel.add_child(UI.place(manage, 154, 212, 160, 22))
 	_refresh_cloud_box()
 	settings_panel.add_child(UI.place(UI.button("Done", close_settings, 9), 406, 300, 82, 22))
 	sharing_check.grab_focus()
 
 
-## The cloud save section of Settings: create or enter a sync code, or show the linked one.
+func cloud_open() -> bool:
+	return is_instance_valid(cloud_layer)
+
+
+## Signing in and sync codes get their own panel over Settings.
+func open_cloud() -> void:
+	if cloud_open():
+		return
+	cloud_layer = CanvasLayer.new()
+	cloud_layer.layer = 21
+	add_child(cloud_layer)
+	var root := Control.new()
+	root.theme = theme
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	cloud_layer.add_child(UI.place(root, 0, 0, 640, 360))
+	root.add_child(UI.place(UI.rect(Color(0.01, 0.025, 0.04, 0.6)), 0, 0, 640, 360))
+	root.add_child(UI.place(UI.panel(), 136, 28, 368, 304))
+	root.add_child(UI.place(UI.label("CLOUD SAVE", 14, UI.TEXT), 152, 40, 300, 20))
+	UI.rule(root, 152, 66, 336, UI.ACCENT)
+	cloud_box = Control.new()
+	root.add_child(UI.place(cloud_box, 154, 74, 334, 222))
+	root.add_child(UI.place(UI.button("Back", close_cloud, 9), 406, 300, 82, 22))
+	confirm_link = false
+	cloud.say("")
+	_refresh_cloud_box()
+
+
+func close_cloud() -> void:
+	if cloud_open():
+		cloud_layer.queue_free()
+	cloud_layer = null
+	cloud_box = null
+	cloud_code_edit = null
+	cloud_email_edit = null
+
+
+func _cloud_note() -> String:
+	if cloud.checking:
+		return "Checking the cloud..."
+	return String({"synced": "Saved to the cloud.", "pending": "Uploading your latest progress...", "offline": "Can't reach the cloud right now. Progress will upload when it can.",
+		"conflict": "Choose which save to keep.", "missing": "This code no longer has a save. Unlink and create a new one.",
+		"signed-out": "You were signed out. Sign in again to keep syncing."}.get(cloud.status(), ""))
+
+
+## Refreshes the Settings summary and, when open, the cloud save panel.
 func _refresh_cloud_box() -> void:
+	if is_instance_valid(cloud_summary):
+		var summary := "Cloud saves are available when playing in a browser."
+		if OS.has_feature("web") and not cloud.available():
+			summary = "Cloud saves are unavailable in this session. Your game is still saved in this browser."
+		elif cloud.account() != "":
+			summary = "Signed in as %s. %s" % [cloud.account(), _cloud_note()]
+		elif cloud.code() != "":
+			summary = "Linked with sync code %s. %s" % [cloud.code(), _cloud_note()]
+		elif cloud.available():
+			summary = "Sign in to keep your save in the cloud and play it in any browser."
+		UI.set_text(cloud_summary, summary)
 	if not is_instance_valid(cloud_box):
 		return
 	for c in cloud_box.get_children():
 		cloud_box.remove_child(c)
 		c.queue_free()
 	if not cloud.available():
-		var why := "Cloud saves are available when playing in a browser." if not OS.has_feature("web") else "Cloud saves are unavailable in this session. Your game is still saved in this browser."
-		cloud_box.add_child(UI.place(UI.wrap_label(why, 330, 8, UI.DIM), 0, 0, 330, 30))
 		return
+	if cloud.account() != "":
+		cloud_box.add_child(UI.place(UI.label("Signed in as " + cloud.account(), 10, UI.TEXT), 0, 0, 330, 14))
+		cloud_box.add_child(UI.place(UI.wrap_label(_cloud_note() + " Sign in with the same email on any browser to play this save.", 330, 8, UI.DIM), 0, 18, 330, 30))
+		cloud_box.add_child(UI.place(UI.button("Sign out", _sign_out, 9), 0, 54, 100, 20))
+		return
+	cloud_box.add_child(UI.place(UI.wrap_label("Sign in to keep your save in the cloud and play it in any browser.", 330, 8, UI.DIM), 0, 0, 330, 14))
+	cloud_box.add_child(UI.place(UI.primary(UI.button("Sign in with Google", cloud.sign_in_google, 9)), 0, 18, 160, 22))
+	cloud_email_edit = LineEdit.new()
+	cloud_email_edit.placeholder_text = "you@example.com"
+	cloud_email_edit.add_theme_font_size_override("font_size", 9)
+	cloud_box.add_child(UI.place(cloud_email_edit, 0, 48, 210, 20))
+	cloud_box.add_child(UI.place(UI.button("Email me a link", func(): cloud.request_email(cloud_email_edit.text), 9), 214, 48, 116, 20))
+	UI.rule(cloud_box, 0, 104, 330)
 	var code: String = cloud.code()
+	cloud_box.add_child(UI.place(UI.label("OR USE A SYNC CODE, NO ACCOUNT", 7, UI.ACCENT), 0, 112, 330, 10))
 	if code != "":
-		cloud_box.add_child(UI.place(UI.label("Sync code", 8, UI.DIM), 0, 0, 80, 12))
 		var shown := LineEdit.new()
 		shown.text = code
 		shown.editable = false
 		shown.add_theme_font_size_override("font_size", 10)
-		cloud_box.add_child(UI.place(shown, 0, 14, 130, 20))
-		cloud_box.add_child(UI.place(UI.button("Copy", func(): DisplayServer.clipboard_set(code), 9), 136, 14, 54, 20))
-		var state := {"synced": "Saved to the cloud.", "pending": "Uploading your latest progress...", "offline": "Can't reach the cloud right now. Progress will upload when it can.",
-			"conflict": "Choose which save to keep.", "missing": "This code no longer has a save. Unlink and create a new one."}
-		var note := String(state.get(cloud.status(), "Checking the cloud..."))
-		if cloud.checking:
-			note = "Checking the cloud..."
-		cloud_box.add_child(UI.place(UI.wrap_label(note + " Enter this code in Settings on another browser to play the same save there.", 330, 8, UI.TEXT), 0, 40, 330, 30))
-		cloud_box.add_child(UI.place(UI.button("Unlink this browser", cloud.unlink, 9), 0, 76, 130, 20))
-		return
-	cloud_box.add_child(UI.place(UI.wrap_label("Share one save between browsers. Create a sync code here, then enter it on your other browser.", 330, 8, UI.DIM), 0, 0, 330, 22))
-	if Game.has_save():
-		cloud_box.add_child(UI.place(UI.button("Create sync code", cloud.create, 9), 0, 30, 130, 20))
-	cloud_code_edit = LineEdit.new()
-	cloud_code_edit.placeholder_text = "Enter code: XXXX-XXXX-XXXX"
-	cloud_code_edit.max_length = 14
-	cloud_code_edit.add_theme_font_size_override("font_size", 9)
-	cloud_box.add_child(UI.place(cloud_code_edit, 0, 56, 210, 20))
-	var link_text := "Replace this save?" if confirm_link else "Link"
-	cloud_box.add_child(UI.place(UI.button(link_text, _link_pressed, 9), 214, 56, 116 if confirm_link else 54, 20))
+		cloud_box.add_child(UI.place(shown, 0, 128, 130, 20))
+		cloud_box.add_child(UI.place(UI.button("Copy", func(): DisplayServer.clipboard_set(code), 9), 136, 128, 54, 20))
+		cloud_box.add_child(UI.place(UI.button("Unlink", cloud.unlink, 9), 196, 128, 64, 20))
+		cloud_box.add_child(UI.place(UI.wrap_label(_cloud_note() + " Enter this code on another browser to play the same save there.", 330, 8, UI.DIM), 0, 152, 330, 30))
+	else:
+		if Game.has_save():
+			cloud_box.add_child(UI.place(UI.button("Create sync code", cloud.create, 9), 0, 128, 130, 20))
+		cloud_code_edit = LineEdit.new()
+		cloud_code_edit.placeholder_text = "Enter code: XXXX-XXXX-XXXX"
+		cloud_code_edit.max_length = 14
+		cloud_code_edit.add_theme_font_size_override("font_size", 9)
+		cloud_box.add_child(UI.place(cloud_code_edit, 0, 154, 210, 20))
+		var link_text := "Replace this save?" if confirm_link else "Link"
+		cloud_box.add_child(UI.place(UI.button(link_text, _link_pressed, 9), 214, 154, 116 if confirm_link else 54, 20))
+		if confirm_link and cloud.message == "":
+			cloud.say("Linking loads the cloud save. This browser's current progress will be replaced.", "code")
 	if cloud.message != "":
-		cloud_box.add_child(UI.place(UI.wrap_label(cloud.message, 330, 8, UI.WARN), 0, 82, 330, 24))
-	elif confirm_link:
-		cloud_box.add_child(UI.place(UI.wrap_label("Linking loads the cloud save. This browser's current progress will be replaced.", 330, 8, UI.WARN), 0, 82, 330, 24))
+		var y := 74 if cloud.message_for == "account" else 182
+		cloud_box.add_child(UI.place(UI.wrap_label(cloud.message, 330, 8, UI.GOOD if cloud.message_good else UI.WARN), 0, y, 330, 26))
+
+
+func _sign_out() -> void:
+	cloud.sign_out()
 
 
 func _link_pressed() -> void:
@@ -264,7 +334,7 @@ func _show_conflict(cloud_text: String) -> void:
 	box.add_child(UI.place(UI.panel(), 146, 92, 348, 176))
 	box.add_child(UI.place(UI.label("TWO SAVES", 14, UI.TEXT), 162, 104, 300, 20))
 	UI.rule(box, 162, 130, 316, UI.ACCENT)
-	box.add_child(UI.place(UI.wrap_label("Another browser saved progress to the cloud, and this browser has progress the cloud doesn't. Keep one; the other is replaced.", 316, 8, UI.DIM), 162, 138, 316, 34))
+	box.add_child(UI.place(UI.wrap_label("Your cloud save and this browser's save are different. Keep one; the other is replaced.", 316, 8, UI.DIM), 162, 138, 316, 34))
 	box.add_child(UI.place(UI.label("Cloud: " + Game.save_summary(cloud_text), 9, UI.TEXT), 162, 178, 316, 14))
 	box.add_child(UI.place(UI.label("This browser: " + Game.save_summary(Game.save_text()), 9, UI.TEXT), 162, 194, 316, 14))
 	var choose := func(choice: String):
@@ -280,13 +350,16 @@ func close_settings() -> void:
 	settings_layer.queue_free()
 	settings_panel = null
 	sharing_check = null
-	cloud_box = null
-	cloud_code_edit = null
+	cloud_summary = null
+	close_cloud()
 	if is_instance_valid(current) and current.get("paused") != null:
 		current.set("paused", settings_was_paused)
 
 
 func _input(event: InputEvent) -> void:
-	if settings_open() and event.is_action_pressed("ui_cancel"):
+	if cloud_open() and event.is_action_pressed("ui_cancel"):
+		close_cloud()
+		get_viewport().set_input_as_handled()
+	elif settings_open() and event.is_action_pressed("ui_cancel"):
 		close_settings()
 		get_viewport().set_input_as_handled()

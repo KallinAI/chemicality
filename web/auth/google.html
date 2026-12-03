@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>Signing in — Chemicality</title><link rel="icon" href="/assets/brand/vanillak-mark.png" type="image/png"><link rel="stylesheet" href="/style.css"></head>
+<body><main class="wrap error-page"><p class="eyebrow">CHEMICALITY</p><h1 id="title">Signing in…</h1><p id="message">One moment.</p><a id="back" class="button button-primary" href="/chemicality/" hidden>Back to the game</a></main>
+<script type="module">
+import {finish, fail, NONCE_KEY} from '/assets/sign-in.mjs';
+// Google returns here with the ID token in the fragment, which never reaches a server log.
+const params = new URLSearchParams(location.hash.slice(1));
+history.replaceState(null, '', location.pathname);
+const idToken = params.get('id_token');
+const nonce = localStorage.getItem(NONCE_KEY);
+localStorage.removeItem(NONCE_KEY);
+let claims = null;
+try { claims = JSON.parse(atob(idToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); } catch { /* Checked below. */ }
+if (params.get('error')) fail('Google sign-in was cancelled.');
+// The nonce proves this sign-in started in this browser, so nobody can sign you in to their account.
+else if (!claims || !nonce || claims.nonce !== nonce) fail('This sign-in didn\'t start here. Try again from the game\'s Settings.');
+else finish('/api/auth/google', {id_token: idToken});
+</script>
+</body>
+</html>

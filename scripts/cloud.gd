@@ -1,9 +1,10 @@
 extends Node
-## Browser cloud saves. A sync code links browsers to one save; web/assets/cloud-save.mjs does the
-## uploading, and this node passes it each save and acts on what it finds in the cloud.
+## Browser cloud saves. Signing in (Google or an emailed link) or a sync code links browsers to one
+## save; web/assets/cloud-save.mjs does the uploading, and this node passes it each save and acts on
+## what it finds in the cloud.
 
 signal changed
-## Both this browser and the cloud have new progress; main asks the player which to keep.
+## This browser's save and the cloud's differ; main asks the player which to keep.
 signal conflict(cloud_text: String)
 
 var main
@@ -11,7 +12,10 @@ var main
 var bridge
 ## True until the startup check finishes, so the title screen doesn't continue a save about to be replaced.
 var checking := false
+## Feedback for the cloud save panel, shown beside the sign-in ("account") or sync code ("code") controls.
 var message := ""
+var message_for := "code"
+var message_good := false
 var _callbacks := {}
 
 
@@ -21,16 +25,24 @@ func _ready() -> void:
 	if not available():
 		return
 	bridge.onConflict(_callback("conflict", func(args): conflict.emit(String(args[0]))))
+	# A sign-in page in another window stored a session: sync with that account now.
+	bridge.onSignedIn(_callback("signed_in", func(_args):
+		say("")
+		_start()))
 	Game.saved.connect(func(): bridge.push(Game.save_text(), 3000))
 	if String(bridge.code) != "":
-		checking = true
-		bridge.start(_callback("start", _on_start))
+		_start()
 
 
 func available() -> bool:
 	return bridge != null and bool(bridge.available)
 
 
+func account() -> String:
+	return String(bridge.account) if available() else ""
+
+
+## The sync code, formatted; "" when signed in or not linked.
 func code() -> String:
 	var c := String(bridge.code) if available() else ""
 	return "%s-%s-%s" % [c.substr(0, 4), c.substr(4, 4), c.substr(8, 4)] if c.length() == 12 else ""
@@ -40,35 +52,67 @@ func status() -> String:
 	return String(bridge.status) if available() else "off"
 
 
-func create() -> void:
-	message = "Creating a code..."
+func say(text: String, where := "code", good := false) -> void:
+	message = text
+	message_for = where
+	message_good = good
 	changed.emit()
+
+
+func sign_in_google() -> void:
+	say("Finish signing in with Google in the window that opened.", "account", true)
+	bridge.signInGoogle()
+
+
+func request_email(email: String) -> void:
+	say("Sending...", "account", true)
+	bridge.requestEmail(email.strip_edges(), _callback("email", _on_email))
+
+
+func _on_email(args: Array) -> void:
+	match String(args[0]):
+		"sent":
+			say("Check your inbox for a sign-in link. Opening it signs this game in.", "account", true)
+		"invalid":
+			say("That email address doesn't look right.", "account")
+		"busy":
+			say("Wait a minute before asking for another link.", "account")
+		_:
+			say("Couldn't send the email. Try again in a moment.", "account")
+
+
+func sign_out() -> void:
+	bridge.signOut()
+	say("")
+
+
+func create() -> void:
+	say("Creating a code...")
 	bridge.create(Game.save_text(), _callback("create", func(args):
-		message = "" if String(args[0]) == "ok" else "Couldn't reach the cloud. Try again in a moment."
-		changed.emit()))
+		say("" if String(args[0]) == "ok" else "Couldn't reach the cloud. Try again in a moment.")))
 
 
 func link(text: String) -> void:
-	message = "Linking..."
-	changed.emit()
-	bridge.link(text, _callback("link", func(args):
-		match String(args[0]):
-			"ok":
-				message = ""
-				_adopt(String(args[1]))
-			"invalid":
-				message = "A sync code is 12 letters and numbers, like ABCD-EFGH-JKMN."
-			"unknown":
-				message = "No save uses that code. Check it and try again."
-			_:
-				message = "Couldn't reach the cloud. Try again in a moment."
-		changed.emit()))
+	say("Linking...")
+	bridge.link(text, _callback("link", _on_link))
+
+
+func _on_link(args: Array) -> void:
+	match String(args[0]):
+		"ok":
+			say("")
+			_adopt(String(args[1]))
+		"invalid":
+			say("A sync code is 12 letters and numbers, like ABCD-EFGH-JKMN.")
+		"unknown":
+			say("No save uses that code. Check it and try again.")
+		_:
+			say("Couldn't reach the cloud. Try again in a moment.")
 
 
 func unlink() -> void:
 	bridge.unlink()
-	message = ""
-	changed.emit()
+	say("")
 
 
 ## The player's choice after a conflict: "cloud" or "local".
@@ -77,6 +121,12 @@ func resolve(choice: String, cloud_text: String) -> void:
 	if choice == "cloud":
 		_adopt(cloud_text)
 	changed.emit()
+
+
+func _start() -> void:
+	checking = true
+	changed.emit()
+	bridge.start(_callback("start", _on_start))
 
 
 func _on_start(args: Array) -> void:
@@ -88,6 +138,16 @@ func _on_start(args: Array) -> void:
 			bridge.push(Game.save_text(), 0)
 		"conflict":
 			conflict.emit(String(args[1]))
+		# Just signed in to an account that has a save.
+		"fresh":
+			if Game.has_save():
+				conflict.emit(String(args[1]))
+			else:
+				resolve("cloud", String(args[1]))
+		# Just signed in to a new account: this browser's save becomes its first.
+		"fresh-empty":
+			if Game.has_save():
+				bridge.push(Game.save_text(), 0)
 	changed.emit()
 
 
