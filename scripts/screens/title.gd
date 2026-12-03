@@ -6,7 +6,6 @@ const UI = preload("res://scripts/ui.gd")
 var main
 var params := {}
 var edits: Array = []
-var confirm_wipe := false
 ## The random companions shown on the naming screen, passed to Game.new_game.
 var starter_picks: Array = []
 
@@ -47,31 +46,60 @@ func _menu() -> void:
 	for i in Game.type_order.size():
 		add_child(UI.place(UI.rect(Game.type_color(Game.type_order[i])), 240 + i * 20, 152, 16, 3))
 	var y := 180
-	if main != null and main.cloud != null and main.cloud.checking:
+	var cloud = main.cloud if main != null else null
+	if cloud != null and cloud.checking:
 		var wait := UI.button("SYNCING...", func(): pass, 10)
 		wait.disabled = true
 		add_child(UI.place(wait, 260, y, 120, 24))
 		y += 30
+	# In the browser, signing in comes first; playing without an account is the quieter option.
+	elif cloud != null and cloud.available() and cloud.account() == "":
+		add_child(UI.place(UI.primary(UI.button("SIGN IN", func(): main.open_cloud(), 10)), 260, y, 120, 24))
+		y += 30
+		if Game.has_save():
+			add_child(UI.place(UI.button("Continue as guest", func(): main.goto("hub"), 8), 270, y, 100, 18))
+			y += 22
+			add_child(UI.place(UI.button("New game", _confirm_new_game, 8), 270, y, 100, 18))
+		else:
+			add_child(UI.place(UI.button("Play as guest", _intro, 8), 270, y, 100, 18))
+		y += 22
+		add_child(UI.place(UI.button("Settings", func(): main.open_settings(), 8), 270, y, 100, 18))
+		y = -1
 	elif Game.has_save():
 		add_child(UI.place(UI.primary(UI.button("CONTINUE", func(): main.goto("hub"), 10)), 260, y, 120, 24))
 		y += 30
-		var wipe_text := "Really erase your save?" if confirm_wipe else "New game"
-		add_child(UI.place(UI.button(wipe_text, _new_game_pressed, 9), 260, y, 120, 20))
+		add_child(UI.place(UI.button("New game", _confirm_new_game, 9), 260, y, 120, 20))
 	else:
 		add_child(UI.place(UI.primary(UI.button("NEW GAME", _intro, 10)), 260, y, 120, 24))
 		y += 30
-	add_child(UI.place(UI.button("Settings", func(): main.open_settings(), 9), 260, y + 24, 120, 20))
+	if y >= 0:
+		add_child(UI.place(UI.button("Settings", func(): main.open_settings(), 9), 260, y + 24, 120, 20))
+	if cloud != null and cloud.account() != "" and not cloud.checking:
+		var who := UI.outlined(UI.label("Signed in as " + cloud.account(), 8, UI.TEXT), 2)
+		who.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		add_child(UI.place(who, 160, 163, 320, 12))
 	var foot := UI.outlined(UI.label("EIGHT FRONTIERS    /    EIGHT ELEMENTS    /    ONE WAY HOME", 7, UI.TEXT), 2)
 	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(UI.place(foot, 0, 340, 640, 10))
 
 
-func _new_game_pressed() -> void:
-	if confirm_wipe:
-		_intro()
-	else:
-		confirm_wipe = true
-		_menu()
+## Starting over erases the current game, and for a signed-in player the cloud save on every browser.
+func _confirm_new_game() -> void:
+	var box := Control.new()
+	box.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(UI.place(box, 0, 0, 640, 360))
+	box.add_child(UI.place(UI.rect(Color(0.01, 0.025, 0.04, 0.85)), 0, 0, 640, 360))
+	box.add_child(UI.place(UI.panel(), 156, 104, 328, 152))
+	box.add_child(UI.place(UI.label("START A NEW GAME?", 14, UI.TEXT), 172, 116, 296, 20))
+	UI.rule(box, 172, 142, 296, UI.BAD)
+	var progress := Game.save_summary(Game.save_text())
+	var text := "This erases your current game (%s)." % progress
+	var account: String = main.cloud.account() if main != null and main.cloud != null else ""
+	if account != "":
+		text += " Your cloud save for %s is replaced too, on every browser." % account
+	box.add_child(UI.place(UI.wrap_label(text, 296, 8, UI.TEXT), 172, 150, 296, 50))
+	box.add_child(UI.place(UI.button("Cancel", box.queue_free, 9), 172, 222, 120, 22))
+	box.add_child(UI.place(UI.primary(UI.button("Erase and start over", _intro, 9), UI.BAD), 318, 222, 150, 22))
 
 
 func _intro() -> void:
