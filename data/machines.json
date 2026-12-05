@@ -7,7 +7,7 @@
   "class_defaults": {"alkali": "Li", "alkaline": "Ca", "transition": "Cu", "metalloid": "B", "carbon": "Gr", "halogen": "Cl", "noble": "Ar", "radioactive": "Th"},
   "random_starters": {
     "count": 3,
-    "pool": ["Ar", "B", "Ca", "Cl", "Cu", "Fe", "Fu", "Gr", "I", "Li", "Mg", "Na", "Ne", "Si", "Th", "U"],
+    "pool": ["Ar", "B", "Ca", "Cl", "Cr", "Cu", "Fe", "Fu", "Gr", "I", "Li", "Mg", "N", "Na", "Ne", "Ni", "O", "S", "Sc", "Si", "Sn", "Th", "U", "Zn"],
     "rarities": [
       "common"
     ],

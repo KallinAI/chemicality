@@ -24,10 +24,14 @@ const Replay = preload("res://scripts/dev/replay.gd")
 const Schema = preload("res://scripts/creature_schema.gd")
 const Evolution = preload("res://scripts/evolution.gd")
 const Motion = preload("res://scripts/creature_motion.gd")
+const ScavengeSim = preload("res://scripts/scavenge/sim.gd")
+const ScavengeBot = preload("res://scripts/dev/scavenge_bot.gd")
 const DrawnAnimation = preload("res://scripts/creature_animation.gd")
 
 const DEFAULT_SUITES := ["unit", "creatures"]
 const RUNS := 5
+var _scav_runs := 0
+var _scav_found := []
 const MAX_TICKS := 400000
 
 var fails := 0
@@ -60,6 +64,8 @@ func _ready() -> void:
 				_suite_balance()
 			"campaign":
 				_suite_campaign()
+			"scavenge":
+				_suite_scavenge()
 			_:
 				_check(false, "unknown suite '%s'" % suite)
 		print("--- %s took %.1fs" % [suite, (Time.get_ticks_msec() - t0) / 1000.0])
@@ -89,6 +95,7 @@ func _suite_unit() -> void:
 	_check_migration()
 	_check_discovery_migration()
 	_check_defeat()
+	_check_scavenge()
 
 
 ## Every creature file in data/creatures parses and validates, and the validator catches mistakes.
@@ -699,68 +706,110 @@ func _check_starters() -> void:
 	_check(Game.type_mult("halogen", rt) > 1.0 or Game.type_mult("carbon", rt) > 1.0, "the suggested first stage is one the squad counters (Sporefin, Buckyorb, Chalkshell -> %s)" % rec.get("name", "?"))
 
 
-## Discovery rewards are deterministic; replaying a declined reward is the only retry needed.
+## Creatures are met in the wild: scavenge runs roll a sighting from the region's habitat, rarer
+## ones open up as the region is cleared, and calming one then extracting queues its reveal.
 func _check_discoveries() -> void:
 	Game.new_game(["A", "B", "C"], ["Na", "Fe", "Cl"])
-	_check(Game.pending_find().is_empty() and Game.has_met("Fe") and not Game.has_met("Au"), "starters are met; no discovery is pending before a victory")
-	var assigned := []
-	var valid := true
+	_check(Game.pending_find().is_empty() and Game.has_met("Fe") and not Game.has_met("Au"), "starters are met; no discovery is pending at the start")
+	var homes_ok := true
+	var covered := {}
 	for reg in Game.regions:
 		var rid := String(reg["id"])
 		var residents := Game.region_residents(rid)
-		valid = valid and residents.size() == 4
-		for suffix in ["1", "1b", "2b", "3b"]:
-			var st := Game.stage_by_id(rid + suffix)
-			var id := Game.stage_creature(st)
-			valid = valid and id != "" and Game.model(id)["class"] == reg["type"]
-			if id != "":
-				valid = valid and (suffix != "3b" or Game.model(id)["rarity"] == "uncommon")
-				assigned.append(id)
-		valid = valid and Game.stage_creature(Game.stage_by_id(rid + "2")) == "" and Game.stage_creature(Game.stage_by_id(rid + "3")) == ""
-	_check(valid and assigned.size() == DrawnAnimation.ROSTER.size() and DrawnAnimation.ROSTER.all(func(id): return assigned.count(id) == 1),
-		"all original builds retain their guaranteed home stage")
+		homes_ok = homes_ok and residents.size() >= 4 and residents.all(func(id): return Game.model(String(id))["class"] == reg["type"])
+		for id in Game.habitat(rid):
+			covered[id] = true
+	_check(homes_ok and Game.models.keys().all(func(id): return covered.has(id)), "every build of all 118 elements lives in its class's region")
 	var res := _win("nw1")
-	var find := Game.pending_find().duplicate(true)
-	_check(res["discovery"] == find and find.get("model") == "Cu" and find.get("stage") == "nw1" and bool(find.get("new", false)) and Game.has_met("Cu"),
-		"Rust Hollow I guarantees Coppercoil and queues its reveal automatically")
-	_win("nw1")
-	_check((Game.save["finds"] as Array).size() == 1 and Game.pending_find() == find, "repeated wins cannot replace or duplicate a pending reveal")
-	res = _win("nw1b")
-	_check((res["discovery"] as Dictionary).is_empty() and (Game.save["finds"] as Array).size() == 1, "a species already owned as a starter is skipped")
-	res = _win("nw2")
-	_check((res["discovery"] as Dictionary).is_empty(), "stages without a creature reward do not create a discovery")
-	_win("nw2b")
+	_check((res["discovery"] as Dictionary).is_empty() and Game.pending_find().is_empty(), "clearing a stage no longer hands out a creature")
+
+	# Sightings: deterministic per seed, open rarities only, never an owned build, unmet species favored.
+	Game.new_game(["A", "B", "C"], ["Na", "Fe", "Cl"])
+	Game.save["dry_runs"] = 10
+	_check(Game.roll_sighting("nw", 5) == Game.roll_sighting("nw", 5) and Game.roll_sighting("nw", 5) != "", "a run's wild creature is the same for the same seed")
+	var rarities := {}
+	var fe_seen := false
+	var counts := {}
+	for seed_value in 400:
+		var id := Game.roll_sighting("nw", seed_value)
+		rarities[String(Game.model(id)["rarity"])] = true
+		fe_seen = fe_seen or id == "Fe"
+		counts[id] = int(counts.get(id, 0)) + 1
+	_check(rarities.keys() == ["common"] and not fe_seen, "a fresh region only shows commons, and never one already owned (%s)" % str(rarities.keys()))
+	for id in ["nw1", "nw1b"]:
+		_win(id)
+	rarities.clear()
+	for seed_value in 400:
+		rarities[String(Game.model(Game.roll_sighting("nw", seed_value))["rarity"])] = true
+	_check(rarities.has("uncommon") and not rarities.has("rare"), "uncommon creatures turn up after two stages there, rares not yet")
+	for id in ["nw2", "nw2b", "nw3", "nw3b"]:
+		_win(id)
+	rarities.clear()
+	for seed_value in 2000:
+		rarities[String(Game.model(Game.roll_sighting("nw", seed_value))["rarity"])] = true
+	_check(rarities.has("rare") and rarities.has("legendary"), "a secured region shows every rarity (%s)" % str(rarities.keys()))
+	Game.save["dry_runs"] = 0
+	var hits := 0
+	for seed_value in 400:
+		if Game.roll_sighting("nw", seed_value) != "":
+			hits += 1
+	Game.save["dry_runs"] = 2
+	var pity_hits := 0
+	for seed_value in 400:
+		if Game.roll_sighting("nw", seed_value) != "":
+			pity_hits += 1
+	_check(hits > 150 and hits < 290 and pity_hits > hits, "about half of runs hold a creature, more after dry runs (%d, then %d of 400)" % [hits, pity_hits])
+
+	# Bringing one home.
+	Game.new_game(["A", "B", "C"], ["Na", "Fe", "Cl"])
+	Game.bank_scavenge({"kept": 3, "creature": ""}, "nw")
+	_check(int(Game.save["dry_runs"]) == 1 and Game.pending_find().is_empty(), "a run without a creature counts toward the next sighting")
+	Game.bank_scavenge({"kept": 3, "creature": "Cu"}, "nw")
+	var find := Game.pending_find()
+	_check(find.get("model") == "Cu" and find.get("region") == "nw" and bool(find.get("new", false)) and Game.has_met("Cu") and int(Game.save["dry_runs"]) == 0,
+		"a calmed creature brought to the beacon waits at camp as a new species")
+	Game.save["dry_runs"] = 10
+	var again := true
+	for seed_value in 200:
+		again = again and Game.roll_sighting("nw", seed_value) != "Cu"
+	_check(again, "a creature waiting at camp doesn't turn up again")
 	Game.let_go()
-	_check(Game.pending_find().get("model") == "Ti" and Game.owned_count("Cu") == 0, "letting a creature go advances to the next saved discovery")
-	Game.let_go()
-	_win("nw1")
-	_check(Game.pending_find().get("model") == "Cu" and not bool(Game.pending_find().get("new", true)), "replaying its stage meets a declined creature again without calling it a new species")
+	Game.bank_scavenge({"kept": 0, "creature": "Cu"}, "nw")
+	_check(Game.pending_find().get("model") == "Cu" and not bool(Game.pending_find().get("new", true)), "meeting a let-go creature again isn't called a new species")
 	for m in Game.save["machines"]:
 		m["level"] = 40
 	var m := Game.befriend("Forge")
 	_check(m.get("model") == "Cu" and int(m["level"]) == 1 and float(m["xp"]) == 0.0 and (Game.save["bench"] as Array).has(m["id"]), "a named companion starts at level 1 and joins a squad with room")
-	_win("nw1")
-	_check(Game.pending_find().is_empty() and Game.owned_count("Cu") == 1, "replaying an owned creature's stage gives no duplicate")
-	res = Game.apply_results({"stage": Game.stage_by_id("nw3b"), "victory": false, "rows": [], "leftover": 0,
-		"points": {}, "core_hp": 0, "core_max": 20, "waves_cleared": 2, "waves_total": 15})
-	_check(Game.pending_find().is_empty() and not Game.has_met("Au") and (res["discovery"] as Dictionary).is_empty(), "a defeat cannot reveal the final-stage companion")
 	while (Game.save["bench"] as Array).size() < Game.bench_size():
 		var extra := Game.make_machine("Li", "Bench")
 		Game.save["machines"].append(extra)
 		Game.save["bench"].append(extra["id"])
-	_win("nw2b")
+	Game.bank_scavenge({"kept": 0, "creature": "Ti"}, "nw")
 	m = Game.befriend("Wing")
 	_check(Game.owned_count("Ti") == 1 and not (Game.save["bench"] as Array).has(m["id"]) and (Game.save["bench"] as Array).size() == Game.bench_size(), "a full squad still keeps the companion in the roster")
-	Game.new_game(["A", "B", "C"], ["Na", "Fe", "Cl"])
-	for reg in Game.regions:
-		var chain := Game.region_stages(String(reg["id"]))
-		chain.sort_custom(func(a, b): return Game._stage_order(a) < Game._stage_order(b))
-		for st in chain:
-			_win(String(st["id"]))
-			while not Game.pending_find().is_empty():
-				Game.befriend("Companion")
-	_check(DrawnAnimation.ROSTER.all(func(id): return Game.owned_count(String(id)) == 1) and (Game.save["machines"] as Array).size() == 32,
-		"clearing all eight regions still guarantees all 32 original builds, including starters")
+
+	# In a run: the wild creature sits away from the start, calms when stood beside, and comes home only on extraction.
+	var cfg: Dictionary = Game.scavenge
+	var x = ScavengeSim.new(cfg, 9, "transition", 0, "Ni")
+	_check(not x.wild.is_empty() and x.level.is_open(x.level.cell_at(x.wild["pos"])) and x.wild["pos"].distance_to(x.start_pos()) > 4.0, "the wild creature waits in a room away from the crash site")
+	x.enemies.clear()
+	x.pos = x.wild["pos"] + Vector2(0.8, 0)
+	for i in 10:
+		x.step(0.05, Vector2.ZERO)
+	_check(x.wild["ambushed"] and x.enemies.size() == (cfg["discovery"]["ambush_pack"] as Array).size(), "getting close draws a pack out of the dark")
+	x.enemies.clear()
+	for i in ceili(float(cfg["discovery"]["calm_seconds"]) / 0.05) + 2:
+		x.step(0.05, Vector2.ZERO)
+	_check(x.wild["calmed"] and x.calm_progress() == 1.0, "standing beside it for a few seconds calms it")
+	var dead = ScavengeSim.new(cfg, 9, "transition", 0, "Ni")
+	dead.wild["calmed"] = true
+	dead.hp = 1
+	dead._hurt(5, dead.pos)
+	_check(dead.result()["creature"] == "" and dead.result()["calmed"], "a calmed creature is lost if the survivor falls")
+	x.pos = x.exit_pos()
+	for i in ceili(float(cfg["extract_seconds"]) / 0.05) + 1:
+		x.step(0.05, Vector2.ZERO)
+	_check(x.state == "extracted" and x.result()["creature"] == "Ni", "extracting with a calmed creature brings it home")
 
 
 ## Clears a stage the way a won battle does (Game.apply_results), without playing it.
@@ -861,8 +910,8 @@ func _check_save_roundtrip() -> void:
 	Game.new_game(["A", "B", "C"])
 	Game.save["points"]["noble"] = 42
 	Game.save["cores"]["alkali"] = true
-	_win("nw1")
-	_win("nw2b")
+	Game.bank_scavenge({"kept": 0, "creature": "Cu"}, "nw")
+	Game.bank_scavenge({"kept": 0, "creature": "Ti"}, "nw")
 	var finds: Array = (Game.save["finds"] as Array).duplicate(true)
 	var before: Array = (Game.save["machines"] as Array).duplicate(true)
 	Game.persist = true
@@ -1142,9 +1191,12 @@ func _set_squad(spec: String) -> void:
 
 func _suite_campaign() -> void:
 	print("One region at a time: the bot heads in the direction its squad counters best, clears that region's")
-	print("6 stages in order, then picks again; the beacon last. Recruits guaranteed creatures after wins;")
-	print("replays recent stages when stuck.")
+	print("6 stages in order, then picks again; the beacon last. Pays reactor cells for every stage and")
+	print("scavenges (the scavenge bot, for real) whenever it runs short, keeping every creature it brings")
+	print("home; replays recent stages when stuck.")
 	Game.new_game(["Pip", "Rivet", "Moss"])
+	_scav_runs = 0
+	_scav_found = []
 	var stuck := false
 	while Game.regions_completed() < Game.regions.size() and not stuck:
 		var rid := Game.current_region()
@@ -1165,6 +1217,11 @@ func _suite_campaign() -> void:
 		if Game.points(t) > 0:
 			pts[t] = Game.points(t)
 	print("    %s: regions %d/8, cores %d/8, creatures %d, salvage left: %s" % ["STUCK" if stuck else "DONE", Game.regions_completed(), Game.cores(), (Game.save["machines"] as Array).size(), JSON.stringify(pts)])
+	var by_rarity := {}
+	for id in _scav_found:
+		var r := String(Game.model(String(id))["rarity"])
+		by_rarity[r] = int(by_rarity.get(r, 0)) + 1
+	print("    scavenge runs %d, creatures found %d %s, cells left %d" % [_scav_runs, _scav_found.size(), JSON.stringify(by_rarity), Game.cells()])
 
 
 ## Up to 3 tries; if they all fail, replay the two most recently cleared stages for XP and salvage,
@@ -1182,6 +1239,9 @@ func _campaign_stage(stage: Dictionary) -> bool:
 
 
 func _campaign_play(stage: Dictionary, tag: String) -> bool:
+	while not Game.can_afford(stage):
+		_campaign_scavenge(stage)
+	Game.pay_stage(stage)
 	_pick_bench(stage)
 	var b = _play(stage, Game.bench_machines())
 	var res := Game.apply_results(b.summary())
@@ -1203,6 +1263,32 @@ func _campaign_play(stage: Dictionary, tag: String) -> bool:
 		(res["cards"] as Array).size(), react, float(career[-1]) / 1000.0, " ".join(squad), extra])
 	_recruit_all()
 	return res["victory"]
+
+
+## One scavenge run in the region being worked on (or the stage's own), played by the scavenge bot.
+func _campaign_scavenge(stage: Dictionary) -> void:
+	var rid := Game.current_region()
+	if rid == "":
+		rid = String(stage.get("region", ""))
+	if rid == "":
+		rid = Game.scavenge_region()
+	var seed_value := 9000 + _scav_runs
+	var wild := Game.roll_sighting(rid, seed_value)
+	var sim = ScavengeSim.new(Game.scavenge, seed_value, String(Game.region(rid)["type"]), Game.region_tier(rid), wild)
+	var bot = ScavengeBot.new(sim)
+	while sim.state == "playing" and sim.time < 400.0:
+		bot.step(1.0 / 30.0)
+	if sim.state == "playing":
+		sim.abandon()
+	var res: Dictionary = sim.result()
+	Game.bank_scavenge(res, rid)
+	_scav_runs += 1
+	var found := String(res["creature"])
+	if found != "":
+		_scav_found.append(found)
+	print("  scavenge %-16s %-9s +%3d cells -> %3d%s" % [Game.region(rid)["name"], res["state"], int(res["kept"]), Game.cells(),
+		("   found %s (%s)" % [Game.model_name(found), Game.model(found)["rarity"]]) if found != "" else (("   %s got away" % Game.model_name(wild)) if wild != "" else "")])
+	_recruit_all()
 
 
 ## The direction a sensible player picks: where their strongest creatures have the best type matchups.
@@ -1324,7 +1410,220 @@ func _play(stage: Dictionary, bench: Array, tier: int = -1):
 	return b
 
 
+## Balance numbers for scavenge runs: a bot plays many maps and regions taken on later.
+## Options: --runs=N (per tier), --tiers=0,3, --lazy (only grabs pickups near its path).
+func _suite_scavenge() -> void:
+	var runs := 20
+	var tiers := [0, 2, 4]
+	var greedy := true
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--runs="):
+			runs = int(a.get_slice("=", 1))
+		elif a.begins_with("--tiers="):
+			tiers = Array(a.get_slice("=", 1).split(",")).map(func(t): return int(t))
+		elif a == "--lazy":
+			greedy = false
+	for tier in tiers:
+		var outcomes := {}
+		var kept := 0
+		var cells := 0
+		var time := 0.0
+		var hp_left := 0.0
+		var kills := 0
+		for i in runs:
+			var s = ScavengeSim.new(Game.scavenge, 1000 + i, "alkali", tier)
+			var bot = ScavengeBot.new(s, greedy)
+			while s.state == "playing" and s.time < 400.0:
+				bot.step(1.0 / 30.0)
+			var r: Dictionary = s.result()
+			outcomes[r["state"]] = int(outcomes.get(r["state"], 0)) + 1
+			kept += int(r["kept"])
+			cells += int(r["cells"])
+			time += float(r["time"])
+			kills += int(r["kills"])
+			hp_left += s.hp
+		print("tier %d: %s / avg %.0f cells found, %.0f kept / %.0f kills / %.0fs / %.0f hp left" % [tier, outcomes,
+			float(cells) / runs, float(kept) / runs, float(kills) / runs, time / runs, hp_left / runs])
+
+
+## Scavenge runs (scripts/scavenge): generated maps are connected, shots stop at walls, kills drop
+## cells, creatures fight back, and only extraction keeps the whole haul.
+func _check_scavenge() -> void:
+	var cfg: Dictionary = Game.scavenge
+	var maps_ok := true
+	for seed_value in range(1, 41):
+		var s = ScavengeSim.new(cfg, seed_value, "alkali", 0)
+		var lv = s.level
+		var dist: PackedInt32Array = lv.distances(lv.start)
+		var reachable: bool = lv.rooms.all(func(r: Rect2i): return dist[r.get_center().y * lv.size + r.get_center().x] >= 0)
+		var spread: int = dist[lv.exit.y * lv.size + lv.exit.x]
+		var placed: bool = s.pickups.all(func(p): return lv.is_open(lv.cell_at(p["pos"]))) and s.enemies.all(func(e): return lv.is_open(lv.cell_at(e["pos"])))
+		if lv.rooms.size() < 5 or not reachable or spread < 12 or not placed or s.enemies.is_empty():
+			print("    seed %d: %d rooms, reachable %s, exit %d steps away, placed %s" % [seed_value, lv.rooms.size(), reachable, spread, placed])
+			maps_ok = false
+	_check(maps_ok, "40 scavenge maps: 5+ rooms all connected, the exit well away from the start, everything placed on open ground")
+
+	var s = ScavengeSim.new(cfg, 7, "alkali", 0)
+	s.enemies.clear()
+	var f: Vector2 = s.forward()
+	var wall: float = s.level.ray_to_wall(s.pos, f, 40.0)
+	var near: Dictionary = s._spawn("crawler", s.pos + f * minf(2.5, wall - 0.5), true)
+	var far: Dictionary = s._spawn("crawler", s.pos + f * (wall + 1.5), true)
+	s.pitch = atan2(0.62 - ScavengeSim.EYE_HEIGHT, s.pos.distance_to(near["pos"]))
+	s.shoot()
+	_check(near["hp"] < near["max_hp"] and far["hp"] == far["max_hp"], "a shot hits the creature in front and not one behind a wall")
+	_check(not s.shoot(), "the weapon has to cool down between shots")
+	_check_scavenge_aim(cfg)
+	s.enemies.erase(far)
+	for i in 20:
+		s.shot_cooldown = 0.0
+		s.shoot()
+	_check(s.kills == 1 and s.enemies.is_empty() and s.pickups.any(func(p): return p["kind"] == "cell"), "a defeated creature drops reactor cells")
+	var drop: Dictionary = s.pickups.filter(func(p): return p["kind"] == "cell")[0]
+	s.pos = drop["pos"]
+	s.step(0.05, Vector2.ZERO)
+	_check(s.cells == int(cfg["kinds"]["crawler"]["cells"]), "walking over dropped cells collects them")
+
+	var start: Vector2 = s.pos
+	for i in 200:
+		s.step(0.05, Vector2(0, 1))
+	_check(s.level.is_open(s.level.cell_at(s.pos)) and s.pos != start, "walking into a wall stops at it")
+
+	var biter: Dictionary = s._spawn("brute", s.pos + Vector2(0.6, 0), true)
+	biter["cooldown"] = 0.0
+	var hp_before: float = s.hp
+	s.step(0.05, Vector2.ZERO)
+	_check(s.hp == hp_before and biter["windup"] > 0.0, "a creature winds up before it strikes")
+	for i in 10:
+		s.step(0.05, Vector2.ZERO)
+	_check(s.hp < hp_before, "a creature in reach hurts the survivor")
+	var dodger = ScavengeSim.new(cfg, 7, "alkali", 0)
+	dodger.enemies.clear()
+	var lunge: Dictionary = dodger._spawn("brute", dodger.pos + dodger.forward() * 1.2, true)
+	lunge["cooldown"] = 0.0
+	dodger.step(0.05, Vector2.ZERO)
+	for i in 10:
+		dodger.step(0.05, Vector2(0, -1))
+	_check(dodger.hp == dodger.max_hp, "stepping back during a wind-up dodges the blow")
+	var spitter = ScavengeSim.new(cfg, 7, "alkali", 0)
+	spitter.enemies.clear()
+	var wall_s: float = spitter.level.ray_to_wall(spitter.pos, spitter.forward(), 40.0)
+	var gob: Dictionary = spitter._spawn("crawler", spitter.pos + spitter.forward() * minf(6.0, wall_s - 0.5), true)
+	gob["spit_timer"] = 0.0
+	for i in 40:
+		spitter.step(0.05, Vector2.ZERO)
+	_check(spitter.hp < spitter.max_hp, "crawlers spit at the survivor from a distance")
+	s.hp = 1.0
+	biter["cooldown"] = 0.0
+	for i in 20:
+		s.step(0.05, Vector2.ZERO)
+	s.cells = 10
+	_check(s.state == "dead" and s.result()["kept"] == floori(10 * float(cfg["death_keep"])), "falling ends the run and keeps only a share of the cells")
+
+	var guarded = ScavengeSim.new(cfg, 7, "alkali", 0)
+	_check(guarded.enemies.any(func(e): return e["guardian"] and e["pos"].distance_to(guarded.exit_pos()) < 2.0), "a guardian waits at the beacon")
+	var x = ScavengeSim.new(cfg, 7, "alkali", 0)
+	x.enemies.clear()
+	x.cells = 10
+	x.pos = x.exit_pos()
+	for i in ceili(float(cfg["extract_seconds"]) / 0.05) + 1:
+		x.step(0.05, Vector2.ZERO)
+	_check(x.state == "extracted" and x.result()["kept"] == 10, "standing at the beacon extracts with every cell")
+
+	var tough = ScavengeSim.new(cfg, 7, "alkali", 3)
+	_check(tough.enemies[0]["max_hp"] > ScavengeSim.new(cfg, 7, "alkali", 0).enemies[0]["max_hp"], "regions taken on later have tougher creatures")
+
+	Game.new_game(["A", "B", "C"])
+	var stake := int(cfg["stage_cost"]["start_cells"])
+	_check(Game.cells() == stake, "a new game starts with a stake of reactor cells")
+	Game.bank_scavenge(x.result())
+	Game.bank_scavenge({"kept": 2})
+	var copy = JSON.parse_string(Game.save_text())
+	Game.save = copy
+	Game._normalize()
+	_check(Game.cells() == stake + 12 and typeof(Game.save["cells"]) == TYPE_INT and int(Game.save["scavenges"]) == 2, "banked cells add up and survive a save round trip")
+	_check_stage_costs(stake)
+
+
+## Stages cost cells to launch; a loss hands some back, a win doesn't, and old saves get a stake.
+func _check_stage_costs(stake: int) -> void:
+	var first := Game.stage_by_id("nw1")
+	var core_stage: Dictionary = Game.stages.filter(func(st): return st.get("boss_stage", false))[0]
+	var finale: Dictionary = Game.stages.filter(func(st): return st.get("finale", false))[0]
+	var rings: Array = Game.scavenge["stage_cost"]["ring"]
+	_check(rings[0] < rings[1] and rings[1] < rings[2] and Game.stage_cost(first) < Game.stage_cost(core_stage) and Game.stage_cost(core_stage) < Game.stage_cost(finale), "later rings, core stages and the finale cost more cells")
+	_check(stake >= 2 * Game.stage_cost(first) and stake < 3 * Game.stage_cost(first), "the starting stake covers a couple of first stages, not more")
+	Game.new_game(["A", "B", "C"])
+	var cost := Game.stage_cost(first)
+	_check(Game.pay_stage(first) and Game.cells() == stake - cost, "launching a stage spends its cost")
+	var res := Game.apply_results({"stage": first, "victory": false, "rows": [], "leftover": 0,
+		"points": {}, "core_hp": 0, "core_max": 20, "waves_cleared": 0, "waves_total": 10})
+	var low := int(res["refund"])
+	Game.pay_stage(first)
+	res = Game.apply_results({"stage": first, "victory": false, "rows": [], "leftover": 0,
+		"points": {}, "core_hp": 0, "core_max": 20, "waves_cleared": 9, "waves_total": 10})
+	var high := int(res["refund"])
+	_check(low > 0 and high > low and high < cost and Game.cells() == stake - 2 * cost + low + high, "a lost stage hands back part of its cost, more the longer the reactor held")
+	var before := Game.cells()
+	Game.pay_stage(first)
+	res = _win("nw1")
+	_check(int(res["refund"]) == 0 and Game.cells() == before - cost and not Game.save.has("paid"), "a won stage keeps its cost spent")
+	res = Game.apply_results({"stage": first, "victory": false, "rows": [], "leftover": 0,
+		"points": {}, "core_hp": 0, "core_max": 20, "waves_cleared": 5, "waves_total": 10})
+	_check(int(res["refund"]) == 0, "nothing comes back for a stage that was never paid for")
+	Game.save["cells"] = cost - 1
+	_check(not Game.can_afford(first) and not Game.pay_stage(first) and Game.cells() == cost - 1, "a stage can't launch without enough cells")
+	var old: Dictionary = JSON.parse_string(Game.save_text())
+	old.erase("cell_grant")
+	old["cells"] = 7
+	Game.save = old
+	Game._normalize()
+	var granted := Game.cells()
+	Game._normalize()
+	_check(granted == 7 + stake and Game.cells() == granted, "saves from before stage costs get the starting stake once")
+
+
 func _check(ok: bool, what: String) -> void:
 	print("%s  %s" % ["PASS" if ok else "FAIL", what])
 	if not ok:
 		fails += 1
+
+
+func _check_scavenge_aim(cfg: Dictionary) -> void:
+	var s := ScavengeSim.new(cfg, 42, "transition")
+	s.enemies.clear()
+	s.level.grid.fill(0)
+	for y in range(8, 11):
+		for x in range(8, 18):
+			if x != 15:
+				s.level.grid[y * s.level.size + x] = 1
+	s.pos = s.level.center_of(Vector2i(9, 9))
+	s.yaw = 0.0
+	var skitter := s._spawn("skitter", s.pos + Vector2(4, 0), true)
+	s.pitch = 0.05
+	_check(s.trace_shot()["surface"] == "wall", "looking slightly over a skitter puts the shot into the cliff behind it")
+	s.pitch = atan2(0.52 - ScavengeSim.EYE_HEIGHT, 4.0)
+	var trace := s.trace_shot()
+	var impact: Vector3 = trace["at"]
+	var sight := (impact - s.eye_position()).normalized()
+	_check(trace["target"] == skitter and sight.distance_to(s.sight_direction()) < 0.0001
+		and impact.y > 0.0 and impact.y < ScavengeSim.hit_height(skitter), "the painted target's height and the sight ray determine the impact")
+	s.pitch = -0.75
+	_check(s.trace_shot()["surface"] == "floor", "aiming down strikes the floor ahead of the creature")
+	s.pitch = 0.75
+	_check(s.trace_shot()["surface"] == "", "aiming over the cliff sends the shot into open sky")
+
+	s.enemies.clear()
+	var hidden := s._spawn("brute", s.level.center_of(Vector2i(16, 9)), true)
+	s.pitch = 0.0
+	s.shoot()
+	var wall_hit: Dictionary = s.events.back()
+	_check(wall_hit["type"] == "miss" and is_equal_approx(wall_hit["at"].x, 15 * s.level.cell_size - 0.035)
+		and hidden["hp"] == hidden["max_hp"], "a wall blocks both the shot and its visible impact")
+
+	s.enemies.clear()
+	s.shot_cooldown = 0.0
+	var target := s._spawn("brute", s.pos + Vector2.from_angle(0.6) * 4.0, false)
+	s.step(0.016, Vector2.ZERO, 0.6, 0.0, true)
+	_check(target["hp"] < target["max_hp"] and s.events.filter(func(ev): return ev["type"] == "shot").size() == 1,
+		"turning and firing in the same step uses the new aim and emits one shot")

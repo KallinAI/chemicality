@@ -1,0 +1,796 @@
+extends Control
+## Scavenge run: the survivor on foot, in first person. The rules live in scripts/scavenge/sim.gd;
+## this screen presents the canyon, animated creatures, weapon and HUD. The camera and its
+## crosshair use the same sight ray as the simulation. Cells and rescued creatures are banked
+## when the run ends.
+
+const UI = preload("res://scripts/ui.gd")
+const Sim = preload("res://scripts/scavenge/sim.gd")
+const Sfx = preload("res://scripts/scavenge/sfx.gd")
+const Art = preload("res://scripts/art.gd")
+const Terrain = preload("res://scripts/scavenge/terrain.gd")
+const CreatureView = preload("res://scripts/scavenge/creature_view.gd")
+const CompanionReveal = preload("res://scripts/screens/companion_reveal.gd")
+
+const NIGHT_SKY = preload("res://assets/art/scavenge/night-sky-v1.png")
+const PISTOL_ART = preload("res://assets/art/scavenge/arc-pistol-v2.png")
+const SCREEN_SIZE := Vector2(640, 360)
+const CROSSHAIR := SCREEN_SIZE * 0.5
+# The front aperture and rear sight are measured on the rear-view painting.
+const MUZZLE_UV := Vector2(0.326, 0.051)
+const REAR_SIGHT_UV := Vector2(0.326, 0.443)
+const SHOT_COLOR := Color("#8ff5ff")
+const FLASH_TIME := 0.11
+const RECOIL_TIME := 0.17
+const MOUSE_TURN := 0.0032
+## The mouse button counts as a held key for firing.
+const KEY_MOUSE_FIRE := -1
+
+var main
+var params := {}
+## Settings sets this while it's open (main.open_settings).
+var paused := false
+
+var sim: Sim
+var sfx
+var region := ""
+var region_col := Color.WHITE
+var camera: Camera3D
+var world_view: SubViewport
+var world: Node3D
+var sprites := {}
+var pickup_nodes := {}
+var glob_nodes := {}
+## Short-lived particles and falling creature views.
+var effects: Array = []
+var hud: Control
+var effects_layer: Control
+var minimap: Control
+var gun: Control
+var overlay: Control
+var toast: Label
+var toast_time := 0.0
+var cells_label: Label
+var hp_label: Label
+var objective: Label
+var beacon_label: Label
+var vitals_bar: Control
+var keys := {}
+## The mouse is captured for aiming; losing it (Esc in the browser) pauses the run.
+var locked := false
+var started := false
+var banked := false
+var bob := 0.0
+var flash := 0.0
+var recoil := 0.0
+var shot_at := Vector3.ZERO
+var marker := 0.0
+var marker_kill := false
+var guardian_seen := false
+## The wild creature's billboard and the 2D canvas it is painted on.
+var wild_sprite: Sprite3D
+var wild_canvas: Node2D
+var wild_ring: MeshInstance3D
+var wild_glow: Color
+var wild_pos := Vector2.ZERO
+var wild_stride := 0.0
+var wild_gait := 0.0
+var wild_facing := -1.0
+var startled_until := 0.0
+var settled_at := -10.0
+var beacon_ring: MeshInstance3D
+var seen := PackedByteArray()
+
+
+func _ready() -> void:
+	region = String(params.get("region", Game.scavenge_region()))
+	var reg := Game.region(region)
+	var tid := String(reg.get("type", ""))
+	region_col = Game.type_color(tid) if tid != "" else UI.ACCENT
+	var seed_value: int = int(params.get("seed", Time.get_ticks_usec() % 2147483647))
+	var wild := String(params.get("wild", Game.roll_sighting(region, seed_value)))
+	sim = Sim.new(Game.scavenge, seed_value, tid, Game.region_tier(region), wild)
+	seen.resize(sim.level.size * sim.level.size)
+	sfx = Sfx.new()
+	add_child(sfx)
+	_build_world(tid, seed_value)
+	_build_hud()
+	_intro()
+
+
+# --- 3D world -----------------------------------------------------------------
+
+func _build_world(tid: String, seed_value: int) -> void:
+	var container := SubViewportContainer.new()
+	container.stretch = true
+	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(UI.place(container, 0, 0, 640, 360))
+	world_view = SubViewport.new()
+	world_view.size = Vector2i(SCREEN_SIZE)
+	world_view.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	container.add_child(world_view)
+	world = Node3D.new()
+	world_view.add_child(world)
+	var env := Environment.new()
+	var panorama := PanoramaSkyMaterial.new()
+	panorama.panorama = NIGHT_SKY
+	var sky := Sky.new()
+	sky.sky_material = panorama
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.fog_enabled = true
+	env.fog_light_color = Terrain.fog(tid)
+	env.fog_density = 0.042
+	env.fog_sky_affect = 0.11
+	var we := WorldEnvironment.new()
+	we.environment = env
+	world.add_child(we)
+	camera = Camera3D.new()
+	camera.fov = 72.0
+	camera.near = 0.05
+	camera.far = 95.0
+	world.add_child(camera)
+	world.add_child(Terrain.build(sim.level, tid, sim.forward(), seed_value))
+	for e in sim.enemies:
+		_enemy_sprite(e)
+	for p in sim.pickups:
+		_pickup_node(p)
+	_beacon()
+	if not sim.wild.is_empty():
+		_wild_node()
+
+
+func _unshaded(col: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = col
+	if col.a < 1.0:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return m
+
+
+func _enemy_sprite(e: Dictionary) -> void:
+	var view := CreatureView.new(e, region_col)
+	world.add_child(view)
+	sprites[e["id"]] = view
+
+
+func _pickup_node(p: Dictionary) -> void:
+	var node := Node3D.new()
+	var at: Vector2 = p["pos"]
+	node.position = Vector3(at.x, 0, at.y)
+	match p["kind"]:
+		"cache":
+			node.add_child(Terrain.equipment(2, 0.64))
+			node.add_child(Terrain.ground_light(Vector2.ZERO, 0.53, Color(1.0, 0.64, 0.25, 0.4), false))
+		"medkit":
+			node.add_child(Terrain.equipment(3, 0.40))
+			node.add_child(Terrain.ground_light(Vector2.ZERO, 0.41, Color(UI.GOOD, 0.4), false))
+		_:
+			var mi := MeshInstance3D.new()
+			var gem := PrismMesh.new()
+			gem.size = Vector3(0.23, 0.36, 0.23)
+			var material := _unshaded(Color("#a7fdff"))
+			material.emission_enabled = true
+			material.emission = UI.CHARGE
+			gem.material = material
+			mi.mesh = gem
+			mi.position.y = 0.38
+			node.add_child(mi)
+			node.add_child(Terrain.ground_light(Vector2.ZERO, 0.40, Color(UI.CHARGE, 0.5), false))
+	world.add_child(node)
+	pickup_nodes[p["id"]] = node
+
+
+## The painted beacon and its floor signal show where to extract.
+func _beacon() -> void:
+	var at: Vector2 = sim.exit_pos()
+	var relay := Terrain.equipment(1, 1.68)
+	relay.position += Vector3(at.x, 0, at.y)
+	world.add_child(relay)
+	for i in 2:
+		var beam := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.radial_segments = 12
+		cyl.top_radius = 0.19 if i == 0 else 0.07
+		cyl.bottom_radius = 0.32 if i == 0 else 0.10
+		cyl.height = 6.0
+		cyl.material = _unshaded(Color(SHOT_COLOR, 0.10 if i == 0 else 0.46))
+		beam.mesh = cyl
+		beam.position = Vector3(at.x, 4.34, at.y)
+		world.add_child(beam)
+	beacon_ring = Terrain.ground_light(at, float(Game.scavenge["extract_radius"]), Color(SHOT_COLOR, 0.7), true)
+	world.add_child(beacon_ring)
+
+
+## Companions reuse their individual painted anatomy and respond to the encounter's states.
+func _wild_node() -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(144, 144)
+	view.transparent_bg = true
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	view.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	add_child(view)
+	wild_canvas = Node2D.new()
+	view.add_child(wild_canvas)
+	var model := Game.model(String(sim.wild["model"]))
+	wild_canvas.draw.connect(_draw_wild.bind(model))
+	wild_sprite = Sprite3D.new()
+	wild_sprite.texture = view.get_texture()
+	wild_sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	wild_sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	wild_sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	wild_sprite.alpha_scissor_threshold = 0.28
+	wild_sprite.pixel_size = 2.0 / 144.0
+	world.add_child(wild_sprite)
+	wild_pos = sim.wild["pos"]
+	wild_glow = Game.rarity_color(String(model["rarity"]))
+	wild_ring = Terrain.ground_light(wild_pos, float(Game.scavenge["discovery"]["calm_radius"]), Color(wild_glow, 0.40), true)
+	world.add_child(wild_ring)
+
+
+func _draw_wild(model: Dictionary) -> void:
+	var startled := clampf((startled_until - sim.time) * 2.2, 0.0, 1.0)
+	var greeting := clampf((settled_at + 0.65 - sim.time) / 0.65, 0.0, 1.0)
+	var motion := String(model["look"].get("motion", ""))
+	var flying := motion in ["flutter", "bell"]
+	var hop := 0.0
+	if wild_gait > 0.01:
+		hop = absf(sin(wild_stride * (11.0 if motion == "pounce" else 6.0))) * wild_gait * (6.0 if flying else 4.0)
+	var hover := sin(sim.time * 3.0) * 3.5 + 6.0 if flying else 0.0
+	var pos := Vector2(72, 113 - hover - hop - sin(greeting * PI) * 9.0)
+	pos.x += sin(sim.time * 12.0) * startled * 2.2
+	Art.creature(wild_canvas, pos, model, 3.05, Vector2(wild_facing, 0.0), sim.time,
+		startled * 0.1, 1.0, 1, startled * 0.7)
+
+
+func _sync_wild(dt: float) -> void:
+	var next: Vector2 = sim.wild["pos"]
+	var movement := next - wild_pos
+	wild_pos = next
+	var relative: Vector2 = (movement if movement.length_squared() > 0.0001 else sim.pos - next)
+	var across := relative.dot(sim.forward().orthogonal())
+	if absf(across) > (0.009 if movement.length_squared() > 0.0001 else 0.17):
+		wild_facing = signf(across)
+	wild_stride += movement.length()
+	wild_gait = move_toward(wild_gait, 1.0 if movement.length_squared() > 0.0001 else 0.0, dt * 11.0)
+	wild_sprite.position = Vector3(next.x, 0.72, next.y)
+	wild_ring.position = Vector3(next.x, 0.015, next.y)
+	if sim.wild["calmed"]:
+		var bond := clampf((sim.time - settled_at) / 0.85, 0.0, 1.0)
+		wild_ring.visible = bond < 1.0
+		if wild_ring.visible:
+			var radius := lerpf(0.72, 1.7, ease(bond, 0.48))
+			wild_ring.scale = Vector3(radius, 1, radius)
+			var light := wild_ring.mesh.material as ShaderMaterial
+			light.set_shader_parameter("tint", Color(wild_glow.lightened(0.3), 0.95 * (1.0 - bond)))
+	wild_canvas.queue_redraw()
+
+
+## The wild creature as the HUD names it: by name once met or calmed, else by rarity.
+func _wild_name() -> String:
+	var id := String(sim.wild["model"])
+	return Game.model_name(id) if Game.has_met(id) or sim.wild["calmed"] else "an unknown %s creature" % String(Game.model(id)["rarity"])
+
+
+## A quick burst of small bits, for kills and shots hitting rock.
+func _burst(at: Vector3, col: Color, amount: int, size: float, speed: float) -> void:
+	var p := CPUParticles3D.new()
+	p.one_shot = true
+	p.emitting = true
+	p.amount = amount
+	p.lifetime = 0.45
+	p.explosiveness = 1.0
+	p.direction = Vector3(0, 1, 0)
+	p.spread = 80.0
+	p.initial_velocity_min = speed * 0.5
+	p.initial_velocity_max = speed
+	p.gravity = Vector3(0, -9.0, 0)
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(size, size, size)
+	mesh.material = _unshaded(col)
+	p.mesh = mesh
+	p.position = at
+	world.add_child(p)
+	effects.append({"node": p, "life": 0.6, "total": 0.6})
+
+
+# --- HUD ----------------------------------------------------------------------
+
+func _build_hud() -> void:
+	hud = Control.new()
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(UI.place(hud, 0, 0, 640, 360))
+	effects_layer = Control.new()
+	effects_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	effects_layer.draw.connect(_draw_effects)
+	hud.add_child(UI.place(effects_layer, 0, 0, 640, 360))
+	gun = Control.new()
+	gun.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gun.draw.connect(_draw_gun)
+	hud.add_child(UI.place(gun, 0, 0, 640, 360))
+	_hud_panel(Rect2(10, 8, 318, 38), region_col)
+	hud.add_child(UI.place(UI.label(String(Game.region(region).get("name", "Wilds")).to_upper(), 7, region_col.lightened(0.25)), 20, 11, 210, 10))
+	objective = UI.label("", 9, UI.TEXT)
+	hud.add_child(UI.place(objective, 20, 24, 300, 16))
+	_hud_panel(Rect2(522, 8, 108, 110), UI.ACCENT)
+	beacon_label = UI.label("", 8, UI.TEXT)
+	beacon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud.add_child(UI.place(beacon_label, 526, 13, 100, 12))
+
+	_hud_panel(Rect2(10, 314, 126, 36), UI.GOOD)
+	vitals_bar = Control.new()
+	vitals_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vitals_bar.draw.connect(_draw_vitals)
+	hud.add_child(UI.place(vitals_bar, 19, 333, 108, 7))
+	hud.add_child(UI.place(UI.label("VITALS", 7, UI.DIM), 19, 316, 50, 12))
+	hp_label = UI.label("", 10, UI.TEXT)
+	hp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hud.add_child(UI.place(hp_label, 72, 317, 54, 12))
+
+	_hud_panel(Rect2(526, 314, 104, 36), UI.CHARGE)
+	hud.add_child(UI.place(UI.label("CELLS", 7, UI.DIM), 536, 319, 50, 12))
+	cells_label = UI.label("", 16, UI.CHARGE)
+	cells_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hud.add_child(UI.place(cells_label, 568, 320, 51, 22))
+	toast = UI.outlined(UI.label("", 9, UI.CHARGE), 2)
+	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud.add_child(UI.place(toast, 170, 204, 300, 14))
+	minimap = Control.new()
+	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	minimap.draw.connect(_draw_minimap)
+	hud.add_child(UI.place(minimap, 534, 28, 84, 84))
+	_update_hud()
+
+
+func _hud_panel(bounds: Rect2, accent: Color) -> void:
+	var panel := Panel.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", UI.sb(Color("#0d1822"), accent.darkened(0.52)))
+	hud.add_child(UI.place(panel, bounds.position.x, bounds.position.y, bounds.size.x, bounds.size.y))
+
+
+## Crosshair, hit markers, the health bar, extraction progress, and red edges when hurt (strongest
+## on the side the hit came from).
+func _draw_effects() -> void:
+	var c := CROSSHAIR
+	var cross_col := Color(UI.TEXT, 0.92)
+	for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+		effects_layer.draw_line(c + d * 3, c + d * 7, Color("#081018"), 3.0)
+		effects_layer.draw_line(c + d * 3, c + d * 7, cross_col, 1.0)
+	if marker > 0.0:
+		var col := Color(UI.BAD if marker_kill else Color.WHITE, minf(1.0, marker / 0.1))
+		var r := 9.0 if marker_kill else 7.0
+		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+			effects_layer.draw_line(c + d * 4, c + d * r, col, 1.5)
+	if sim.extract_progress > 0.0:
+		var t: float = sim.extract_progress / float(Game.scavenge["extract_seconds"])
+		effects_layer.draw_arc(c, 22.0, -PI / 2.0, -PI / 2.0 + TAU * t, 40, UI.CHARGE, 3.0)
+	var calm: float = sim.calm_progress()
+	if calm > 0.0 and not sim.wild["calmed"]:
+		var rc := Game.rarity_color(String(Game.model(String(sim.wild["model"]))["rarity"]))
+		effects_layer.draw_arc(c, 30.0, -PI / 2.0, -PI / 2.0 + TAU * calm, 48, rc, 3.0)
+	if sim.hurt_time > 0.0:
+		var a: float = sim.hurt_time / 0.35
+		for i in 5:
+			effects_layer.draw_rect(Rect2(i * 4, i * 4, 640 - i * 8, 360 - i * 8), Color(0.9, 0.1, 0.1, a * 0.3 / (i + 1)), false, 4.0)
+		var rel := angle_difference(sim.yaw, (sim.hurt_from - sim.pos).angle())
+		# Screen angle: straight ahead is up.
+		var screen_a := -PI / 2.0 + rel
+		effects_layer.draw_arc(c, 60.0, screen_a - 0.5, screen_a + 0.5, 16, Color(1, 0.2, 0.15, a * 0.9), 4.0)
+	if sim.hp < sim.max_hp * 0.3 and sim.state == "playing":
+		var pulse := 0.5 + 0.5 * sin(sim.time * 6.0)
+		effects_layer.draw_rect(Rect2(0, 0, 640, 360), Color(0.8, 0.05, 0.05, 0.08 * pulse), false, 10.0)
+
+
+func _draw_vitals() -> void:
+	var frac := clampf(sim.hp / sim.max_hp, 0.0, 1.0)
+	var fill := UI.GOOD.lerp(UI.BAD, 1.0 - frac)
+	for i in 12:
+		var bounds := Rect2(i * 9, 0, 7, 7)
+		vitals_bar.draw_rect(bounds, Color("#273844"))
+		bounds.size.x *= clampf(frac * 12.0 - i, 0.0, 1.0)
+		if bounds.size.x > 0:
+			vitals_bar.draw_rect(bounds, fill)
+
+
+func _weapon_size() -> Vector2:
+	return PISTOL_ART.get_size() * (156.0 / PISTOL_ART.get_height())
+
+
+## Keep the painted bore aimed at the crosshair even while the hand sways or kicks back.
+func _weapon_pose() -> Transform2D:
+	var size := _weapon_size()
+	var roll := sin(bob) * 0.052
+	var axis := ((MUZZLE_UV - REAR_SIGHT_UV) * size).normalized().rotated(roll)
+	var kick := pow(clampf(recoil / RECOIL_TIME, 0.0, 1.0), 2.0)
+	var distance := 68.0 + sin(bob * 2.0) * 1.8 + kick * 12.0
+	return Transform2D(roll, CROSSHAIR - axis * distance)
+
+
+func _draw_gun() -> void:
+	var size := _weapon_size()
+	var pose := _weapon_pose()
+	var muzzle := pose.origin
+	gun.draw_set_transform_matrix(pose)
+	gun.draw_texture_rect(PISTOL_ART, Rect2(-MUZZLE_UV * size, size), false)
+	gun.draw_set_transform(Vector2.ZERO)
+	if flash <= 0.0:
+		return
+	var strength := clampf(flash / FLASH_TIME, 0.0, 1.0)
+	if not camera.is_position_behind(shot_at):
+		var impact := camera.unproject_position(shot_at) * SCREEN_SIZE / world_view.get_visible_rect().size
+		gun.draw_line(muzzle, impact, Color(SHOT_COLOR, strength * 0.43), 3.0)
+		gun.draw_line(muzzle, impact, Color(0.91, 1.0, 1.0, strength * 0.94), 1.0)
+	var axis := (CROSSHAIR - muzzle).normalized()
+	var fan := axis.orthogonal()
+	var flare := PackedVector2Array([muzzle - axis * 3.0, muzzle + fan * 10.0 + axis * 4.0,
+		muzzle + fan * 3.0 + axis * 8.0, muzzle + axis * 23.0, muzzle - fan * 2.0 + axis * 8.0,
+		muzzle - fan * 10.0 + axis * 6.0])
+	gun.draw_colored_polygon(flare, Color(SHOT_COLOR, strength * 0.92))
+	gun.draw_circle(muzzle + axis * 3.0, 3.0, Color(0.94, 1.0, 1.0, strength))
+
+
+func _draw_minimap() -> void:
+	var lv = sim.level
+	var px: float = 84.0 / lv.size
+	minimap.draw_rect(Rect2(0, 0, 84, 84), Color(0, 0, 0, 0.55))
+	for y in lv.size:
+		for x in lv.size:
+			if seen[y * lv.size + x] == 1:
+				minimap.draw_rect(Rect2(x * px, y * px, px, px), Color(region_col, 0.45))
+	var ex: Vector2 = sim.exit_pos() / lv.cell_size * px
+	minimap.draw_rect(Rect2(ex - Vector2(2.5, 2.5), Vector2(5, 5)), UI.ACCENT, false, 1.0)
+	if not sim.wild.is_empty() and (sim.wild["seen"] or sim.wild["calmed"]):
+		var rc := Game.rarity_color(String(Game.model(String(sim.wild["model"]))["rarity"]))
+		minimap.draw_circle(sim.wild["pos"] / lv.cell_size * px, 2.0, rc)
+	for e in sim.enemies:
+		if e["awake"]:
+			minimap.draw_circle(e["pos"] / lv.cell_size * px, 1.2, UI.BAD)
+	var me: Vector2 = sim.pos / lv.cell_size * px
+	minimap.draw_line(me, me + sim.forward() * 5.0, UI.TEXT, 1.0)
+	minimap.draw_circle(me, 1.8, UI.TEXT)
+	minimap.draw_rect(Rect2(0, 0, 84, 84), UI.BORDER, false, 1.0)
+
+
+func _update_hud() -> void:
+	UI.set_text(hp_label, "%d HP" % ceili(sim.hp))
+	hp_label.add_theme_color_override("font_color", UI.BAD if sim.hp < 30 else UI.TEXT)
+	UI.set_text(cells_label, "%d" % sim.cells)
+	var dist: float = sim.pos.distance_to(sim.exit_pos())
+	if sim.extract_progress > 0.0:
+		UI.set_text(beacon_label, "EXTRACTING")
+		UI.set_text(objective, "Hold position to extract")
+	else:
+		var rel := angle_difference(sim.yaw, (sim.exit_pos() - sim.pos).angle())
+		var arrow := "ahead" if absf(rel) < 0.4 else ("behind" if absf(rel) > 2.6 else ("right" if rel > 0.0 else "left"))
+		var goal := "Reach the extraction beacon"
+		if not sim.wild.is_empty() and sim.wild["calmed"]:
+			goal = "%s is following you" % _wild_name()
+		elif not sim.wild.is_empty() and sim.wild["seen"]:
+			goal = "Stand beside %s to calm it" % _wild_name()
+		UI.set_text(beacon_label, "%dm %s" % [roundi(dist), arrow])
+		UI.set_text(objective, goal)
+
+
+func _say(text: String, col := UI.CHARGE) -> void:
+	UI.set_text(toast, text)
+	toast.add_theme_color_override("font_color", col)
+	toast_time = 1.6
+
+
+# --- Frames and input -----------------------------------------------------------
+
+func _process(dt: float) -> void:
+	var before := sim.time
+	if sim.state == "playing" and started and not paused and overlay == null:
+		# The browser drops the pointer lock itself when Esc is pressed; treat losing it as pausing.
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			locked = true
+		if locked and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			_pause()
+		else:
+			_play(minf(dt, 0.05))
+	var elapsed := sim.time - before
+	_sync_world(elapsed)
+	toast_time = maxf(0.0, toast_time - elapsed)
+	toast.modulate.a = clampf(toast_time / 0.4, 0.0, 1.0)
+	flash = maxf(0.0, flash - elapsed)
+	marker = maxf(0.0, marker - elapsed)
+	recoil = maxf(0.0, recoil - elapsed)
+	_update_hud()
+	gun.queue_redraw()
+	vitals_bar.queue_redraw()
+	minimap.queue_redraw()
+	effects_layer.queue_redraw()
+
+
+func _play(dt: float) -> void:
+	var move := Vector2(float(_down(KEY_D)) - float(_down(KEY_A)), float(_down(KEY_W)) - float(_down(KEY_S)))
+	var turn := (float(_down(KEY_RIGHT)) - float(_down(KEY_LEFT)) + float(_down(KEY_E)) - float(_down(KEY_Q))) * float(Game.scavenge["player"]["turn_speed"]) * dt
+	var lift := (float(_down(KEY_UP)) - float(_down(KEY_DOWN))) * dt * 1.65
+	sim.step(dt, move, turn, lift, _down(KEY_SPACE) or _down(KEY_MOUSE_FIRE))
+	if move != Vector2.ZERO:
+		bob += dt * 9.0
+	for ev in sim.events:
+		_react(ev)
+	if not guardian_seen and sim.enemies.any(func(e): return e["guardian"] and e["awake"]):
+		guardian_seen = true
+		_say("The beacon's guardian stirs!", UI.BAD)
+		sfx.play("spawn")
+	# Remember what the survivor has seen nearby for the minimap.
+	var here: Vector2i = sim.level.cell_at(sim.pos)
+	for y in range(here.y - 3, here.y + 4):
+		for x in range(here.x - 3, here.x + 4):
+			if sim.level.is_open(Vector2i(x, y)):
+				seen[y * sim.level.size + x] = 1
+	if sim.state != "playing":
+		if sim.state == "extracted":
+			sfx.play("extract")
+		_finish()
+
+
+## Sounds and effects for what just happened in the run.
+func _react(ev: Dictionary) -> void:
+	match ev["type"]:
+		"shot":
+			shot_at = ev["at"]
+			flash = FLASH_TIME
+			recoil = RECOIL_TIME
+			sfx.play("shot", 0.8)
+		"hit":
+			sfx.play("hit", 0.8)
+			marker = 0.12
+			marker_kill = false
+			_burst(ev["at"], SHOT_COLOR, 5, 0.032, 1.45)
+		"kill":
+			sfx.play("kill")
+			marker = 0.2
+			marker_kill = true
+			_dying(ev)
+			var at: Vector2 = ev["pos"]
+			_burst(Vector3(at.x, 0.4, at.y), region_col.lightened(0.2), 11, 0.062, 2.6)
+		"miss":
+			_burst(ev["at"], Color("#d5bc9c"), 5, 0.035, 1.5)
+		"hurt":
+			sfx.play("hurt")
+			if not sim.wild.is_empty() and not sim.wild["calmed"]:
+				startled_until = sim.time + 0.42
+		"pickup":
+			if ev["kind"] == "medkit":
+				sfx.play("medkit")
+				_say("+%d HP" % int(ev["amount"]), UI.GOOD)
+			else:
+				sfx.play("pickup", 0.7)
+				_say("+%d cells" % int(ev["amount"]))
+		"windup":
+			sfx.play("windup_" + String(ev["kind"]), _volume_of(ev["id"]))
+		"spit", "strike":
+			if sprites.has(ev["id"]):
+				sprites[ev["id"]].strike(sim.time)
+			if ev["type"] == "spit":
+				sfx.play("spit", _volume_of(ev["id"]))
+		"splat":
+			sfx.play("splat", 0.4)
+		"spawn":
+			sfx.play("spawn")
+			_say("Something heard you...", UI.WARN)
+		"wild_seen":
+			startled_until = sim.time + 0.32
+			sfx.play("greeting", 0.85)
+			_say("Something is watching you. It isn't hostile...", Game.rarity_color(String(Game.model(String(sim.wild["model"]))["rarity"])))
+		"ambush":
+			startled_until = sim.time + 0.78
+			sfx.play("spawn")
+			_say("The commotion drew a pack!", UI.BAD)
+		"calmed":
+			settled_at = sim.time
+			startled_until = sim.time
+			var at: Vector2 = sim.wild["pos"]
+			_burst(Vector3(at.x, 0.45, at.y), wild_glow.lightened(0.35), 13, 0.058, 1.1)
+			sfx.play("extract", 0.8)
+			_say("%s trusts you. Get it to the beacon!" % _wild_name(), UI.GOOD)
+
+
+func _volume_of(id) -> float:
+	for e in sim.enemies:
+		if e["id"] == id:
+			return clampf(1.2 - sim.pos.distance_to(e["pos"]) / 14.0, 0.15, 1.0)
+	return 0.5
+
+
+func _dying(ev: Dictionary) -> void:
+	if not sprites.has(ev["id"]):
+		return
+	var actor: CreatureView = sprites[ev["id"]]
+	sprites.erase(ev["id"])
+	effects.append({"node": actor, "life": 0.33, "total": 0.33, "defeated": true})
+
+
+func _down(code: int) -> bool:
+	return bool(keys.get(code, false))
+
+
+func _sync_world(dt: float) -> void:
+	camera.position = sim.eye_position()
+	camera.look_at(camera.position + sim.sight_direction())
+	var alive := {}
+	for e in sim.enemies:
+		alive[e["id"]] = true
+		if not sprites.has(e["id"]):
+			_enemy_sprite(e)
+		var actor: CreatureView = sprites[e["id"]]
+		actor.update_pose(e, sim.time, sim.forward().orthogonal(), float(sim.cfg["windup"]))
+	for id in sprites.keys():
+		if not alive.has(id):
+			sprites[id].queue_free()
+			sprites.erase(id)
+	var present := {}
+	for p in sim.pickups:
+		present[p["id"]] = true
+		if not pickup_nodes.has(p["id"]):
+			_pickup_node(p)
+		if p["kind"] == "cell":
+			var gem: MeshInstance3D = pickup_nodes[p["id"]].get_child(0)
+			gem.rotation.y = sim.time * 2.2
+			gem.position.y = 0.36 + sin(sim.time * 3.0 + p["id"]) * 0.075
+	for id in pickup_nodes.keys():
+		if not present.has(id):
+			pickup_nodes[id].queue_free()
+			pickup_nodes.erase(id)
+	if wild_sprite != null:
+		_sync_wild(dt)
+	var beacon_mat := beacon_ring.mesh.material as ShaderMaterial
+	var charge := clampf(sim.extract_progress / float(sim.cfg["extract_seconds"]), 0.0, 1.0)
+	beacon_mat.set_shader_parameter("tint", Color(SHOT_COLOR, 0.58 + sin(sim.time * 3.0) * 0.10 + charge * 0.31))
+	var flying := {}
+	for g in sim.projectiles:
+		flying[g["id"]] = true
+		if not glob_nodes.has(g["id"]):
+			var mi := MeshInstance3D.new()
+			var ball := SphereMesh.new()
+			ball.radius = 0.13
+			ball.height = 0.26
+			ball.material = _unshaded(Game.type_color(sim.etype).lightened(0.35) if sim.etype != "" else UI.GOOD)
+			mi.mesh = ball
+			world.add_child(mi)
+			glob_nodes[g["id"]] = mi
+		glob_nodes[g["id"]].position = Vector3(g["pos"].x, 0.75, g["pos"].y)
+	for id in glob_nodes.keys():
+		if not flying.has(id):
+			glob_nodes[id].queue_free()
+			glob_nodes.erase(id)
+	for fx in effects.duplicate():
+		fx["life"] -= dt
+		if fx.get("defeated", false):
+			fx["node"].fall(1.0 - clampf(float(fx["life"]) / float(fx["total"]), 0.0, 1.0))
+		if fx["life"] <= 0.0:
+			fx["node"].queue_free()
+			effects.erase(fx)
+
+
+## All run input is read before the GUI: the game's root control would otherwise swallow mouse
+## motion and clicks, and a focused button would take Space.
+func _input(event: InputEvent) -> void:
+	if not started or sim.state != "playing":
+		return
+	if event is InputEventKey:
+		if event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			if overlay == null:
+				_pause()
+			else:
+				_resume()
+			get_viewport().set_input_as_handled()
+		elif overlay == null:
+			keys[event.physical_keycode if event.physical_keycode != 0 else event.keycode] = event.pressed
+			get_viewport().set_input_as_handled()
+	elif overlay != null:
+		return
+	elif event is InputEventMouseMotion:
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not paused:
+			sim.look(event.screen_relative.x * MOUSE_TURN, -event.screen_relative.y * MOUSE_TURN)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not paused:
+		if event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		keys[KEY_MOUSE_FIRE] = event.pressed
+		get_viewport().set_input_as_handled()
+
+
+func _exit_tree() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+# --- Overlays ---------------------------------------------------------------------
+
+func _panel(title: String, color: Color) -> Control:
+	if overlay != null:
+		overlay.queue_free()
+	keys.clear()
+	locked = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	overlay = Control.new()
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(UI.place(overlay, 0, 0, 640, 360))
+	overlay.add_child(UI.place(UI.rect(Color(0.01, 0.025, 0.04, 0.72)), 0, 0, 640, 360))
+	overlay.add_child(UI.place(UI.panel(), 156, 84, 328, 192))
+	overlay.add_child(UI.place(UI.label(title, 14, UI.TEXT), 172, 96, 296, 20))
+	UI.rule(overlay, 172, 122, 296, color)
+	return overlay
+
+
+func _intro() -> void:
+	var box := _panel("SCAVENGE RUN", region_col)
+	var reg := Game.region(region)
+	box.add_child(UI.place(UI.label(String(reg.get("name", "The wilds")).to_upper(), 8, region_col.lightened(0.3)), 172, 130, 200, 12))
+	var choices := Game.scavenge_regions()
+	if choices.size() > 1:
+		var at := choices.find(region)
+		var prev_region := String(choices[(at - 1 + choices.size()) % choices.size()])
+		var next_region := String(choices[(at + 1) % choices.size()])
+		box.add_child(UI.place(UI.button("<", func(): main.goto("scavenge", {"region": prev_region}), 8), 400, 127, 30, 16))
+		box.add_child(UI.place(UI.button(">", func(): main.goto("scavenge", {"region": next_region}), 8), 438, 127, 30, 16))
+	box.add_child(UI.place(UI.wrap_label("Set out on foot for reactor cells. Creatures drop them and supply crates hold more. Reach the beacon, past its guardian, to keep everything; if you fall or turn back, you keep a quarter.", 296, 8, UI.DIM), 172, 146, 296, 36))
+	var residents := Game.region_residents(region)
+	var met := Game.guide_met_count(residents)
+	var open := (Game.RARITY_ORDER as Array).filter(func(r): return Game.rarity_open(region, String(r)))
+	box.add_child(UI.place(UI.rich("{leaf} Wild creatures here: %d of %d met.  Turning up: %s." % [met, residents.size(), ", ".join(open)], 7, UI.GOOD), 172, 183, 296, 12))
+	box.add_child(UI.place(UI.wrap_label("WASD move  /  mouse or arrows aim  /  click or Space fire  /  Esc pause. Step back when a creature winds up.", 296, 7, UI.FAINT), 172, 200, 296, 30))
+	box.add_child(UI.place(UI.button("Back", _leave, 9), 172, 242, 100, 22))
+	box.add_child(UI.place(UI.primary(UI.button("SET OUT", _begin, 10), region_col), 348, 240, 120, 24))
+
+
+func _begin() -> void:
+	started = true
+	_close_overlay()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _close_overlay() -> void:
+	if overlay != null:
+		overlay.queue_free()
+	overlay = null
+
+
+func _pause() -> void:
+	var box := _panel("PAUSED", UI.ACCENT)
+	box.add_child(UI.place(UI.wrap_label("Cells collected: %d. Turning back keeps %d of them." % [sim.cells, floori(sim.cells * float(Game.scavenge["death_keep"]))], 296, 8, UI.DIM), 172, 134, 296, 30))
+	box.add_child(UI.place(UI.button("Turn back", _abandon, 9), 172, 242, 120, 22))
+	box.add_child(UI.place(UI.primary(UI.button("RESUME", _resume, 10)), 348, 240, 120, 24))
+
+
+func _resume() -> void:
+	_close_overlay()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _abandon() -> void:
+	sim.abandon()
+	_finish()
+
+
+func _finish() -> void:
+	var res: Dictionary = sim.result()
+	if not banked:
+		banked = true
+		Game.bank_scavenge(res, region)
+	var titles := {"extracted": "EXTRACTED", "dead": "OVERRUN", "abandoned": "TURNED BACK"}
+	var box := _panel(String(titles.get(res["state"], "RUN OVER")), UI.GOOD if res["state"] == "extracted" else UI.BAD)
+	var found := String(res["creature"])
+	var lines := "Cells collected: %d\nCells kept: %d\nCreatures defeated: %d\nTime: %d:%02d" % [res["cells"], res["kept"], res["kills"], int(res["time"]) / 60, int(res["time"]) % 60]
+	box.add_child(UI.place(UI.wrap_label(lines, 174, 9, UI.TEXT), 172, 134, 174, 64))
+	box.add_child(UI.place(UI.label("Reactor cells banked: %d" % Game.cells(), 9, UI.CHARGE), 172, 202, 174, 14))
+	if found != "":
+		var rescued := CompanionReveal.new()
+		rescued.model = found
+		box.add_child(UI.place(rescued, 350, 130, 118, 87))
+		var label := UI.label("%s made it out with you." % Game.model_name(found), 8, UI.GOOD)
+		box.add_child(UI.place(label, 172, 222, 296, 12))
+	elif bool(res["calmed"]):
+		box.add_child(UI.place(UI.label("The creature you calmed fled back into the dark.", 8, UI.WARN), 172, 218, 296, 12))
+	box.add_child(UI.place(UI.primary(UI.button("MEET CREATURE" if found != "" else "BACK TO CAMP", _leave, 10)), 348, 240, 120, 24))
+
+
+func _leave() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	main.goto("hub")

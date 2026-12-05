@@ -8,13 +8,16 @@ extends Node
 ## Covers: persistent Settings, grid drag-and-drop (valid/blocked/overlapping/cancelled/unaffordable),
 ## new game, hub, squad picker (conditions, reactions), deploying, the squad details card, waves, early calls, speed,
 ## actives, targeting, upgrade paths, the field draft (buy, reroll, hide/show, closes when a wave
-## starts), reactions, results + salvage, guaranteed stage discovery, keeping / declining the find and replaying its stage
+## starts), reactions, results + salvage, core recovery, and keeping or declining a creature brought back to camp
 ## (level 1, joins the squad), the field guide and its EVOLUTIONS viewer, retreat, a full squad (compact layouts, last hotkey), and replaying
 ## the UI run from its log.
 
 const Bot = preload("res://scripts/dev/bot.gd")
 const RunLog = preload("res://scripts/battle/run_log.gd")
 const Replay = preload("res://scripts/dev/replay.gd")
+const Battle = preload("res://scripts/battle/battle.gd")
+const ReactorView = preload("res://scripts/battle/reactor_view.gd")
+const CompanionReveal = preload("res://scripts/screens/companion_reveal.gd")
 
 var main
 var out_dir := "/tmp/towers_shots"
@@ -59,7 +62,7 @@ func _run() -> void:
 
 	# Command center: next mission, region route, discovery preview, and a separate story journal.
 	var command = main.current
-	check(not command.next_stage.is_empty() and not command.discovery_stage.is_empty() and command.mission_button != null, "command center shows a suggested mission and the next guaranteed discovery")
+	check(not command.next_stage.is_empty() and command.discovery_region != "" and command.mission_button != null, "command center shows a suggested mission and where to find wild creatures")
 	await click(command.journal_button.position + command.journal_button.size / 2.0)
 	check(_screen() == "journal", "Journal opens the separate field journal")
 	await frames(3)
@@ -321,12 +324,17 @@ func _run() -> void:
 	await frames(5)
 	await shot("hub_after")
 
-	# The win itself guarantees a fixed creature and opens its reveal on returning to camp.
+	# Stage clears no longer bring creatures; a creature brought back from scavenging opens its reveal.
 	var hub = main.current
+	check(Game.pending_find().is_empty() and hub.find_keep == null, "clearing a stage brings no creature to camp")
+	check(hub.guide_buttons.has("nw"), "Rust Hollow shows its creature progress and a guide shortcut")
+	Game.bank_scavenge({"kept": 0, "creature": "Cu"}, "nw")
+	main.goto("hub")
+	await frames(3)
+	hub = main.current
 	var machines_before: int = (Game.save["machines"] as Array).size()
 	var find := Game.pending_find().duplicate(true)
-	check(find.get("model") == "Cu" and find.get("stage") == "nw1" and hub.find_keep != null, "clearing Rust Hollow I automatically reveals Coppercoil")
-	check(hub.guide_buttons.has("nw"), "Rust Hollow shows its creature progress and a guide shortcut")
+	check(find.get("model") == "Cu" and find.get("region") == "nw" and hub.find_keep != null, "a creature brought back from scavenging opens its reveal at camp")
 	await frames(30)
 	hub.find_name.text = "Forge"
 	await shot("creature_discovery")
@@ -336,27 +344,25 @@ func _run() -> void:
 	check((Game.save["machines"] as Array).size() == machines_before + 1 and built["name"] == "Forge" and built["model"] == find["model"], "BRING ALONG adds Forge the Coppercoil to the roster")
 	check(int(built["level"]) == 1 and (Game.save["bench"] as Array).has(int(built["id"])), "Forge starts at level 1 and joins the squad")
 	check(_screen() == "hub" and Game.pending_find().is_empty(), "accepting the creature closes the reveal and returns to the map")
+	check(is_instance_valid(main.current.joined_notice), "accepting a creature starts its join animation")
 	check(main.current.next_stage.get("id") == "nw1b" and main.current.progress_buttons.has("nw1b"), "after a clear, the mission card and region route point to stage 1B")
 	await shot("hub_after_find")
 
-	# Decline another fixed reward, then replay that stage to meet it again.
-	Game.apply_results({"stage": Game.stage_by_id("nw2b"), "victory": true, "rows": [], "leftover": 0,
-		"points": {}, "core_hp": 20, "core_max": 20, "waves_cleared": 15, "waves_total": 15})
+	# Let one go; scavenging can meet it again.
+	Game.bank_scavenge({"kept": 0, "creature": "Ti"}, "nw")
 	main.goto("hub")
 	await frames(3)
 	hub = main.current
-	check(Game.pending_find().get("model") == "Ti" and hub.find_release != null, "the later guaranteed reward opens Anvilwing's reveal")
+	check(Game.pending_find().get("model") == "Ti" and hub.find_release != null, "a second find opens Anvilwing's reveal")
 	await click(hub.find_release.position + hub.find_release.size / 2.0)
 	check(Game.pending_find().is_empty() and Game.owned_count("Ti") == 0, "Let it go closes the reveal without adding the creature")
-	Game.apply_results({"stage": Game.stage_by_id("nw2b"), "victory": true, "rows": [], "leftover": 0,
-		"points": {}, "core_hp": 20, "core_max": 20, "waves_cleared": 15, "waves_total": 15})
+
+	# The wild-creature card sends the survivor scavenging in that region.
+	var card_region: String = main.current.discovery_region
+	await click(Vector2(474, 291))
+	check(_screen() == "scavenge" and main.current.region == card_region, "the wild-creature card's SCAVENGE opens a run in its region")
 	main.goto("hub")
 	await frames(3)
-	hub = main.current
-	check(Game.pending_find().get("model") == "Ti" and not bool(Game.pending_find().get("new", true)), "replaying its stage brings back the same declined creature")
-	await click(hub.find_release.position + hub.find_release.size / 2.0)
-	# Remove this fixture's out-of-order clear; the next real mission remains Rust Hollow 1B.
-	Game.save["cleared"].erase("nw2b")
 
 	# The map shortcut opens the appropriate family directly.
 	hub = main.current
@@ -400,8 +406,20 @@ func _run() -> void:
 	check(b.over and not b.victory, "Retreat ends the stage as a loss")
 	await wait_for_screen("results", 240)
 	await shot("results_retreat")
+	check(int(main.current.res.get("refund", 0)) > 0, "a lost stage hands back some reactor cells")
 	await click(Vector2(575, 342))
 	check(_screen() == "hub", "back to hub after retreat")
+
+	# Short of cells, the squad picker sends the survivor out to scavenge instead of launching.
+	Game.save["cells"] = Game.stage_cost(Game.stage_by_id("nw1")) - 1
+	await click(_stage_node("nw1"))
+	var launch_ctl := _control_at(main.current, Vector2(586, 343))
+	check(launch_ctl is Button and (launch_ctl as Button).text == "SCAVENGE", "without enough cells the launch button becomes SCAVENGE")
+	await click(Vector2(586, 343))
+	check(_screen() == "scavenge", "SCAVENGE opens a scavenge run")
+	main.goto("hub")
+	await frames(2)
+	Game.save["cells"] = Game.stage_cost(Game.stage_by_id("nw1"))
 
 	# A full squad: fill the roster to the squad size, then check the compact layouts and the last hotkey.
 	var slots := Game.bench_size()
@@ -417,6 +435,7 @@ func _run() -> void:
 	check(_screen() == "bench" and main.current.bench.size() == slots, "squad picker holds a full squad of %d" % slots)
 	await shot("bench_full")
 	await click(Vector2(586, 343))
+	check(Game.cells() == 0, "launching spends the stage's cells")
 	st = main.current
 	b = st.battle
 	check(b.units.size() == slots and st.squad.size() == slots, "all %d creatures are in the stage sidebar" % slots)
@@ -432,6 +451,7 @@ func _run() -> void:
 	await shot("results_full")
 	await click(Vector2(575, 342))
 	check(_screen() == "hub", "back to hub after the full-squad stage")
+	await _reactor_and_core_recovery()
 
 	# Campaign completion: the same mission card leads to the finale, including with missed species.
 	var campaign_before := Game.save.duplicate(true)
@@ -449,6 +469,9 @@ func _run() -> void:
 	check(_screen() == "bench" and main.current.stage["id"] == "beacon", "the finale mission card opens beacon squad preparation")
 	Game.save = campaign_before
 	main.goto("hub")
+	await frames(3)
+	await _scavenge_run()
+	await _scavenge_rescue()
 
 	# The UI-driven run must replay exactly from its log (variable frame timing, speed changes and all).
 	var log_path := RunLog.find(first_run)
@@ -464,7 +487,7 @@ func _run() -> void:
 	main.goto("guide", {"class": "carbon"})
 	await frames(3)
 	var guide = main.current
-	check(Game.guide_species("carbon") == ["Gr"] and Game.guide_met_count(["Gr"]) == 1,
+	check(Game.guide_species("carbon").has("Gr") and not Game.guide_species("carbon").has("Fu") and Game.guide_met_count(["Gr"]) == 1,
 		"meeting an alternate Carbon build fills the single Carbon species entry")
 	main.goto("guide", {"class": "noble"})
 	await frames(3)
@@ -525,6 +548,142 @@ func _has_boss(b) -> bool:
 		if e.boss:
 			return true
 	return false
+
+
+func _reactor_and_core_recovery() -> void:
+	var before := Game.save.duplicate(true)
+	main.goto("stage", {"stage": Game.stage_by_id("nw3"), "seed": 904})
+	await frames(2)
+	var st = main.current
+	var b = st.battle
+	check(st.map.trail.entrances.size() == b.lanes.size(), "both enemy lanes have entrance signals")
+	var surface: Image = st.map.trail.surface.get_image()
+	var single := surface.get_pixel(190, 100).a
+	check(single > 0.0 and single < 1.0 and surface.get_pixel(210, 100).a == single
+		and surface.get_pixel(200, 100).a == 0.0, "the two close tracks in Rust Engine stay visibly separate")
+	check(surface.get_pixel(270, 70).a == single, "the shared stretch is just as translucent as a single lane")
+	var attacker := Battle.Enemy.new()
+	attacker.lane = 1
+	attacker.leak = b.core_max - 3
+	b._leak(attacker)
+	await frames(2)
+	var lane: PackedVector2Array = b.lanes[1]["pts"]
+	check(st.map.reactor.status_color() == ReactorView.CRITICAL and st.map.reactor.incoming == lane[-2].direction_to(lane[-1]),
+		"a breach signals critical health and recoils along the incoming lane")
+	check(st.core_loss_meter.size.x > st.core_meter.size.x, "the reactor meter shows the amount just lost")
+	await shot("reactor_breach")
+	attacker.leak = b.core_max
+	b._leak(attacker)
+	b._check_end()
+	await frames(6)
+	check(b.over and not b.victory and st.map.reactor.remaining == 0 and st.map.reactor.age - st.map.reactor.failed_at < 0.55,
+		"a lethal breach starts the reactor shutdown before the loss report")
+	await wait_for_screen("results", 90)
+	check(_screen() == "results" and main.current.recovery == null, "a loss has no core reward animation")
+
+	var warden := Game.stage_by_id("nw2")
+	main.goto("stage", {"stage": warden, "seed": 904})
+	await frames(2)
+	main.current.battle.finish(true)
+	await wait_for_screen("results", 90)
+	var report = main.current
+	check(report.res.get("core") == "transition" and report.recovery != null and Game.has_core("transition"),
+		"the first Warden victory saves the core and opens its animated recovery report")
+	await frames(30)
+	await shot("core_reward")
+	await click(Vector2(575, 342))
+	var survey = main.current.survey
+	check(survey.delivery == "transition" and survey.delivery_age < survey.INSTALL_AT, "returning from the report sends the core to the ship")
+	var docked := []
+	survey.core_docked.connect(func(cls): docked.append(cls))
+	await frames(55)
+	check(docked == ["transition"] and Game.has_core("transition"), "the ship lights the new socket once the transfer arrives")
+	await shot("ship_core_docked")
+	main.goto("stage", {"stage": warden, "seed": 905})
+	await frames(2)
+	main.current.battle.finish(true)
+	await wait_for_screen("results", 90)
+	check(main.current.recovery == null and Game.cores() == 1, "a Warden replay does not recover another copy of the core")
+	Game.save = before
+	main.goto("hub")
+	await frames(2)
+
+
+## A scavenge run from the command center: set out, walk, fire, pause, turn back, bank the share.
+func _scavenge_run() -> void:
+	var cells_before := Game.cells()
+	var button: Button = main.current.scavenge_button
+	await click(button.global_position + button.size / 2.0)
+	check(_screen() == "scavenge" and main.current.overlay != null, "SCAVENGE opens a run with its briefing")
+	await shot("scavenge_intro")
+	await click(Vector2(408, 252)) # SET OUT
+	var run = main.current
+	check(run.started and run.overlay == null, "SET OUT starts the run")
+	var sim = run.sim
+	var start: Vector2 = sim.pos
+	var down := InputEventKey.new()
+	down.physical_keycode = KEY_W
+	down.keycode = KEY_W
+	down.pressed = true
+	get_viewport().push_input(down, true)
+	await frames(20)
+	var up := down.duplicate() as InputEventKey
+	up.pressed = false
+	get_viewport().push_input(up, true)
+	await frames(2)
+	check(sim.pos.distance_to(start) > 0.5, "holding W walks forward")
+	var pitch_before: float = sim.pitch
+	await key(KEY_UP)
+	check(sim.pitch > pitch_before, "keyboard aim can look up")
+	var viewport_center: Vector2 = run.world_view.get_visible_rect().size * 0.5
+	var visual_ray: Vector3 = run.camera.project_ray_normal(viewport_center)
+	check(visual_ray.distance_to(sim.sight_direction()) < 0.001
+		and run.camera.project_ray_origin(viewport_center).distance_to(sim.eye_position()) < 0.001,
+		"the camera center and the simulated shot use the same origin and direction")
+	var weapon: Transform2D = run._weapon_pose()
+	var bore: Vector2 = weapon.basis_xform((run.MUZZLE_UV - run.REAR_SIGHT_UV) * run._weapon_size()).normalized()
+	check(bore.dot((Vector2(320, 180) - weapon.origin).normalized()) > 0.9999,
+		"the painted front and rear sights line up with the crosshair after walking")
+	await click(Vector2(320, 180))
+	check(sim.shot_cooldown > 0.0, "clicking fires the weapon")
+	var tracer: Vector3 = (run.shot_at - sim.eye_position()).normalized()
+	check(tracer.distance_to(sim.sight_direction()) < 0.001, "the visible shot lands along the crosshair ray")
+	await shot("scavenge_play")
+	sim.cells = 9
+	await key(KEY_ESCAPE)
+	check(run.overlay != null, "Esc pauses the run")
+	var held: float = sim.time
+	await frames(5)
+	check(sim.time == held, "the run holds still while paused")
+	await click(Vector2(232, 253)) # Turn back
+	check(sim.state == "abandoned" and Game.cells() == cells_before + floori(9 * float(Game.scavenge["death_keep"])), "turning back banks a share of the cells")
+	await shot("scavenge_done")
+	await click(Vector2(408, 252)) # BACK TO CAMP
+	check(_screen() == "hub", "the run returns to the command center")
+
+
+func _scavenge_rescue() -> void:
+	main.goto("scavenge", {"region": "nw", "seed": 99, "wild": "Ti"})
+	await frames(2)
+	await click(Vector2(408, 252))
+	var run = main.current
+	var sim = run.sim
+	sim.enemies.clear()
+	sim.wild["pos"] = sim.pos + Vector2(1.0, 0.0)
+	sim.wild["ambushed"] = true
+	sim.wild["calm"] = float(sim.cfg["discovery"]["calm_seconds"]) - 0.02
+	await frames(3)
+	check(sim.wild["calmed"] and run.settled_at > 0 and run.wild_ring.visible, "winning the wild creature's trust starts its bond effect")
+	sim.pos = sim.exit_pos() + Vector2(1.2, 0)
+	sim.wild["pos"] = sim.pos + Vector2(0.9, 0)
+	sim.extract_progress = float(sim.cfg["extract_seconds"]) - 0.02
+	await frames(3)
+	check(sim.state == "extracted" and Game.pending_find().get("model") == "Ti"
+		and run.overlay.get_children().any(func(node): return node is CompanionReveal),
+		"only a successful rescue opens the animated companion portrait at extraction")
+	await shot("rescue")
+	await click(Vector2(408, 252))
+	check(_screen() == "hub" and main.current.find_keep != null, "the rescue leads to the camp reveal and naming choice")
 
 
 func _screen() -> String:
