@@ -1,12 +1,12 @@
 # Creature bestiary
 
-32 persistent companions, eight elemental families, 64 upgrade paths, 256 upgrade tiers, and 128 painted forms. Each creature has its own attack signature, body movement, active, and two upgrade paths.
+The [element roster](../data/elements.json) has 118 playable species and 121 builds across eight board classes. Carbon accounts for four builds. All 358 forms use painted art.
 
-Forms change at **levels 25, 50 and 75**. Level 100 is the current cap. A companion keeps its player-given name, experience, element, and upgrade choices. Its saved level selects the form everywhere; no save migration or separate evolution purchase is needed. Ordinary level-based stat growth continues; forms add visual progression rather than another untested combat multiplier.
+Common and Uncommon forms change at **levels 25, 50 and 75**. Level 100 is the current cap. A companion keeps its player-given name, experience, element, and upgrade choices. Its saved level selects the form everywhere; no save migration or separate evolution purchase is needed. Ordinary level-based stat growth continues; forms add visual progression rather than another untested combat multiplier.
 
-In the field guide, choose **EVOLUTIONS** on a species card you have met to see all four forms, their attack movements, and its active. The stage sidebar shows the current form name and tier. Hover its name for the next evolution level.
+In the field guide, choose **EVOLUTIONS** or **PROFILE** on a species card you have met to see its forms, attack movements, and active. The stage sidebar shows the current form name and tier. Hover its name for the next evolution level.
 
-All 32 creatures use dedicated drawn attack poses in all four forms: 1,024 cels in total. Jaws, wings, front legs, coils, quills, trunks, claws, ears and tentacles perform their species-specific attacks.
+The original 32 builds use dedicated drawn attack poses in all four forms: 1,024 cels in total. Jaws, wings, front legs, coils, quills, trunks, claws, ears and tentacles perform their species-specific attacks.
 
 ## Roster
 
@@ -82,7 +82,7 @@ Lv 1: **Kettlehorn** | Lv 25: **Kilnram** | Lv 50: **Magmaram** | Lv 75: **Crate
 
 An axolotl with a little sun inside. Every third lob scatters burning starlets.
 
-[Data](../data/creatures/Cs.json) · Rare · lob · damage 36 per hit · rate 0.5/s · range 88
+[Data](../data/creatures/Cs.json) · Uncommon · lob · damage 36 per hit · rate 0.5/s · range 88
 
 **Solar Molt:** Scorch a radius-38 pack for 2.5x damage. Leave a 10 damage/s sunpool for 5s. Cost 20 Charge; cooldown 26s.
 
@@ -173,7 +173,7 @@ Lv 1: **Rosemane** | Lv 25: **Roseprong** | Lv 50: **Bloomstag** | Lv 75: **Bria
 
 A flower-eared giant with a bell in its chest. Slow lobs build to a crowd-stopping roar.
 
-[Data](../data/creatures/Ba.json) · Rare · lob · damage 18 per hit · rate 0.5/s · range 84
+[Data](../data/creatures/Ba.json) · Uncommon · lob · damage 18 per hit · rate 0.5/s · range 84
 
 **Resonant Roar:** Roar at a radius-32 pack for 2.5x damage and a 1.6s stun. Cost 18 Charge; cooldown 28s.
 
@@ -192,7 +192,7 @@ Lv 1: **Bellroot** | Lv 25: **Petalbell** | Lv 50: **Bellgrove** | Lv 75: **Temp
   3. Wide Roots: Its aura reaches 18 farther and also gives +6% damage.
   4. **Earth Choir** (capstone): Resonant Roar recharges 9s faster and hits a 14 wider pack.
 
-### Transition
+### Metals
 
 #### Lodestone · Fe
 
@@ -264,7 +264,7 @@ Lv 1: **Anvilwing** | Lv 25: **Ironpinion** | Lv 50: **Titanwing** | Lv 75: **Sk
 
 A raven with living gold feathers. Critical sparks and extra Charge reward finishing blows.
 
-[Data](../data/creatures/Au.json) · Rare · bolt · damage 10 per hit · rate 1.1/s · range 92
+[Data](../data/creatures/Au.json) · Uncommon · bolt · damage 10 per hit · rate 1.1/s · range 92
 
 **Golden Hour:** For 6s, gain 60% damage and attack 60% faster. Cost 16 Charge; cooldown 24s.
 
@@ -355,7 +355,7 @@ Lv 1: **Echohare** | Lv 25: **Chimehare** | Lv 50: **Crystal Jack** | Lv 75: **R
 
 A mushroom-octopus whose pulses expose whole crowds. Allies inside its spore halo hit harder.
 
-[Data](../data/creatures/Sb.json) · Rare · pulse · damage 5 per hit · rate 0.55/s · range 62
+[Data](../data/creatures/Sb.json) · Uncommon · pulse · damage 5 per hit · rate 0.55/s · range 62
 
 **Hex Bloom:** Mark every foe in range to take 40% more damage for 5s and remove 1 armor. Cost 18 Charge; cooldown 26s.
 
@@ -374,7 +374,7 @@ Lv 1: **Hexcap** | Lv 25: **Hexbloom** | Lv 50: **Rune Canopy** | Lv 75: **Elder
   3. Odd Fortune: Its aura also gives +6% critical hit chance; Hex Bloom costs 4 less.
   4. **Elder Hexcap** (capstone): aura 60% stronger; Hex Bloom recharges 8s faster.
 
-### Carbon
+### Lattice
 
 #### Sootling · Gr
 
@@ -446,7 +446,7 @@ Lv 1: **Needletail** | Lv 25: **Quillback** | Lv 50: **Silvercrest** | Lv 75: **
 
 A diamond-crowned leopard. Slow, armor-piercing fangs finish weak foes from extreme range.
 
-[Data](../data/creatures/Dm.json) · Rare · bolt · damage 42 per hit · rate 0.4/s · range 124
+[Data](../data/creatures/Dm.json) · Uncommon · bolt · damage 42 per hit · rate 0.4/s · range 124
 
 **Perfect Cut:** Bite the strongest foe for 4x damage. Finish non-boss foes at 20% HP or below. Cost 20 Charge; cooldown 26s.
 
@@ -537,7 +537,7 @@ Lv 1: **Bogpuffer** | Lv 25: **Fernpuff** | Lv 50: **Marshcrown** | Lv 75: **Bog
 
 A leafy lime viper. A focused venom beam strips armor continuously and leaves a short acid bite.
 
-[Data](../data/creatures/F.json) · Rare · beam · damage 6 per second · rate 1/s · range 70
+[Data](../data/creatures/F.json) · Uncommon · beam · damage 6 per second · rate 1/s · range 70
 
 **Fang Frenzy:** Immediately reach full beam ramp. For 5s, gain 35% damage and one extra target. Cost 15 Charge; cooldown 23s.
 
@@ -628,7 +628,7 @@ Lv 1: **Miragefox** | Lv 25: **Twin Mirage** | Lv 50: **Trifold Fox** | Lv 75: *
 
 A slow cosmic whale. Its beam burns a whole corridor; full power spills starlight around the target.
 
-[Data](../data/creatures/Xe.json) · Rare · beam · damage 10 per second · rate 1/s · range 100
+[Data](../data/creatures/Xe.json) · Uncommon · beam · damage 10 per second · rate 1/s · range 100
 
 **Eventide:** Hit a radius-32 pack for 2x damage, slow 50% for 4s, and leave a 6 damage/s field for 4s. Cost 20 Charge; cooldown 28s.
 
@@ -719,7 +719,7 @@ Lv 1: **Fissioncub** | Lv 25: **Fissionpaw** | Lv 50: **Splitheart** | Lv 75: **
 
 A black moth with lime-veined wings. Seeks weak prey; venom and executions carry its blight onward.
 
-[Data](../data/creatures/Po.json) · Rare · bolt · damage 17 per hit · rate 0.65/s · range 104
+[Data](../data/creatures/Po.json) · Uncommon · bolt · damage 17 per hit · rate 0.65/s · range 104
 
 **Last Light:** Hit every foe in range for 1.8x damage. Finish non-boss foes at 20% HP or below. Cost 18 Charge; cooldown 24s.
 
@@ -738,14 +738,42 @@ Lv 1: **Witherwing** | Lv 25: **Duskflutter** | Lv 50: **Deathveil** | Lv 75: **
   3. Night Vision: +12% critical hit chance.
   4. **Nightfall** (capstone): Last Light recharges 8s faster; +20% damage and +0.5x critical damage.
 
+## Expansion roster
+
+Every element has a kit linked from the [roster](../data/elements.json). Common and Uncommon
+creatures gain new forms at levels 25, 50, and 75. Rare creatures keep one form and have two
+in-battle upgrade paths. Legendary creatures also keep one form and have their full kit from
+the first deployment. All four rarity tiers gain XP and become stronger with level.
+
+| Legendary | Class | Signature |
+| --- | --- | --- |
+| [Flashquake · Fr](../data/creatures/Fr.json) | Alkali | Slow volleys with broad knockback. Runaway Burst creates space around a dense pack. |
+| [Fissionhorn · Cf](../data/creatures/Cf.json) | Radioactive | Defeated enemies release a burst. Foes killed by the burst can trigger more bursts. |
+| [Phaseorb · Cn](../data/creatures/Cn.json) | Metals | A long beam adds a short-range pulse during sustained fire. Close Pass fires an immediate local pulse and extends the beam. |
+| [Etchweaver · Ts](../data/creatures/Ts.json) | Halogen | Whenever its chain strips armor, the next jump reaches farther. Strip Cascade shreds and poisons a cluster. |
+| [Voidbell · Og](../data/creatures/Og.json) | Noble | Builds beam power on a focus target and releases it in a burst when Voidbell defeats that target. |
+
+Try these squads from the repository root:
+
+```sh
+# Marks and armor removal support long-range line attacks.
+godot --path . -- --screen=stage --squad=Al,Tc,Ag,Ts
+# Sustained beams and close-range bursts reward different placements.
+godot --path . -- --screen=stage --squad=He,Fr,Cn,Og
+# Fields and chain reactions reward holding enemies in the same area.
+godot --path . -- --screen=stage --squad=N,Pm,Cm,Cf
+```
+
+These builds are available through development squads while campaign discovery is being designed.
+
 ## Design and validation
 
-- Stable element IDs preserve existing ownership and saves.
+- Stable model IDs preserve existing ownership and saves. The four Carbon builds share the Carbon species slot.
 - Attack effects, target selection, fields and actives remain data-driven.
-- All 32 species use traditionally drawn animation cels; the procedural renderer remains a fallback for newly authored creatures without artwork.
+- The original 32 builds use drawn attack cels. The expansion builds animate their painted sprites with the deforming sprite mesh.
 - Attack windups run in simulation time. Recovery plus the following windup preserve attack cadence. Pausing freezes combat animation; speed controls advance it with the fight.
 - Damage visuals use a separate visual random stream. Replay determinism remains covered by the rules and UI suites.
-- Four forms per species are recorded in `evolutions`; see [the authoring guide](CREATURES.md).
+- Evolving builds record four forms in `evolutions`; see [the authoring guide](CREATURES.md).
 - [Artwork and exact generation prompts](../assets/art/CREATURES.md).
 
 Validation commands:
@@ -757,4 +785,4 @@ python3 tools/test.py balance --ring=1 --runs=3
 godot --path . --fixed-fps 60 -- --presentation-test=/tmp/towers_presentation
 ```
 
-The presentation check draws all 128 forms and exercises all 32 attack presentations in a real battle renderer. Balance checks are smoke tests, not guarantees of campaign completion. The campaign bot still loses some stages and can leave later stages locked.
+The presentation check draws every authored form and exercises each attack in a real battle renderer. The creature suite runs every playable kit, including both capstones where present. Campaign balance is checked separately.

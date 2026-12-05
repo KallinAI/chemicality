@@ -482,11 +482,14 @@ func _refresh_info() -> void:
 	detail_label.visible = deployed
 	target_button.visible = deployed
 	reserve_hint.visible = not deployed
-	for row in path_rows:
-		row["label"].visible = deployed
-		row["button"].visible = deployed
+	var path_count: int = battle.upgrade_paths(u).size()
+	for p in path_rows.size():
+		var row: Dictionary = path_rows[p]
+		var show_path := deployed and p < path_count
+		row["label"].visible = show_path
+		row["button"].visible = show_path
 		for pip in row["pips"]:
-			pip.visible = deployed
+			pip.visible = show_path
 	if not deployed:
 		var cost: int = battle.deploy_cost(u)
 		var txt := "%s\nIn reserve. Deploy cost %d Charge. " % [String(u.cd.get("desc", "")), cost]
@@ -494,7 +497,7 @@ func _refresh_info() -> void:
 		UI.set_text(reserve_hint, txt)
 		return
 
-	for p in path_rows.size():
+	for p in path_count:
 		var row: Dictionary = path_rows[p]
 		var info: Dictionary = battle.upgrade_info(u, p)
 		UI.set_text(row["label"], String(info.get("name", "")).to_upper())

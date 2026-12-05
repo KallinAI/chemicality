@@ -392,6 +392,10 @@ func _draw_enemy(b, e) -> void:
 		draw_arc(p, r + 2.0, 0, TAU, 16, Color(0.75, 0.8, 0.9, 0.35 + 0.1 * e.armor), 1.0)
 	if not e.dots.is_empty():
 		draw_circle(p + Vector2(r, -r), 1.5, Color("#8fdc5a"))
+	if not e.tracer.is_empty():
+		var site: Vector2 = p + Vector2(0, -r - 4)
+		draw_arc(site, 4.0, 0, TAU, 16, Color("#f6ffa6"), 1.0)
+		draw_circle(site, 1.0, Color("#f6ffa6"))
 	if not e.residue.is_empty():
 		var k := 0
 		for cls in e.residue:

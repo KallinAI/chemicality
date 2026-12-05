@@ -2,9 +2,21 @@
 
 Created with the built-in `image_gen` tool, then copied into this directory. No API key, CLI fallback, or image-processing script was used. The PNGs keep the generated alpha channel; Godot selects regions without rewriting the source image.
 
+## Periodic-table expansion
+
+The [painted expansion atlases](painted/) contain 230 sprites for the 89 expansion builds.
+Together with the original 128 forms, the game has 358 painted forms. The expansion adds four
+painted stages for each evolving build and one for each Rare and Legendary build. Its sprites
+use the same Godot mesh and attack timing as the rest of the game, with per-form orientation
+and foot alignment in each creature file.
+
+The [atlas manifest and exact prompts](painted/prompts.json) identify the subjects, layout, and
+style references. The art was generated with the built-in ImageGen tool. The final atlases
+register each transparent cutout in a 224-pixel cell with a clear gutter. Each cell keeps a transparent background and the source sprite’s painted edges.
+
 ## Evolution sheets and runtime animation
 
-The game now uses 128 forms: four per species at levels 1, 25, 50 and 75. The fifth column in the original reference sheets is retained but unused. Each evolution sheet is 1402 × 1122, with **five columns and four rows**. Each row is one species and each column is one level tier. Indices advance left to right, then top to bottom (0–19). The creature data records the selected atlas, grid, slot, size and foot position.
+The original roster uses 128 forms: four per species at levels 1, 25, 50 and 75. The fifth column in the original reference sheets is retained but unused. Each evolution sheet is 1402 × 1122, with **five columns and four rows**. Each row is one species and each column is one level tier. Indices advance left to right, then top to bottom (0–19). The creature data records the selected atlas, grid, slot, size and foot position.
 
 | Shipped atlas | Species rows |
 | --- | --- |
@@ -19,7 +31,7 @@ The game now uses 128 forms: four per species at levels 1, 25, 50 and 75. The fi
 
 Source variants remain as versioned files. Wide gutters prevent neighboring sprites from appearing during motion; shipped cell boundaries have maximum alpha 2/255. Foot placement was analyzed from PNG alpha and stored as metadata without rewriting images.
 
-All 32 creatures now use 8 × 4 drawn attack sheets and `creature_animation.gd`; see [the animation notes and exact prompts](attacks/README.md). The earlier `creature_motion.gd` mesh remains a fallback for new creatures without animation artwork. `creature_fx.gd` draws 32 signatures, from magnetic scales to spore trails and woven beams. These vectors are native Godot artwork. `evolution.gd` derives the current form from saved or live level. Combat animation follows simulation time, including pause and speed controls.
+The original 32 builds use 8 × 4 drawn attack sheets and `creature_animation.gd`; see [the animation notes and exact prompts](attacks/README.md). The earlier `creature_motion.gd` mesh remains a fallback for new creatures without animation artwork. `creature_fx.gd` draws 32 signatures, from magnetic scales to spore trails and woven beams. These vectors are native Godot artwork. `evolution.gd` derives the current form from saved or live level. Combat animation follows simulation time, including pause and speed controls.
 
 ## Original species artwork
 

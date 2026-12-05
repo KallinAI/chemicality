@@ -64,9 +64,10 @@ func _build() -> void:
 		var nm := UI.label(String(m["name"]), 9, col.lightened(0.2))
 		nm.clip_text = compact
 		add_child(UI.place(nm, hx[0], y + (2 if compact else 0), 62 if compact else 140, 12))
-		var form := "%s %s" % [Game.form_name(String(m.get("model", m["element"])), int(m["level"])), Game.type_name(m["type"])]
+		var cd := Game.model(String(m["model"]))
+		var form := "%s %s" % [Evolution.form_name(cd, int(m["level"])), Game.type_name(m["type"])]
 		if compact:
-			var fl := UI.label(Game.form_name(String(m.get("model", m["element"])), int(m["level"])), 7, UI.DIM)
+			var fl := UI.label(Evolution.form_name(cd, int(m["level"])), 7, UI.DIM)
 			fl.clip_text = true
 			add_child(UI.place(fl, hx[0] + 64, y + 4, 60, 10))
 		else:
@@ -76,7 +77,7 @@ func _build() -> void:
 		if int(r["levels_gained"]) > 0:
 			lv = "Lv %d -> %d  UP!" % [int(r["level_before"]), int(m["level"])]
 			lcol = UI.WARN
-			if Evolution.tier(int(r["level_before"])) < Evolution.tier(int(m["level"])):
+			if Evolution.tier(cd, int(r["level_before"])) < Evolution.tier(cd, int(m["level"])):
 				lv = "Lv %d -> %d EVOLVED" % [int(r["level_before"]), int(m["level"])]
 		add_child(UI.place(UI.label(lv, 9, lcol), hx[1], y + 3, 100, 12))
 		var xp_txt := "+%d" % roundi(float(r["xp"]))
