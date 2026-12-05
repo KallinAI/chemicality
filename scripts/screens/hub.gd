@@ -18,6 +18,7 @@ var progress_buttons := {}
 var journal_button: Button
 var guide_button: Button
 var mission_button: Button
+var scavenge_button: Button
 var next_stage: Dictionary
 var discovery_stage: Dictionary
 var find_name: LineEdit
@@ -59,6 +60,10 @@ func _build() -> void:
 	add_child(UI.place(guide_button, 462, 6, 112, 20))
 	add_child(UI.place(UI.button("Menu", func(): main.goto("title"), 8), 580, 6, 48, 20))
 	add_child(UI.place(UI.label("PLANETARY SURVEY", 8, UI.ACCENT), 18, 48, 220, 12))
+	# Scavenge runs: the survivor goes out on foot for reactor cells.
+	scavenge_button = UI.primary(UI.button("SCAVENGE  /  %d CELLS" % Game.cells(), func(): main.goto("scavenge"), 7), UI.CHARGE)
+	scavenge_button.tooltip_text = "Explore %s on foot, in first person, for reactor cells." % Game.region(Game.scavenge_region()).get("name", "the wilds")
+	add_child(UI.place(scavenge_button, 240, 46, 120, 18))
 	var current := Game.current_region()
 	var survey_hint := "Choose a direction. The glowing stage suits your squad."
 	if current != "":
@@ -113,6 +118,7 @@ func _stage_tip(st: Dictionary) -> String:
 	if reward != "":
 		var who := Game.model_name(reward) if Game.has_met(reward) else "Unknown %s creature" % Game.model(reward)["rarity"]
 		tip += "\n%s / %s" % [who, "already in your roster" if Game.owned_count(reward) > 0 else "guaranteed after clearing this stage"]
+	tip += "\nLaunch cost: %d reactor cells (you have %d)." % [Game.stage_cost(st), Game.cells()]
 	if bool(st.get("boss_stage", false)):
 		tip += "\nDefeat the Warden to recover this region's element core."
 	if bool(st.get("mastery", false)):
@@ -138,6 +144,7 @@ func _mission_card() -> void:
 	var sub := "%s / STAGE %d OF %d" % [reg.get("name", "Crash Site"), chain.find(next_stage) + 1, chain.size()]
 	if bool(next_stage.get("finale", false)):
 		sub = "ALL EIGHT CORES RECOVERED"
+	sub += "   /   %d CELLS" % Game.stage_cost(next_stage)
 	add_child(UI.place(UI.label(sub, 7, UI.DIM), 388, 84, 232, 10))
 	var blurb := UI.wrap_label(String(next_stage["blurb"]), 232, 8, UI.TEXT)
 	blurb.max_lines_visible = 2
