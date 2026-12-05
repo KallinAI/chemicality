@@ -64,6 +64,7 @@ func _menu() -> void:
 			add_child(UI.place(UI.button("Play as guest", _intro, 8), 270, y, 100, 18))
 		y += 22
 		add_child(UI.place(UI.button("Settings", func(): main.open_settings(), 8), 270, y, 100, 18))
+		add_child(UI.place(UI.button("Leaderboard", func(): main.open_leaderboard(), 8), 270, y + 22, 100, 18))
 		y = -1
 	elif Game.has_save():
 		add_child(UI.place(UI.primary(UI.button("CONTINUE", func(): main.goto("hub"), 10)), 260, y, 120, 24))
@@ -74,8 +75,10 @@ func _menu() -> void:
 		y += 30
 	if y >= 0:
 		add_child(UI.place(UI.button("Settings", func(): main.open_settings(), 9), 260, y + 24, 120, 20))
+		if cloud != null and cloud.available():
+			add_child(UI.place(UI.button("Leaderboard", func(): main.open_leaderboard(), 9), 260, y + 48, 120, 20))
 	if cloud != null and cloud.account() != "" and not cloud.checking:
-		var who := UI.outlined(UI.label("Signed in as " + cloud.account(), 8, UI.TEXT), 2)
+		var who := UI.outlined(UI.label("Signed in as " + cloud.who(), 8, UI.TEXT), 2)
 		who.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		add_child(UI.place(who, 160, 163, 320, 12))
 	var foot := UI.outlined(UI.label("EIGHT FRONTIERS    /    EIGHT ELEMENTS    /    ONE WAY HOME", 7, UI.TEXT), 2)

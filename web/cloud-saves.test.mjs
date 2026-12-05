@@ -14,7 +14,7 @@ const send = (method, {code, body, origin = "https://vanillak.games"} = {}) => n
 
 function environment(t) {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync(new URL("./migrations/0002_cloud_saves.sql", import.meta.url), "utf8"));
+  for (const file of ["0002_cloud_saves.sql", "0003_accounts.sql", "0004_leaderboard.sql"]) db.exec(readFileSync(new URL("./migrations/" + file, import.meta.url), "utf8"));
   t.after(() => db.close());
   return {db, RUN_LOGS: {prepare(sql) {
     return {bind(...args) {return {

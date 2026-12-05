@@ -501,6 +501,11 @@ func _normalize() -> void:
 		save["route"] = _legacy_route()
 	if not save.has("met"):
 		save["met"] = {}
+	# Best reactor health left after each won stage, in percent; the leaderboard score rewards it.
+	var best: Dictionary = save.get("best", {})
+	for id in best:
+		best[id] = int(best[id])
+	save["best"] = best
 	# Removed creature files must not leave an unusable reveal blocking the map.
 	save["finds"] = (save.get("finds", []) as Array).filter(func(f): return models.has(String(f.get("model", ""))))
 	for find in save["finds"]:
@@ -664,6 +669,7 @@ func new_game(starter_names: Array, picks: Array = []) -> void:
 		"mastery": {},
 		"route": [],
 		"met": {},
+		"best": {},
 		"finds": [],
 		"log": [],
 	}
@@ -925,6 +931,9 @@ func apply_results(sum: Dictionary) -> Dictionary:
 			save["route"] = save.get("route", []) + [rid]
 		if rid != "" and region_complete(rid):
 			add_log("%s is secured (%d/8). Choose the next direction." % [region(rid)["name"], regions_completed()])
+	if victory:
+		var health := clampi(roundi(100.0 * float(sum["core_hp"]) / maxf(1.0, float(sum["core_max"]))), 0, 100)
+		save["best"][stage["id"]] = maxi(int(save["best"].get(stage["id"], 0)), health)
 	var core := ""
 	if victory and stage.get("boss_stage", false) and not has_core(stage_type(stage)):
 		core = stage_type(stage)

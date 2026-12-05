@@ -13,3 +13,7 @@ export function isRunUpload(pathname) {
 export function isCloudSave(pathname) {
   return pathname === "/api/chemicality/save";
 }
+
+export function isLeaderboard(pathname) {
+  return pathname === "/api/chemicality/leaderboard";
+}

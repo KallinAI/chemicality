@@ -213,6 +213,44 @@ export function createCloudSaveClient({storage = null, fetch: send = globalThis.
       }
     },
 
+    // The signed-in player's public username ("" until they pick one).
+    async profile() {
+      if (!state.account) return {result: "off"};
+      try {
+        const response = await send("/api/auth/me", {headers: {Authorization: "Bearer " + state.code}, credentials: "omit", signal: AbortSignal.timeout(10000)});
+        if (response.status === 401) { forget("signed-out"); return {result: "signed-out"}; }
+        if (!response.ok) throw new Error("Unavailable");
+        return {result: "ok", username: (await response.json()).username};
+      } catch {
+        return {result: "offline"};
+      }
+    },
+
+    async setUsername(username) {
+      try {
+        const response = await send("/api/auth/username", {method: "POST", headers: {Authorization: "Bearer " + state.code, "Content-Type": "application/json"},
+          body: JSON.stringify({username}), credentials: "omit", signal: AbortSignal.timeout(10000)});
+        if (response.status === 401) { forget("signed-out"); return {result: "signed-out"}; }
+        const data = await response.json().catch(() => ({}));
+        if (response.ok) return {result: "ok", username: data.username};
+        return {result: response.status === 409 ? "taken" : response.status === 400 ? data.error : "offline"};
+      } catch {
+        return {result: "offline"};
+      }
+    },
+
+    // Top players, plus this player's own rank when signed in, as JSON text for the game to read.
+    async leaderboard() {
+      try {
+        const headers = state.account ? {Authorization: "Bearer " + state.code} : {};
+        const response = await send("/api/chemicality/leaderboard", {headers, credentials: "omit", signal: AbortSignal.timeout(10000)});
+        if (!response.ok) throw new Error("Unavailable");
+        return {result: "ok", text: await response.text()};
+      } catch {
+        return {result: "offline", text: ""};
+      }
+    },
+
     push(save, delay = 3000) {
       if (!state.code) return;
       latest = save;

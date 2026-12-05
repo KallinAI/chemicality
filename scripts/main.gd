@@ -33,6 +33,10 @@ var cloud_summary: Label
 var cloud_layer: CanvasLayer
 var confirm_link := false
 var conflict_layer: CanvasLayer
+var name_layer: CanvasLayer
+var name_required := false
+var board_layer: CanvasLayer
+var board_box: Control
 var paste_callback: JavaScriptObject
 
 
@@ -44,6 +48,7 @@ func _ready() -> void:
 	add_child(cloud)
 	cloud.changed.connect(_refresh_cloud_box)
 	cloud.conflict.connect(_show_conflict)
+	cloud.needs_username.connect(func(): open_username(true))
 	_listen_for_paste()
 	var args := OS.get_cmdline_user_args()
 	if "--autotest" in args:
@@ -249,7 +254,7 @@ func _refresh_cloud_box() -> void:
 		if OS.has_feature("web") and not cloud.available():
 			summary = "Cloud saves are unavailable in this session. Your game is still saved in this browser."
 		elif cloud.account() != "":
-			summary = "Signed in as %s. %s" % [cloud.account(), _cloud_note()]
+			summary = "Signed in as %s. %s" % [cloud.who(), _cloud_note()]
 		elif cloud.code() != "":
 			summary = "Linked with sync code %s. %s" % [cloud.code(), _cloud_note()]
 		elif cloud.available():
@@ -263,9 +268,10 @@ func _refresh_cloud_box() -> void:
 	if not cloud.available():
 		return
 	if cloud.account() != "":
-		cloud_box.add_child(UI.place(UI.label("Signed in as " + cloud.account(), 10, UI.TEXT), 0, 0, 330, 14))
+		cloud_box.add_child(UI.place(UI.label("Signed in as " + cloud.who(), 10, UI.TEXT), 0, 0, 330, 14))
 		cloud_box.add_child(UI.place(UI.wrap_label(_cloud_note() + " Sign in with the same email on any browser to play this save.", 330, 8, UI.DIM), 0, 18, 330, 30))
 		cloud_box.add_child(UI.place(UI.button("Sign out", _sign_out, 9), 0, 54, 100, 20))
+		cloud_box.add_child(UI.place(UI.button("Change username", func(): open_username(false), 9), 106, 54, 120, 20))
 		return
 	cloud_box.add_child(UI.place(UI.wrap_label("Sign in to keep your save in the cloud and play it in any browser.", 330, 8, UI.DIM), 0, 0, 330, 14))
 	cloud_box.add_child(UI.place(UI.primary(UI.button("Sign in with Google", cloud.sign_in_google, 9)), 0, 18, 160, 22))
@@ -344,6 +350,142 @@ func _show_conflict(cloud_text: String) -> void:
 	box.add_child(UI.place(UI.button("Keep this browser's", choose.bind("local"), 9), 338, 230, 140, 24))
 
 
+## Signed-in players need a public username for the leaderboard. Until they have one (`required`),
+## the only way past this is signing out.
+func open_username(required: bool) -> void:
+	if is_instance_valid(name_layer):
+		name_layer.queue_free()
+	name_required = required
+	name_layer = CanvasLayer.new()
+	name_layer.layer = 31
+	add_child(name_layer)
+	var box := Control.new()
+	box.theme = theme
+	box.mouse_filter = Control.MOUSE_FILTER_STOP
+	name_layer.add_child(UI.place(box, 0, 0, 640, 360))
+	box.add_child(UI.place(UI.rect(Color(0.01, 0.025, 0.04, 0.88)), 0, 0, 640, 360))
+	box.add_child(UI.place(UI.panel(), 156, 92, 328, 176))
+	box.add_child(UI.place(UI.label("CHOOSE A USERNAME" if required else "CHANGE USERNAME", 14, UI.TEXT), 172, 104, 296, 20))
+	UI.rule(box, 172, 130, 296, UI.ACCENT)
+	box.add_child(UI.place(UI.wrap_label("Your username is shown on the leaderboard instead of your email. Use 3 to 16 letters, numbers or underscores.", 296, 8, UI.DIM), 172, 138, 296, 30))
+	var edit := LineEdit.new()
+	edit.text = cloud.username
+	edit.placeholder_text = "Username"
+	edit.max_length = 16
+	edit.add_theme_font_size_override("font_size", 10)
+	box.add_child(UI.place(edit, 172, 174, 296, 22))
+	var note := UI.wrap_label("", 296, 8, UI.WARN)
+	box.add_child(UI.place(note, 172, 200, 296, 20))
+	var submit := func(_text := ""):
+		UI.set_text(note, "Saving...")
+		cloud.set_username(edit.text, func(result: String):
+			if result == "ok" or result == "signed-out":
+				close_username()
+			elif is_instance_valid(note):
+				UI.set_text(note, String({"taken": "Someone already has that username.", "invalid": "Use 3 to 16 letters, numbers or underscores.",
+					"blocked": "That username isn't allowed. Pick another."}.get(result, "Couldn't reach the server. Try again in a moment."))))
+	edit.text_submitted.connect(submit)
+	box.add_child(UI.place(UI.primary(UI.button("Save", submit, 9)), 348, 232, 120, 22))
+	if required:
+		box.add_child(UI.place(UI.button("Sign out", func():
+			close_username()
+			cloud.sign_out(), 9), 172, 232, 100, 22))
+	else:
+		box.add_child(UI.place(UI.button("Cancel", close_username, 9), 172, 232, 100, 22))
+	edit.grab_focus()
+
+
+func close_username() -> void:
+	if is_instance_valid(name_layer):
+		name_layer.queue_free()
+	name_layer = null
+
+
+func board_open() -> bool:
+	return is_instance_valid(board_layer)
+
+
+## The top players by score (web/score.mjs works it out from each signed-in player's cloud save).
+func open_leaderboard() -> void:
+	if board_open() or not cloud.available():
+		return
+	board_layer = CanvasLayer.new()
+	board_layer.layer = 22
+	add_child(board_layer)
+	var root := Control.new()
+	root.theme = theme
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	board_layer.add_child(UI.place(root, 0, 0, 640, 360))
+	root.add_child(UI.place(UI.rect(Color(0.01, 0.025, 0.04, 0.82)), 0, 0, 640, 360))
+	root.add_child(UI.place(UI.panel(), 116, 16, 408, 328))
+	root.add_child(UI.place(UI.label("LEADERBOARD", 14, UI.TEXT), 132, 28, 300, 20))
+	UI.rule(root, 132, 54, 376, UI.ACCENT)
+	board_box = Control.new()
+	root.add_child(UI.place(board_box, 132, 60, 376, 244))
+	board_box.add_child(UI.place(UI.label("Loading...", 9, UI.DIM), 0, 4, 376, 14))
+	root.add_child(UI.place(UI.button("Back", close_leaderboard, 9), 426, 312, 82, 22))
+	cloud.leaderboard(_show_board)
+
+
+func close_leaderboard() -> void:
+	if board_open():
+		board_layer.queue_free()
+	board_layer = null
+	board_box = null
+
+
+func _board_row(parent: Control, y: float, row: Dictionary, col: Color) -> void:
+	parent.add_child(UI.place(UI.label("%d" % int(row.get("rank", 0)), 9, col), 0, y, 28, 14))
+	parent.add_child(UI.place(UI.label(String(row.get("name", "")), 9, col), 32, y, 140, 14))
+	var x := 172
+	for key in ["creatures", "stages", "score"]:
+		var cell := UI.label("%d" % int(row.get(key, 0)), 9, col)
+		cell.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		parent.add_child(UI.place(cell, x, y, 60 if key != "score" else 52, 14))
+		x += 60 + 4
+
+
+func _show_board(data: Dictionary) -> void:
+	if not is_instance_valid(board_box):
+		return
+	for c in board_box.get_children():
+		board_box.remove_child(c)
+		c.queue_free()
+	if data.is_empty():
+		board_box.add_child(UI.place(UI.label("Can't reach the leaderboard right now. Try again in a moment.", 9, UI.WARN), 0, 4, 376, 14))
+		return
+	var top: Array = data.get("top", [])
+	var me = data.get("me")
+	_board_row(board_box, 0, {"rank": 0, "name": "PLAYER", "stages": 0, "score": 0}, UI.ACCENT)
+	# The header reuses the row layout; swap its numbers for column names.
+	var header := board_box.get_children()
+	UI.set_text(header[0], "#")
+	UI.set_text(header[2], "CREATURES")
+	UI.set_text(header[3], "STAGES")
+	UI.set_text(header[4], "SCORE")
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	board_box.add_child(UI.place(scroll, 0, 18, 376, 144))
+	var rows := Control.new()
+	rows.custom_minimum_size = Vector2(356, 16 * top.size())
+	scroll.add_child(rows)
+	var mine: String = String(me.get("name", "")) if me is Dictionary else ""
+	for i in top.size():
+		_board_row(rows, i * 16, top[i], UI.ACCENT if String(top[i].get("name", "")) == mine else UI.TEXT)
+	if top.is_empty():
+		rows.add_child(UI.place(UI.label("No one is on the leaderboard yet.", 9, UI.DIM), 32, 0, 330, 14))
+	var y := 174
+	UI.rule(board_box, 0, y, 376)
+	if me is Dictionary:
+		if int(me.get("rank", 0)) > top.size():
+			_board_row(board_box, y + 4, me, UI.ACCENT)
+			y += 16
+		board_box.add_child(UI.place(UI.label("Your score: %d from stages + %d from creatures" % [int(me.get("stagePoints", 0)), int(me.get("squadPoints", 0))], 8, UI.ACCENT), 0, y + 4, 376, 12))
+	elif cloud.account() == "":
+		board_box.add_child(UI.place(UI.label("Sign in to put your name on the leaderboard.", 8, UI.DIM), 0, y + 4, 376, 12))
+	board_box.add_child(UI.place(UI.wrap_label("Stages: deeper stages are worth more, and so are regions taken on later, when their waves are harder. Up to half again for reactor health left. Creatures: each species you own, worth more the rarer it is and the higher its level.", 376, 7, UI.FAINT), 0, y + 18, 376, 32))
+
+
 func close_settings() -> void:
 	if not settings_open():
 		return
@@ -357,7 +499,14 @@ func close_settings() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if cloud_open() and event.is_action_pressed("ui_cancel"):
+	if is_instance_valid(name_layer) and event.is_action_pressed("ui_cancel"):
+		if not name_required:
+			close_username()
+		get_viewport().set_input_as_handled()
+	elif board_open() and event.is_action_pressed("ui_cancel"):
+		close_leaderboard()
+		get_viewport().set_input_as_handled()
+	elif cloud_open() and event.is_action_pressed("ui_cancel"):
 		close_cloud()
 		get_viewport().set_input_as_handled()
 	elif settings_open() and event.is_action_pressed("ui_cancel"):

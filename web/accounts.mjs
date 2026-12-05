@@ -28,20 +28,34 @@ export function normalizeEmail(text) {
   return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
 }
 
+// Public names on the leaderboard: letters, numbers and underscores, and never an email.
+const RESERVED = ["admin", "administrator", "moderator", "vanillak", "chemicality", "support", "system", "guest", "anonymous", "null", "undefined"];
+const BLOCKED = ["fuck", "shit", "cunt", "nigg", "fag", "rape", "nazi", "hitler", "whore", "slut", "bitch", "cock", "pussy", "penis", "vagina", "retard"];
+
+export function checkUsername(text) {
+  const name = String(text ?? "").trim();
+  if (!/^[A-Za-z0-9_]{3,16}$/.test(name)) return {error: "invalid"};
+  const lower = name.toLowerCase();
+  if (RESERVED.includes(lower) || BLOCKED.some(word => lower.includes(word))) return {error: "blocked"};
+  return {name};
+}
+
+const bearer = request => request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+
 export async function sessionAccount(db, token, now) {
   if (!isSessionToken(token)) return null;
-  return db.prepare(`SELECT a.id, a.email, a.save_key FROM sessions s JOIN accounts a ON a.id = s.account_id
+  return db.prepare(`SELECT a.id, a.email, a.save_key, a.username FROM sessions s JOIN accounts a ON a.id = s.account_id
     WHERE s.key = ? AND s.expires_at > ?`).bind(await sha256Hex(token), now).first();
 }
 
 async function startSession(db, email, now) {
   await db.prepare("INSERT INTO accounts (id, email, created_at) VALUES (?, ?, ?) ON CONFLICT(email) DO NOTHING")
     .bind(crypto.randomUUID(), email, now).run();
-  const account = await db.prepare("SELECT id FROM accounts WHERE email = ?").bind(email).first();
+  const account = await db.prepare("SELECT id, username FROM accounts WHERE email = ?").bind(email).first();
   const token = newToken("s_");
   await db.prepare("INSERT INTO sessions (key, account_id, created_at, expires_at) VALUES (?, ?, ?, ?)")
     .bind(await sha256Hex(token), account.id, now, now + SESSION_MS).run();
-  return reply(200, {token, email});
+  return reply(200, {token, email, username: account.username ?? ""});
 }
 
 // Google's signing keys rotate; keep them for an hour and refetch when an unknown key appears.
@@ -94,6 +108,15 @@ export async function handleAuth(request, env, now = Date.now(), send = fetch) {
       response_type: "id_token", scope: "openid email", nonce, prompt: "select_account"}).toString();
     return Response.redirect(google.href, 302);
   }
+  if (url.pathname === "/api/auth/me" && request.method === "GET") {
+    if (!db) return reply(503, {error: "Sign-in unavailable"});
+    try {
+      const account = await sessionAccount(db, bearer(request), now);
+      return account ? reply(200, {email: account.email, username: account.username ?? ""}) : reply(401, {error: "Signed out"});
+    } catch {
+      return reply(503, {error: "Sign-in unavailable"});
+    }
+  }
   if (request.method !== "POST") return reply(405, {error: "Unsupported"}, {Allow: "POST"});
   if (request.headers.get("Origin") !== url.origin) return reply(403, {error: "Origin rejected"});
   if (!db) return reply(503, {error: "Sign-in unavailable"});
@@ -130,8 +153,22 @@ export async function handleAuth(request, env, now = Date.now(), send = fetch) {
           .bind(await sha256Hex(token), now).first();
         return link ? startSession(db, link.email, now) : reply(410, {error: "This link has expired or was already used"});
       }
+      case "/api/auth/username": {
+        const account = await sessionAccount(db, bearer(request), now);
+        if (!account) return reply(401, {error: "Signed out"});
+        const {name, error} = checkUsername(data?.username);
+        if (error) return reply(400, {error});
+        const taken = await db.prepare("SELECT 1 FROM accounts WHERE username = ? COLLATE NOCASE AND id != ?").bind(name, account.id).first();
+        if (taken) return reply(409, {error: "taken"});
+        try {
+          await db.prepare("UPDATE accounts SET username = ? WHERE id = ?").bind(name, account.id).run();
+        } catch {
+          return reply(409, {error: "taken"});  // Lost a race for the same name (unique index).
+        }
+        return reply(200, {username: name});
+      }
       case "/api/auth/signout": {
-        const token = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
+        const token = bearer(request);
         if (isSessionToken(token)) await db.prepare("DELETE FROM sessions WHERE key = ?").bind(await sha256Hex(token)).run();
         return reply(200, {ok: true});
       }

@@ -1,6 +1,7 @@
 // Cloud saves keyed by a sync code. Anyone holding the code can read and replace that save,
 // so codes are long random secrets and only their hashes are stored.
 import {isSessionToken, sessionAccount, sha256Hex} from "./accounts.mjs";
+import {scoreSave, SCORE_VERSION} from "./score.mjs";
 
 export const MAX_SAVE_BYTES = 1024 * 1024;
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
@@ -42,7 +43,7 @@ async function readSave(request) {
   if (typeof save !== "string" || encoder.encode(save).byteLength > MAX_SAVE_BYTES) throw 413;
   const data = JSON.parse(save);
   if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.machines) || !data.machines.length) throw 400;
-  return {save, base: body.base};
+  return {save, base: body.base, ...scoreSave(data)};
 }
 
 export async function handleSave(request, env, now = Date.now()) {
@@ -92,8 +93,8 @@ export async function handleSave(request, env, now = Date.now()) {
   try {
     if (request.method === "POST") {
       const code = newCode();
-      await db.prepare("INSERT INTO saves (key, version, created_at, updated_at, save) VALUES (?, 1, ?, ?, ?)")
-        .bind(await keyFor(code), now, now, body.save).run();
+      await db.prepare("INSERT INTO saves (key, version, created_at, updated_at, save, score, stages, creatures, score_at, score_version) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(await keyFor(code), now, now, body.save, body.score, body.stages, body.creatures, now, SCORE_VERSION).run();
       return reply(201, {code, version: 1});
     }
     if (request.method === "PUT") {
@@ -101,13 +102,15 @@ export async function handleSave(request, env, now = Date.now()) {
       // An account's first upload creates its save.
       if (account && !key && body.base === 0) {
         key = await sha256Hex("chemicality-account-save:" + account.id);
-        await db.prepare("INSERT INTO saves (key, version, created_at, updated_at, save) VALUES (?, 1, ?, ?, ?) ON CONFLICT(key) DO NOTHING")
-          .bind(key, now, now, body.save).run();
+        await db.prepare("INSERT INTO saves (key, version, created_at, updated_at, save, score, stages, creatures, score_at, score_version) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO NOTHING")
+          .bind(key, now, now, body.save, body.score, body.stages, body.creatures, now, SCORE_VERSION).run();
         await db.prepare("UPDATE accounts SET save_key = ? WHERE id = ?").bind(key, account.id).run();
         return reply(200, {version: 1});
       }
-      const result = key ? await db.prepare("UPDATE saves SET save = ?, version = version + 1, updated_at = ? WHERE key = ? AND version = ?")
-        .bind(body.save, now, key, body.base).run() : {meta: {changes: 0}};
+      // score_at only moves when the score changes, so the first to reach a score keeps the higher rank.
+      const result = key ? await db.prepare(`UPDATE saves SET save = ?, version = version + 1, updated_at = ?,
+        score_at = CASE WHEN score IS ? THEN score_at ELSE ? END, score = ?, stages = ?, creatures = ?, score_version = ? WHERE key = ? AND version = ?`)
+        .bind(body.save, now, body.score, now, body.score, body.stages, body.creatures, SCORE_VERSION, key, body.base).run() : {meta: {changes: 0}};
       if (result.meta.changes === 1) return reply(200, {version: body.base + 1});
     }
     const row = key ? await db.prepare("SELECT version, updated_at, save FROM saves WHERE key = ?").bind(key).first() : null;
