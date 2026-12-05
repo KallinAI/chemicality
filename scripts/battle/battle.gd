@@ -16,6 +16,7 @@ signal toast(text: String, color: Color)
 signal ended(victory: bool)
 signal wave_started(number: int)
 signal offer_changed()
+signal reactor_hit(lane: int, damage: int)
 
 const WaveGen = preload("res://scripts/battle/wave_gen.gd")
 const Schema = preload("res://scripts/creature_schema.gd")
@@ -221,7 +222,6 @@ var waves_cleared := 0
 var deploys := 0
 var over := false
 var victory := false
-var core_flash := 0.0
 ## Economy factor: harder stages and wave sets scale every Charge amount, income and costs alike,
 ## so spend-vs-bank decisions feel the same at any difficulty.
 var econ_f := 1.0
@@ -1250,7 +1250,6 @@ func update(dt: float) -> void:
 		return
 	tick += 1
 	time += dt
-	core_flash = maxf(0.0, core_flash - dt)
 	var i := 0
 	while i < pending.size():
 		if float(pending[i]["at"]) <= time:
@@ -1363,8 +1362,10 @@ func _add_field(kind: String, u: Unit, pos: Vector2, radius: float, dps: float, 
 
 func _leak(e: Enemy) -> void:
 	e.alive = false
+	var before := core_hp
 	core_hp = maxi(0, core_hp - e.leak)
-	core_flash = 0.4
+	if core_hp < before:
+		reactor_hit.emit(e.lane, before - core_hp)
 	if e.boss:
 		toast.emit("{skull} The %s reached the reactor!" % String(Game.enemies[e.kind]["name"]), BAD)
 	_log("leak", {"kind": e.kind, "etype": e.etype, "elite": e.elite, "boss": e.boss, "hp_left": roundi(e.hp), "core": core_hp})

@@ -11,12 +11,14 @@ extends RefCounted
 ## Creatures wind up before a melee blow, so stepping back in time dodges it, and some spit slow
 ## globs that can be sidestepped. Shots knock creatures back a little.
 ##
-## The map is flat: positions are Vector2(x, z) in meters. The survivor faces `yaw`, where 0 looks
-## along +x and positive yaw turns toward +z.
+## Movement stays on the canyon floor. Shots use the eye position and the full look direction.
+## Yaw 0 looks along +x and positive yaw turns toward +z.
 
 const Level = preload("res://scripts/scavenge/level.gd")
 ## The beacon's footprint, which nothing walks through (well inside extract_radius).
 const BEACON_RADIUS := 0.75
+const EYE_HEIGHT := 1.15
+const MAX_PITCH := PI * 0.29
 
 var cfg: Dictionary
 var level: Level
@@ -27,6 +29,7 @@ var damage_mult := 1.0
 
 var pos := Vector2.ZERO
 var yaw := 0.0
+var pitch := -0.11
 var hp := 100.0
 var max_hp := 100.0
 var cells := 0
@@ -47,7 +50,7 @@ var pickups: Array = []
 ## Spit globs in flight: {"id", "pos", "vel", "damage"}
 var projectiles: Array = []
 ## What happened this step, for sounds and effects: {"type": "shot"|"hit"|"kill"|"hurt"|"pickup"|
-## "spawn"|"windup"|"spit"|"splat"|"miss", ...}
+## "spawn"|"windup"|"strike"|"spit"|"splat"|"miss", ...}
 var events: Array = []
 
 ## The run's wild creature, or empty: {"model", "pos", "calm" (seconds so far), "calmed", "seen",
@@ -119,6 +122,28 @@ func forward() -> Vector2:
 	return Vector2.from_angle(yaw)
 
 
+func look(turn: float, lift: float) -> void:
+	yaw = wrapf(yaw + turn, -PI, PI)
+	pitch = clampf(pitch + lift, -MAX_PITCH, MAX_PITCH)
+
+
+func eye_position() -> Vector3:
+	return Vector3(pos.x, EYE_HEIGHT, pos.y)
+
+
+func sight_direction() -> Vector3:
+	var f := forward() * cos(pitch)
+	return Vector3(f.x, sin(pitch), f.y)
+
+
+static func hit_height(enemy: Dictionary) -> float:
+	return float(enemy["height"]) * 1.35
+
+
+static func hit_radius(enemy: Dictionary) -> float:
+	return float(enemy["radius"]) + 0.15
+
+
 func exit_pos() -> Vector2:
 	return level.center_of(level.exit)
 
@@ -144,13 +169,13 @@ func _add_pickup(kind: String, at: Vector2, amount: int) -> void:
 	pickups.append({"id": _next_id, "kind": kind, "pos": at, "amount": amount})
 
 
-## One step of play. `move` is (strafe right, forward), each -1..1; `turn` is radians to add to yaw.
-func step(dt: float, move: Vector2, turn := 0.0) -> void:
+## `move` is (strafe right, forward). Look and movement apply before a shot in the same step.
+func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false) -> void:
 	events.clear()
 	if state != "playing":
 		return
 	time += dt
-	yaw = wrapf(yaw + turn, -PI, PI)
+	look(turn, lift)
 	shot_cooldown = maxf(0.0, shot_cooldown - dt)
 	hurt_time = maxf(0.0, hurt_time - dt)
 	if move.length() > 1.0:
@@ -163,6 +188,8 @@ func step(dt: float, move: Vector2, turn := 0.0) -> void:
 	var clear := BEACON_RADIUS + float(cfg["player"]["radius"])
 	if off.length() < clear:
 		pos = exit_pos() + (off.normalized() if off.length() > 0.001 else Vector2.RIGHT) * clear
+	if fire:
+		shoot()
 	_update_enemies(dt)
 	_update_projectiles(dt)
 	_collect()
@@ -193,41 +220,84 @@ func _blocked(p: Vector2, radius: float) -> bool:
 	return false
 
 
-## Fires the weapon straight ahead. Hits the nearest creature in line before a wall.
+## The first visible surface or hostile along the same ray the camera uses.
+func trace_shot() -> Dictionary:
+	var f := forward()
+	var eye := eye_position()
+	var ray := sight_direction()
+	var planar_scale := cos(pitch)
+	var limit := float(cfg["weapon"]["range"])
+	var distance := limit
+	var surface := ""
+	var wall := level.ray_to_wall(pos, f, limit * planar_scale, EYE_HEIGHT, ray.y / planar_scale)
+	if wall < limit * planar_scale:
+		distance = wall / planar_scale
+		surface = "wall"
+	if ray.y < 0.0:
+		var floor_distance := -EYE_HEIGHT / ray.y
+		if floor_distance < distance:
+			distance = floor_distance
+			surface = "floor"
+	var target := {}
+	for enemy in enemies:
+		var hit := _body_entry(enemy, f, planar_scale, ray.y)
+		if hit < distance:
+			distance = hit
+			target = enemy
+	if not target.is_empty():
+		surface = "creature"
+	return {"at": eye + ray * distance, "surface": surface, "target": target}
+
+
+## Intersect the enemy's upright body cylinder. Choose the first surface, including when
+## a wide creature is in front of the center of a narrower one.
+func _body_entry(enemy: Dictionary, forward_dir: Vector2, planar_scale: float, rise: float) -> float:
+	var delta: Vector2 = enemy["pos"] - pos
+	var side := delta.cross(forward_dir)
+	var radius := hit_radius(enemy)
+	var disc := radius * radius - side * side
+	if disc < 0.0:
+		return INF
+	var along := delta.dot(forward_dir)
+	var reach := sqrt(disc)
+	var entry := maxf(0.0, (along - reach) / planar_scale)
+	var exit := (along + reach) / planar_scale
+	var height := hit_height(enemy)
+	if is_zero_approx(rise):
+		if EYE_HEIGHT > height:
+			return INF
+	else:
+		var floor_hit := -EYE_HEIGHT / rise
+		var crest_hit := (height - EYE_HEIGHT) / rise
+		entry = maxf(entry, minf(floor_hit, crest_hit))
+		exit = minf(exit, maxf(floor_hit, crest_hit))
+	return entry if entry <= exit else INF
+
+
 func shoot() -> bool:
 	if state != "playing" or shot_cooldown > 0.0:
 		return false
 	var w: Dictionary = cfg["weapon"]
 	shot_cooldown = float(w["cooldown"])
-	events.append({"type": "shot"})
-	var f := forward()
-	var wall: float = level.ray_to_wall(pos, f, float(w["range"]))
-	var target = null
-	var best := wall
-	for e in enemies:
-		var to: Vector2 = e["pos"] - pos
-		var along := to.dot(f)
-		if along <= 0.0 or along >= best:
-			continue
-		# A little forgiveness around the body, since aim is only left and right.
-		if absf(to.cross(f)) <= float(e["radius"]) + 0.15:
-			best = along
-			target = e
+	var trace := trace_shot()
+	var target: Dictionary = trace["target"]
+	events.append({"type": "shot", "at": trace["at"]})
 	# Gunfire wakes creatures that can see the survivor.
 	for e in enemies:
 		if not e["awake"] and pos.distance_to(e["pos"]) < float(cfg["sight"]) * 0.6 and level.line_of_sight(pos, e["pos"]):
 			e["awake"] = true
-	if target == null:
-		events.append({"type": "miss", "at": pos + f * wall})
+	if target.is_empty():
+		if trace["surface"] != "":
+			events.append({"type": "miss", "at": trace["at"] - sight_direction() * 0.035})
 		return true
 	target["hp"] -= float(w["damage"])
 	target["flash"] = 0.1
 	target["awake"] = true
-	# A hit staggers: the creature is knocked back and its wind-up is spoiled.
+	# A hit staggers the creature and spoils its wind-up.
 	target["stagger"] = float(w.get("stagger", 0.15)) / (2.0 if target["guardian"] else 1.0)
 	target["windup"] = 0.0
-	target["pos"] = _slide(target["pos"], f * float(w.get("knockback", 0.3)) / (target["radius"] / 0.35), target["radius"] * 0.8)
-	events.append({"type": "hit", "id": target["id"], "at": target["pos"]})
+	target["pos"] = _slide(target["pos"], forward() * float(w.get("knockback", 0.3)) / (target["radius"] / 0.35), target["radius"] * 0.8)
+	events.append({"type": "hit", "id": target["id"], "at": trace["at"]})
 	if target["hp"] <= 0.0:
 		_kill(target)
 	return true
@@ -262,6 +332,7 @@ func _update_enemies(dt: float) -> void:
 		if state != "playing":
 			return
 		e["flash"] = maxf(0.0, e["flash"] - dt)
+		e["spit_windup"] = false
 		e["cooldown"] = maxf(0.0, e["cooldown"] - dt)
 		var to: Vector2 = pos - e["pos"]
 		var dist := to.length()
@@ -280,6 +351,7 @@ func _update_enemies(dt: float) -> void:
 			if e["windup"] <= 0.0:
 				e["windup"] = 0.0
 				e["cooldown"] = e["attack_every"]
+				events.append({"type": "strike", "id": e["id"]})
 				if dist <= reach + 0.25:
 					_hurt(e["damage"], e["pos"])
 				else:
@@ -288,14 +360,16 @@ func _update_enemies(dt: float) -> void:
 		if dist <= reach:
 			if e["cooldown"] <= 0.0:
 				e["windup"] = float(cfg.get("windup", 0.3))
-				events.append({"type": "windup", "id": e["id"]})
+				events.append({"type": "windup", "id": e["id"], "kind": e["kind"]})
 			continue
 		var sees: bool = level.line_of_sight(e["pos"], pos)
 		var spit: Dictionary = e["spit"]
 		if not spit.is_empty() and sees:
 			e["spit_timer"] -= dt
 			if dist >= float(spit["range"][0]) and dist <= float(spit["range"][1]):
+				e["spit_windup"] = e["spit_timer"] <= 0.38
 				if e["spit_timer"] <= 0.0:
+					e["spit_windup"] = false
 					e["spit_timer"] = float(spit["every"]) * rng.randf_range(0.85, 1.2)
 					_next_id += 1
 					projectiles.append({"id": _next_id, "pos": e["pos"] + to / dist * (e["radius"] + 0.1),

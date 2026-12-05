@@ -5,6 +5,8 @@ extends RefCounted
 
 var size := 33
 var cell_size := 2.0
+var wall_height := 2.6
+var cliff_phase := 0.0
 var grid := PackedByteArray()
 var rooms: Array[Rect2i] = []
 var start := Vector2i.ZERO
@@ -26,6 +28,8 @@ func _build(cfg: Dictionary, seed_value: int) -> void:
 	rng.seed = seed_value
 	size = int(cfg["map_size"])
 	cell_size = float(cfg["cell_size"])
+	wall_height = float(cfg["wall_height"])
+	cliff_phase = float(posmod(seed_value, 887)) * 0.071
 	grid.resize(size * size)
 	grid.fill(0)
 	var lo := int(cfg["room_min"])
@@ -118,6 +122,24 @@ func center_of(c: Vector2i) -> Vector2:
 	return (Vector2(c) + Vector2(0.5, 0.5)) * cell_size
 
 
+## The canyon rim is shared by the wall mesh and the first-person shot trace.
+func rim_height(vertex: Vector2i) -> float:
+	var broad := sin(vertex.x * 0.61 + cliff_phase) * cos(vertex.y * 0.44 - cliff_phase)
+	var rough := sin(vertex.x * 1.93 + vertex.y * 1.23 + cliff_phase)
+	return wall_height * (1.20 + 0.29 * broad + 0.09 * rough)
+
+
+func wall_top(at: Vector2) -> float:
+	var uv := at / cell_size
+	var corner := Vector2i(roundi(uv.x), roundi(uv.y))
+	# The grid ray lands on either a vertical or horizontal cell boundary.
+	if absf(uv.x - corner.x) <= absf(uv.y - corner.y):
+		var a := Vector2i(corner.x, floori(uv.y))
+		return lerpf(rim_height(a), rim_height(a + Vector2i.DOWN), uv.y - a.y)
+	var a := Vector2i(floori(uv.x), corner.y)
+	return lerpf(rim_height(a), rim_height(a + Vector2i.RIGHT), uv.x - a.x)
+
+
 ## Steps from `from` to every open cell (-1 where unreachable), walking between neighboring cells.
 func distances(from: Vector2i) -> PackedInt32Array:
 	var dist := PackedInt32Array()
@@ -139,8 +161,9 @@ func distances(from: Vector2i) -> PackedInt32Array:
 	return dist
 
 
-## How far a ray from `origin` along `dir` (normalized) travels before it hits a wall, up to `max_dist`.
-func ray_to_wall(origin: Vector2, dir: Vector2, max_dist: float) -> float:
+## Distance to a wall, in ground-plane meters. A pitched shot crosses a low rim only when
+## it is above the exposed face. Movement and sighting use the ground trace by default.
+func ray_to_wall(origin: Vector2, dir: Vector2, max_dist: float, eye_height := -1.0, rise_per_meter := 0.0) -> float:
 	# Grid traversal (DDA) in cell units.
 	var pos := origin / cell_size
 	var c := Vector2i(floori(pos.x), floori(pos.y))
@@ -150,6 +173,7 @@ func ray_to_wall(origin: Vector2, dir: Vector2, max_dist: float) -> float:
 		((c.x + 1 - pos.x) if dir.x >= 0 else (pos.x - c.x)) * delta.x,
 		((c.y + 1 - pos.y) if dir.y >= 0 else (pos.y - c.y)) * delta.y)
 	var limit := max_dist / cell_size
+	var was_open := is_open(c)
 	var t := 0.0
 	while t < limit:
 		if side.x < side.y:
@@ -160,8 +184,17 @@ func ray_to_wall(origin: Vector2, dir: Vector2, max_dist: float) -> float:
 			t = side.y
 			side.y += delta.y
 			c.y += step.y
-		if not is_open(c):
-			return minf(t, limit) * cell_size
+		if t >= limit:
+			break
+		var open := is_open(c)
+		if eye_height < 0.0:
+			if not open:
+				return t * cell_size
+		elif open != was_open:
+			var distance := t * cell_size
+			if eye_height + distance * rise_per_meter <= wall_top(origin + dir * distance):
+				return distance
+		was_open = open
 	return max_dist
 
 

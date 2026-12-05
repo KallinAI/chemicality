@@ -7,12 +7,18 @@ Generated with the built-in image generation tool for the game's illustrated vis
 | title-world-v3.png | Title scenery; darkened menu backdrop |
 | biomes-v3.png | Eight biome fields; shaded world map |
 | machines-v3.png | Eight machine classes and UI portraits |
-| props-v3.png | Crawler, skitter, brute, warden, reactor, survey wreck, crate, obelisk |
+| props-v3.png | Crawler, skitter, brute, warden, original reactor and survey wreck, crate, obelisk |
+| expedition/reactor-v1.png | Battlefield reactor shell with windows and fans registered for live effects |
+| expedition/survey-ship-v1.png | Crash site ship with animated power running to the core sockets |
+| expedition/elemental-cores-v1.png | Eight painted crystals in the same atlas order as the biomes |
+| expedition/trail-*-v1.png | Stone surfaces used along the battlefield lanes |
 | planet.gdshader | World-map shading and biome projection |
 
 Machine/biome order, in a 4 by 2 atlas: Alkali, Alkaline, Transition, Metalloid / Carbon, Halogen, Noble, Radioactive. Prop order matches the table description above. Atlas dimensions are read from the texture, without relying on the requested image size. See scripts/visuals.gd for atlas selection.
 
 ## Generation prompts
+
+The expedition art uses the [built-in ImageGen prompts](expedition/prompts.json). The ship and reactor are cropped to their silhouettes. Godot draws their moving parts and lighting. Each core cell retains transparent padding, and the lane material sheet is split into eight textures for mirrored tiling along the path.
 
 ### title-world-v3.png
 

@@ -6,6 +6,8 @@ const Icons = preload("res://scripts/icons.gd")
 const Visuals = preload("res://scripts/visuals.gd")
 const CreatureFX = preload("res://scripts/creature_fx.gd")
 const Evolution = preload("res://scripts/evolution.gd")
+const ReactorView = preload("res://scripts/battle/reactor_view.gd")
+const BattlefieldTrail = preload("res://scripts/battle/battlefield_trail.gd")
 
 signal cell_clicked(cell: Vector2i)
 signal creature_dropped(unit_id: int, cell: Vector2i)
@@ -20,36 +22,30 @@ var highlighted: Array = []
 var hover_cell := Vector2i(-1, -1)
 var hover_pos := Vector2(-100, -100)
 var font: Font
-var terrain: Array = []
-var terrain_layer: Control
+var trail: BattlefieldTrail
+var reactor := ReactorView.new()
 
 
 func _ready() -> void:
 	font = ThemeDB.fallback_font
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash(String(battle.stage["id"]))
-	for i in 180:
-		var p := Vector2(rng.randf_range(4, 476), rng.randf_range(4, 336))
-		var blocked := false
-		for lane in battle.lanes:
-			var lp: PackedVector2Array = lane["pts"]
-			for k in range(1, lp.size()):
-				if Geometry2D.get_closest_point_to_segment(p, lp[k - 1], lp[k]).distance_to(p) < 20:
-					blocked = true
-		if not blocked:
-			terrain.append({"pos": p, "kind": rng.randi_range(0, 5), "scale": rng.randf_range(0.6, 1.8)})
-	# Retain static ground geometry instead of rebuilding it on every combat frame.
-	terrain_layer = Control.new()
-	terrain_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	terrain_layer.show_behind_parent = true
-	terrain_layer.draw.connect(func():
-		_draw_ground(battle, 0.0)
-		_draw_road(battle, 0.0)
-	)
-	add_child(terrain_layer)
+	trail = BattlefieldTrail.new()
+	trail.size = size
+	trail.battle = battle
+	trail.show_behind_parent = true
+	add_child(trail)
+	reactor.update(0.0, battle.core_hp, battle.core_max)
+	battle.reactor_hit.connect(_reactor_impact)
 
+
+func advance(delta: float) -> void:
+	reactor.update(delta, battle.core_hp, battle.core_max)
+
+
+func _reactor_impact(lane: int, damage: int) -> void:
+	var path: PackedVector2Array = battle.lanes[lane]["pts"]
+	reactor.impact(path[-2].direction_to(path[-1]), damage)
 
 func _gui_input(event: InputEvent) -> void:
 	var mm := event as InputEventMouseMotion
@@ -95,11 +91,10 @@ func _draw() -> void:
 		return
 	var b = battle
 	var t := Time.get_ticks_msec() / 1000.0
-	var region_col := Game.type_color(b.region_type)
 
 	_draw_atmosphere(b, t)
-	_draw_path_arrows(b, t)
-	_draw_core(b, t)
+	trail.draw_entrance_lights(self, reactor.age)
+	reactor.draw(self, b.path[-1], size)
 
 	# The terrain stays open. A stronger grid appears only while choosing a position.
 	_draw_placement_grid(b)
@@ -246,103 +241,11 @@ func _draw_placement_grid(b) -> void:
 			draw_rect(rect, Color(0.96, 0.7, 0.35, 0.35), false)
 
 
-func _draw_ground(b, _t: float) -> void:
-	Visuals.biome(terrain_layer, Rect2(Vector2.ZERO, size), b.region_type, Color(0.72, 0.78, 0.83))
-	# A subtle lighting gradient adds depth without changing the play area.
-	for i in 18:
-		terrain_layer.draw_rect(Rect2(0, i * 20, size.x, 20), Color(0.01, 0.025, 0.05, i * 0.005))
-
-
-## Roads are drawn layer by layer across every lane, so where lanes merge they join into one road
-## instead of one lane's edge stripes crossing the other like an underpass.
-const ROAD_LAYERS := [[27.0, Color(0.02, 0.025, 0.035, 0.65), Color("#172329")], [21.0, Color("#778087"), Color("#778087")],
-	[17.0, Color("#232a30"), Color("#232a30")], [13.0, Color("#3f484c"), Color("#3f484c")]]
-
-
-func _draw_road(b, t: float) -> void:
-	for layer in ROAD_LAYERS:
-		for lane in b.lanes:
-			var path: PackedVector2Array = lane["pts"]
-			terrain_layer.draw_polyline(path, layer[1], layer[0])
-			for p in path:
-				terrain_layer.draw_circle(p, layer[0] / 2.0 - 1.0, layer[2])
-	for lane in b.lanes.size():
-		_draw_lane(b, t, lane)
-
-
-## Distance from p to the nearest lane centerline among the given lane indices.
-func _lane_distance(b, p: Vector2, lanes: Array) -> float:
-	var best := INF
-	for j in lanes:
-		var pts: PackedVector2Array = b.lanes[j]["pts"]
-		for i in range(1, pts.size()):
-			best = minf(best, Geometry2D.get_closest_point_to_segment(p, pts[i - 1], pts[i]).distance_to(p))
-	return best
-
-
-## Lane markings: cross-ticks, edge dashes and the inbound marker. Where a lane merges onto road
-## an earlier lane already marked, it adds nothing, and no edge dash lands on another lane's road.
-func _draw_lane(b, t: float, lane: int) -> void:
-	var earlier := range(lane)
-	var others := range(b.lanes.size()).filter(func(j): return j != lane)
-	var d := 12.0
-	while d < b.lane_len(lane) - 8:
-		var p: Vector2 = b.pos_at(d, lane)
-		var dir: Vector2 = (b.pos_at(d + 1, lane) - p).normalized()
-		var n := dir.orthogonal()
-		if _lane_distance(b, p, earlier) > 10.5:
-			terrain_layer.draw_line(p - n * 6, p + n * 6, Color("#303a3f"))
-			if int(d) % 60 == 12:
-				for side in [-1, 1]:
-					var dash: Vector2 = p + n * side * 10
-					if _lane_distance(b, dash + dir * 2.5, others) > 9.5:
-						terrain_layer.draw_line(dash, dash + dir * 5, Color("#e2bc76"), 1.5)
-		d += 12
-	# Mark the inbound lane at its first visible point.
-	var entry: Vector2 = b.pos_at(28, lane)
-	terrain_layer.draw_arc(entry, 13, -t * 0.3, PI - t * 0.3, 24, Color(0.9, 0.53, 0.31, 0.6))
-	terrain_layer.draw_string(font, entry + Vector2(15, 3), "INBOUND", HORIZONTAL_ALIGNMENT_LEFT, 60, 6, Color("#cb9870"))
-
-
 func _draw_atmosphere(b, t: float) -> void:
 	var col := Game.type_color(b.region_type) if b.region_type != "" else Color("#8cc9ce")
 	for i in 22:
 		var p := Vector2(fposmod(i * 71.3 + t * (2 + i % 3), 480), fposmod(i * 41.7 - t * (1 + i % 2), 340))
 		draw_circle(p, 0.5 if i % 3 else 0.8, Color(col.lightened(0.3), 0.12 + 0.12 * sin(t + i)))
-
-
-func _draw_core(b, t: float) -> void:
-	var core: Vector2 = b.path[b.path.size() - 1]
-	core = Vector2(clampf(core.x, 26, size.x - 26), clampf(core.y, 24, size.y - 42))
-	var frac := float(b.core_hp) / float(b.core_max)
-	var col := Color("#77d9c6").lerp(Color("#ff6b6b"), 1 - frac)
-	draw_circle(core + Vector2(1, 7), 23, Color(0, 0, 0, 0.5))
-	draw_circle(core + Vector2(0, -3), 23 + sin(t * 2), Color(col, 0.08))
-	Visuals.sprite(self, "props-v3.png", 4, Rect2(core + Vector2(-25, -33), Vector2(50, 50)))
-	for i in 20:
-		var a := i * TAU / 20
-		var v := Vector2.from_angle(a)
-		draw_line(core + v * 23, core + v * 25, col if i < ceili(frac * 20) else Color("#30434c"), 1.5)
-	if b.core_flash > 0:
-		draw_circle(core, 26, Color(1, 0.3, 0.3, b.core_flash))
-	_text(core + Vector2(-25, 33), "REACTOR", 50, 6, col, HORIZONTAL_ALIGNMENT_CENTER)
-
-
-func _draw_path_arrows(b, t: float) -> void:
-	# Animated chevrons along the path show which way enemies walk.
-	var spacing := 40.0
-	var offset := fmod(t * 20.0, spacing)
-	for lane in b.lanes.size():
-		var d := offset
-		while d < b.lane_len(lane):
-			var p: Vector2 = b.pos_at(d, lane)
-			var ahead: Vector2 = b.pos_at(d + 1.0, lane)
-			var dir := (ahead - p).normalized()
-			if dir != Vector2.ZERO and _lane_distance(b, p, range(lane)) > 1.0:
-				var n := dir.orthogonal()
-				draw_line(p - dir * 2.0 + n * 3.0, p + dir * 1.0, Color(1, 1, 1, 0.07), 1.0)
-				draw_line(p - dir * 2.0 - n * 3.0, p + dir * 1.0, Color(1, 1, 1, 0.07), 1.0)
-			d += spacing
 
 
 func _draw_unit_body(pos: Vector2, u, alpha: float) -> void:

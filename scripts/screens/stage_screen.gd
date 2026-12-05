@@ -63,6 +63,8 @@ var toast_box: VBoxContainer
 var banner: Label
 var idle_info: Control
 var core_meter: ColorRect
+var core_loss_meter: ColorRect
+var core_meter_trail := 1.0
 
 var draft_root: Control
 var draft_title: RichTextLabel
@@ -118,8 +120,11 @@ func _build() -> void:
 	add_child(UI.place(title, 8, 4, 180, 12))
 	UI.rule(self, 8, 18, 174, scol)
 	UI.rule(self, 196, 18, 64, UI.ACCENT)
+	UI.rule(self, 268, 17, 64, Color("#293c47"))
+	core_loss_meter = UI.rect(Color("#e6a494"))
+	add_child(UI.place(core_loss_meter, 268, 17, 64, 2))
 	core_meter = UI.rect(UI.GOOD)
-	add_child(UI.place(core_meter, 268, 18, 64, 1))
+	add_child(UI.place(core_meter, 268, 17, 64, 2))
 	UI.rule(self, 340, 18, 88, UI.CHARGE)
 	lbl_wave = UI.rich("", 9, UI.TEXT)
 	add_child(UI.place(lbl_wave, 196, 3, 70, 14))
@@ -416,6 +421,10 @@ func _process(delta: float) -> void:
 			accum = 0.0
 	map.selected = selected
 	map.placing = placing
+	var presentation_delta := 0.0 if paused else delta
+	map.advance(presentation_delta)
+	var hp := float(battle.core_hp) / float(battle.core_max)
+	core_meter_trail = maxf(hp, move_toward(core_meter_trail, hp, presentation_delta * 0.66))
 	if is_instance_valid(drag_preview):
 		drag_preview.visible = not Rect2(map.global_position, map.size).has_point(get_global_mouse_position())
 	map.queue_redraw()
@@ -432,10 +441,12 @@ func _apply_replay_actions() -> void:
 
 func _refresh() -> void:
 	UI.set_rich(lbl_wave, "{wave} %d/%d" % [battle.wave_idx, battle.total_waves()])
-	var core_col := UI.GOOD if battle.core_hp > battle.core_max / 2 else (UI.WARN if battle.core_hp > battle.core_max / 4 else UI.BAD)
+	var core_col: Color = map.reactor.status_color().lerp(Color.WHITE, map.reactor.hit_strength() * 0.6)
 	UI.set_rich(lbl_core, "{core} %d/%d" % [battle.core_hp, battle.core_max], core_col)
 	UI.set_rich(lbl_charge, "{bolt} %d" % battle.charge)
+	core_meter.color = core_col
 	core_meter.size.x = 64.0 * float(battle.core_hp) / battle.core_max
+	core_loss_meter.size.x = 64.0 * core_meter_trail
 	for i in speed_buttons.size():
 		speed_buttons[i].set_pressed_no_signal(SPEEDS[i] == speed)
 	pause_button.set_pressed_no_signal(paused)
@@ -828,11 +839,14 @@ func _age_toasts(delta: float) -> void:
 func _on_ended(victory: bool) -> void:
 	finished = true
 	placing = null
-	banner.text = "STAGE CLEAR" if victory else "CORE LOST"
+	banner.text = "STAGE CLEAR" if victory else "REACTOR LOST"
 	if not victory and battle.core_hp > 0:
 		banner.text = "RETREAT"
 	banner.add_theme_color_override("font_color", UI.GOOD if victory else UI.BAD)
 	banner.visible = true
+	if battle.core_hp == 0:
+		banner.modulate.a = 0.0
+		create_tween().tween_property(banner, "modulate:a", 1.0, 0.30).set_delay(0.55)
 	if replay_mode:
 		return
 	if run_log != null:
