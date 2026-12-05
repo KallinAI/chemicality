@@ -730,11 +730,8 @@ func _intro() -> void:
 		var next_region := String(choices[(at + 1) % choices.size()])
 		box.add_child(UI.place(UI.button("<", func(): main.goto("scavenge", {"region": prev_region}), 8), 400, 127, 30, 16))
 		box.add_child(UI.place(UI.button(">", func(): main.goto("scavenge", {"region": next_region}), 8), 438, 127, 30, 16))
-	box.add_child(UI.place(UI.wrap_label("Set out on foot for reactor cells. Creatures drop them and supply crates hold more. Reach the beacon, past its guardian, to keep everything; if you fall or turn back, you keep a quarter.", 296, 8, UI.DIM), 172, 146, 296, 36))
-	var residents := Game.region_residents(region)
-	var met := Game.guide_met_count(residents)
-	var open := (Game.RARITY_ORDER as Array).filter(func(r): return Game.rarity_open(region, String(r)))
-	box.add_child(UI.place(UI.rich("{leaf} Wild creatures here: %d of %d met.  Turning up: %s." % [met, residents.size(), ", ".join(open)], 7, UI.GOOD), 172, 183, 296, 12))
+	box.add_child(UI.place(UI.wrap_label("Find reactor cells in supply crates and by defeating hostiles. Reach the beacon to keep everything. If you fall or turn back, you keep a quarter.", 296, 8, UI.DIM), 172, 146, 296, 36))
+
 	box.add_child(UI.place(UI.wrap_label("WASD move  /  mouse or arrows aim  /  click or Space fire  /  Esc pause. Step back when a creature winds up.", 296, 7, UI.FAINT), 172, 200, 296, 30))
 	box.add_child(UI.place(UI.button("Back", _leave, 9), 172, 242, 100, 22))
 	box.add_child(UI.place(UI.primary(UI.button("SET OUT", _begin, 10), region_col), 348, 240, 120, 24))

@@ -125,17 +125,18 @@ func _species(parent: Control, primary: String, x: float, y: float) -> void:
 		parent.add_child(UI.place(UI.label(Game.creature_traits(md), 6, UI.DIM), x + 8, y + 89, 192, 9))
 	else:
 		parent.add_child(UI.place(UI.wrap_label("Not met yet.", 192, 7, UI.FAINT), x + 8, y + 44, 192, 30))
-	var homes := Game.homes_of(id)
-	if not homes.is_empty():
-		var rid := String(homes[0])
-		var rarity := String(md["rarity"])
-		var text := "{leaf} Lives in %s" % Game.region(rid)["name"]
-		if not Game.rarity_open(rid, rarity):
-			text += " / shows up once %d of its stages are clear" % Game.rarity_gate(rarity)
-		var where := UI.rich(text, 7, col.lightened(0.2) if met else UI.DIM)
-		where.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		where.tooltip_text = "Scavenge in %s to come across it. Rarer creatures turn up as more of the region is cleared." % Game.region(rid)["name"]
-		parent.add_child(UI.place(where, x + 8, y + 104, 192, 24))
+	var rarity := String(md["rarity"])
+	if not Game.is_roaming(rarity):
+		var homes := Game.homes_of(id)
+		if not homes.is_empty():
+			var rid := String(homes[0])
+			var text := "{leaf} Lives in %s" % Game.region(rid)["name"]
+			if Game.region_cleared(rid) < Game.rarity_gate(rarity):
+				text += " / shows up once %d of its stages are clear" % Game.rarity_gate(rarity)
+			var where := UI.rich(text, 7, col.lightened(0.2) if met else UI.DIM)
+			where.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			where.tooltip_text = "Scavenge in %s to come across it." % Game.region(rid)["name"]
+			parent.add_child(UI.place(where, x + 8, y + 104, 192, 24))
 
 
 func _select_build(primary: String, id: String) -> void:

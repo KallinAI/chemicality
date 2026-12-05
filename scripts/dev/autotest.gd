@@ -706,48 +706,44 @@ func _check_starters() -> void:
 	_check(Game.type_mult("halogen", rt) > 1.0 or Game.type_mult("carbon", rt) > 1.0, "the suggested first stage is one the squad counters (Sporefin, Buckyorb, Chalkshell -> %s)" % rec.get("name", "?"))
 
 
-## Creatures are met in the wild: scavenge runs roll a sighting from the region's habitat, rarer
-## ones open up as the region is cleared, and calming one then extracting queues its reveal.
+## Local sightings still follow their region. Rare and Legendary sightings can come from anywhere.
 func _check_discoveries() -> void:
 	Game.new_game(["A", "B", "C"], ["Na", "Fe", "Cl"])
 	_check(Game.pending_find().is_empty() and Game.has_met("Fe") and not Game.has_met("Au"), "starters are met; no discovery is pending at the start")
-	var homes_ok := true
-	var covered := {}
+	var roamers := Game.models.keys().filter(func(id): return Game.is_roaming(String(Game.model(id)["rarity"])))
+	Game.save["dry_runs"] = 10
+	var eligible_everywhere := true
+	var sightings_everywhere := true
 	for reg in Game.regions:
 		var rid := String(reg["id"])
 		var residents := Game.region_residents(rid)
-		homes_ok = homes_ok and residents.size() >= 4 and residents.all(func(id): return Game.model(String(id))["class"] == reg["type"])
-		for id in Game.habitat(rid):
-			covered[id] = true
-	_check(homes_ok and Game.models.keys().all(func(id): return covered.has(id)), "every build of all 118 elements lives in its class's region")
+		var pool := Game.habitat(rid)
+		eligible_everywhere = eligible_everywhere and not residents.is_empty()
+		for id in residents:
+			var creature := Game.model(id)
+			eligible_everywhere = eligible_everywhere and creature["class"] == reg["type"] and not roamers.has(id)
+		for id in roamers:
+			eligible_everywhere = eligible_everywhere and pool.has(id)
+		var rare := false
+		var legendary := false
+		for seed_value in 400:
+			var id := Game.roll_sighting(rid, seed_value)
+			var creature := Game.model(id)
+			var rarity := String(creature["rarity"])
+			rare = rare or (rarity == "rare" and creature["class"] != reg["type"])
+			legendary = legendary or (rarity == "legendary" and creature["class"] != reg["type"])
+			sightings_everywhere = sightings_everywhere and Game.owned_count(id) == 0 and (
+				Game.is_roaming(rarity) or (rarity == "common" and creature["class"] == reg["type"]))
+		sightings_everywhere = sightings_everywhere and rare and legendary
+	_check(eligible_everywhere and not roamers.is_empty(), "every Rare and Legendary build is eligible in every region and excluded from local guide counts")
+	_check(sightings_everywhere, "fresh regions roll local Commons and roaming Rares and Legendaries, excluding owned builds")
+	_check(Game.roll_sighting("nw", 5) == Game.roll_sighting("nw", 5) and Game.roll_sighting("nw", 5) != "", "a run's wild creature is the same for the same seed")
 	var res := _win("nw1")
 	_check((res["discovery"] as Dictionary).is_empty() and Game.pending_find().is_empty(), "clearing a stage no longer hands out a creature")
-
-	# Sightings: deterministic per seed, open rarities only, never an owned build, unmet species favored.
-	Game.new_game(["A", "B", "C"], ["Na", "Fe", "Cl"])
-	Game.save["dry_runs"] = 10
-	_check(Game.roll_sighting("nw", 5) == Game.roll_sighting("nw", 5) and Game.roll_sighting("nw", 5) != "", "a run's wild creature is the same for the same seed")
-	var rarities := {}
-	var fe_seen := false
-	var counts := {}
-	for seed_value in 400:
-		var id := Game.roll_sighting("nw", seed_value)
-		rarities[String(Game.model(id)["rarity"])] = true
-		fe_seen = fe_seen or id == "Fe"
-		counts[id] = int(counts.get(id, 0)) + 1
-	_check(rarities.keys() == ["common"] and not fe_seen, "a fresh region only shows commons, and never one already owned (%s)" % str(rarities.keys()))
-	for id in ["nw1", "nw1b"]:
-		_win(id)
-	rarities.clear()
-	for seed_value in 400:
-		rarities[String(Game.model(Game.roll_sighting("nw", seed_value))["rarity"])] = true
-	_check(rarities.has("uncommon") and not rarities.has("rare"), "uncommon creatures turn up after two stages there, rares not yet")
-	for id in ["nw2", "nw2b", "nw3", "nw3b"]:
-		_win(id)
-	rarities.clear()
-	for seed_value in 2000:
-		rarities[String(Game.model(Game.roll_sighting("nw", seed_value))["rarity"])] = true
-	_check(rarities.has("rare") and rarities.has("legendary"), "a secured region shows every rarity (%s)" % str(rarities.keys()))
+	_win("nw1b")
+	var uncommon := Game.habitat("nw").filter(func(id): return Game.model(id)["rarity"] == "uncommon")
+	_check(not uncommon.is_empty() and uncommon.all(func(id): return Game.model(id)["class"] == "transition"),
+		"two cleared stages still unlock local Uncommon builds")
 	Game.save["dry_runs"] = 0
 	var hits := 0
 	for seed_value in 400:

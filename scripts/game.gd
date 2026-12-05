@@ -935,8 +935,8 @@ func bank_scavenge(result: Dictionary, rid := "") -> int:
 
 # --- Discoveries: wild creatures met while scavenging ---------------------------
 # Each region is home to every species of its class (habitat). A scavenge run may hold one of them
-# (roll_sighting); calming it and extracting queues its reveal at camp. Stages no longer hand out
-# creatures, though old saves keep the rewards their past victories earned (_queue_stage_find).
+# (roll_sighting); calming it and extracting queues its reveal at camp. Rare and Legendary
+# creatures roam across all regions. Old saves keep the stage rewards they already earned.
 
 ## Regions open for scavenging: any with a cleared stage, plus the suggested one.
 func scavenge_regions() -> Array:
@@ -948,10 +948,8 @@ func scavenge_regions() -> Array:
 	return out
 
 
-## The wild creature a run in `rid` holds, or "". The run has `chance` of one, plus `pity_step` for
-## each run since the last creature came home. It is a build from the region's habitat whose rarity
-## has opened there, not already owned or waiting at camp, picked by rarity weight with species not
-## met yet favored (data/scavenge.json "discovery"). The same seed always gives the same answer.
+## Roll a sighting, then a rarity and eligible build. Picking a rarity first keeps the size of
+## the roaming pool from making Rare and Legendary sightings more common than intended.
 func roll_sighting(rid: String, seed_value: int) -> String:
 	var d: Dictionary = scavenge["discovery"]
 	var r := RandomNumberGenerator.new()
@@ -959,24 +957,27 @@ func roll_sighting(rid: String, seed_value: int) -> String:
 	if r.randf() >= float(d["chance"]) + float(d["pity_step"]) * int(save.get("dry_runs", 0)):
 		return ""
 	var waiting: Array = (save.get("finds", []) as Array).map(func(f): return String(f["model"]))
-	var pool := []
-	var total := 0.0
+	var pools := {}
 	for id in habitat(rid):
 		var rarity := String(model(id)["rarity"])
-		if not rarity_open(rid, rarity) or owned_count(id) > 0 or waiting.has(id):
-			continue
-		var w := float((d["weights"] as Dictionary).get(rarity, 0.0)) * (float(d["unmet_bonus"]) if not has_met(id) else 1.0)
-		if w > 0.0:
-			pool.append([id, w])
-			total += w
-	if pool.is_empty():
+		if owned_count(id) == 0 and not waiting.has(id):
+			if not pools.has(rarity):
+				pools[rarity] = []
+			pools[rarity].append(id)
+	var choices := []
+	var weights := PackedFloat32Array()
+	for rarity in RARITY_ORDER:
+		var weight := float(d["weights"].get(rarity, 0.0))
+		if pools.has(rarity) and weight > 0.0:
+			choices.append(rarity)
+			weights.append(weight)
+	if choices.is_empty():
 		return ""
-	var roll := r.randf() * total
-	for entry in pool:
-		roll -= float(entry[1])
-		if roll <= 0.0:
-			return String(entry[0])
-	return String(pool[-1][0])
+	var candidates: Array = pools[choices[r.rand_weighted(weights)]]
+	var build_weights := PackedFloat32Array()
+	for id in candidates:
+		build_weights.append(1.0 if has_met(id) else float(d["unmet_bonus"]))
+	return String(candidates[r.rand_weighted(build_weights)])
 
 
 ## Queues a creature's reveal at camp (befriend / let_go decide), marking its species as met.
@@ -999,29 +1000,35 @@ func stage_creature(stage: Dictionary) -> String:
 func discovery_stages(model_id: String) -> Array:
 	return stages.filter(func(st): return stage_creature(st) == model_id)
 
-## Species that live in a region: every species of its class, common first.
+## Regional species for the local guide counts. Roaming creatures count in the full guide.
 func region_residents(rid: String) -> Array:
-	return guide_species(String(region(rid).get("type", "")))
+	return guide_species(String(region(rid).get("type", ""))).filter(func(id): return not is_roaming(String(model(id)["rarity"])))
 
 
-## Every build that can turn up in a region (alternate builds count separately).
+func is_roaming(rarity: String) -> bool:
+	return rarity == "rare" or rarity == "legendary"
+
+
+## Eligible builds for a run, before filtering out owned and pending companions.
 func habitat(rid: String) -> Array:
 	var cls := String(region(rid).get("type", ""))
-	return models_of_class(cls) if cls != "" else []
+	if cls == "":
+		return []
+	var cleared := region_cleared(rid)
+	var eligible := models.keys().filter(func(id):
+		var creature: Dictionary = models[id]
+		var rarity := String(creature["rarity"])
+		return is_roaming(rarity) or (creature["class"] == cls and cleared >= rarity_gate(rarity)))
+	eligible.sort()
+	return eligible
 
 
-## Whether a rarity turns up in a region yet: deeper finds wait until more of its stages are cleared
-## (data/scavenge.json "discovery" "open_after").
-func rarity_open(rid: String, rarity: String) -> bool:
-	return region_cleared(rid) >= int(scavenge["discovery"]["open_after"].get(rarity, 99))
-
-
-## Stages a region needs cleared before a rarity turns up there.
+## Stages a region needs to unlock one of its local rarities.
 func rarity_gate(rarity: String) -> int:
 	return int(scavenge["discovery"]["open_after"].get(rarity, 99))
 
 
-## The regions a creature lives in: the one of its class.
+## Region associated with the build's class, also used if an old find has no region.
 func homes_of(model_id: String) -> Array:
 	var cls := String(model(model_id).get("class", ""))
 	return regions.filter(func(r): return String(r["type"]) == cls).map(func(r): return String(r["id"]))

@@ -130,9 +130,7 @@
   "discovery": {
     "open_after": {
       "common": 0,
-      "uncommon": 2,
-      "rare": 4,
-      "legendary": 6
+      "uncommon": 2
     },
     "weights": {
       "common": 60,
