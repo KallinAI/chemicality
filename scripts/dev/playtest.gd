@@ -458,7 +458,7 @@ func _run() -> void:
 		if not r["match"]:
 			print("      expected %s\n      replayed %s" % [JSON.stringify(r["expected"]), JSON.stringify(r["actual"])])
 
-	print("\nPLAYTEST: %d passed, %d failed. Screenshots in %s" % [passes, fails, out_dir])
+	print("\nPLAYTEST: %d passed, %d failed.%s" % [passes, fails, "" if headless() else " Screenshots in " + out_dir])
 	print("PLAYTEST LOG: " + log_path)
 	get_tree().quit(1 if fails > 0 else 0)
 
@@ -572,7 +572,24 @@ func drag_start(from: Vector2, to: Vector2) -> void:
 		await frames(2)
 
 
+func headless() -> bool:
+	return DisplayServer.get_name() == "headless"
+
+
 func drag_end(at: Vector2) -> void:
+	# Without a window the mouse never moves (warp_mouse does nothing), and Godot picks the drop
+	# target from where it thinks the mouse is. Deliver the drop to the control under `at`, as
+	# Godot would in a window, then release to end the drag.
+	if headless() and get_viewport().gui_is_dragging():
+		var data = get_viewport().gui_get_drag_data()
+		var target := _control_at(main, at)
+		# Controls without drop handling pass it up to their parents.
+		while target != null and not target.has_method("_can_drop_data"):
+			target = target.get_parent() as Control
+		if target != null:
+			var local := target.get_global_transform_with_canvas().affine_inverse() * at
+			if target._can_drop_data(local, data):
+				target._drop_data(local, data)
 	var up := InputEventMouseButton.new()
 	up.button_index = MOUSE_BUTTON_LEFT
 	up.position = at
@@ -580,6 +597,20 @@ func drag_end(at: Vector2) -> void:
 	up.pressed = false
 	get_viewport().push_input(up, true)
 	await frames(3)
+
+
+## The topmost visible control under `pos` that accepts the mouse, like Godot's own drop lookup.
+func _control_at(node: Node, pos: Vector2) -> Control:
+	for i in range(node.get_child_count() - 1, -1, -1):
+		var child := node.get_child(i)
+		if child is CanvasItem and not child.visible:
+			continue
+		var found := _control_at(child, pos)
+		if found != null:
+			return found
+	if node is Control and node.mouse_filter != Control.MOUSE_FILTER_IGNORE and node.get_global_rect().has_point(pos):
+		return node
+	return null
 
 
 func click(pos: Vector2) -> void:
@@ -611,6 +642,8 @@ func key(code: int) -> void:
 
 
 func shot(label: String) -> void:
+	if headless():
+		return
 	# macOS can skip normal draws when the test window is occluded.
 	await get_tree().process_frame
 	RenderingServer.force_draw()

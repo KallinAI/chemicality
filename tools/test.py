@@ -7,7 +7,8 @@
   python3 tools/test.py balance --stage=n2 --runs=8 --squad=Na:6,Cu:5,Cl:6
   python3 tools/test.py balance --ring=2 --tier=3 --squad=...   # one process per stage, in parallel
                                                      # (--tier=N picks the region wave set; default 0)
-  python3 tools/test.py all              # everything, including the campaign and the windowed UI playtest
+  python3 tools/test.py all              # everything, including the campaign and the UI playtest
+  python3 tools/test.py ui --window      # the UI playtest in a real game window, with screenshots
 
 Suites
   unit      creature data validation, every attack building block, upgrades, draft timing,
@@ -15,10 +16,12 @@ Suites
   creatures every creature x both capstones + its active, in a short fight (~3s)
   balance   the bot plays full stages; one Godot process per stage, run in parallel
   campaign  the bot plays the campaign one region at a time, recruiting its stage rewards (~2 min)
-  ui        windowed click-through playtest with screenshots (opens a game window, ~40s)
+  ui        click-through playtest of the real screens (~40s). Runs without a window, so the
+            computer stays usable; --window opens one, also tests Godot's own drag-and-drop
+            and saves screenshots
 
 The bare (automatic) run stays fast: balance becomes a 1-run spot check of ring 1, and the
-campaign and the windowed UI playtest only run when named (it tells you when UI files changed).
+campaign and the UI playtest only run when named (it tells you when UI files changed).
 Any "SCRIPT ERROR" or "ERROR:" line fails a run. After a passing run, file timestamps are saved
 in .godot/test_stamp.json so the next bare run only covers new changes.
 """
@@ -211,11 +214,14 @@ def suite_campaign(passthru):
     return r
 
 
-def suite_ui(verbose):
+def suite_ui(verbose, window=False):
     shots = "/tmp/towers_shots"
-    say(f"ui: opening a game window for the click-through playtest (screenshots in {shots})")
+    if window:
+        say(f"ui: opening a game window for the click-through playtest (screenshots in {shots})")
+    else:
+        say("ui: click-through playtest without a window (--window to watch it and save screenshots)")
     t0 = time.time()
-    p = subprocess.Popen([GODOT, "--path", ROOT, "--fixed-fps", "30", "--", "--playtest=" + shots],
+    p = subprocess.Popen([GODOT] + ([] if window else ["--headless"]) + ["--path", ROOT, "--fixed-fps", "30", "--", "--playtest=" + shots],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
     timer, timed_out = watch(p, "ui", LIMITS["ui"])
     errors, passes, fails = [], 0, 0
@@ -282,7 +288,7 @@ def main():
             passthru += ["--runs=1"]
             say("balance: quick spot check (ring 1, 1 run each). Name the suite for a full pass.")
         if ui_changed:
-            say("UI files changed (%s%s): run 'python3 tools/test.py ui' to check them in a window."
+            say("UI files changed (%s%s): run 'python3 tools/test.py ui' to check them."
                 % (", ".join(ui_changed[:4]), " ..." if len(ui_changed) > 4 else ""))
     elif names == ["all"]:
         names = ORDER[:]
@@ -296,7 +302,7 @@ def main():
     if "campaign" in names:
         results.append(suite_campaign(passthru))
     if "ui" in names:
-        results.append(suite_ui(verbose))
+        results.append(suite_ui(verbose, "--window" in args))
 
     ok = all(r["ok"] for r in results)
     say(f"{'ALL PASSED' if ok else 'FAILURES'}: " + ", ".join(f"{r['label']} {r['secs']:.1f}s" for r in results))
