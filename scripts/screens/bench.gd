@@ -34,12 +34,14 @@ func _rebuild() -> void:
 	# Header
 	add_child(UI.place(UI.rect(UI.PANEL_DARK), 0, 0, 640, 20))
 	add_child(UI.place(UI.label("%s  -  %s" % [stage["name"], Game.stage_place(stage)], 9, rcol), 8, 3, 400, 14))
-	add_child(UI.place(UI.label("PREPARE / DEPLOY", 8, UI.ACCENT), 520, 4, 116, 12))
-	var reward := Game.stage_creature(stage)
-	if reward != "" and note == "":
-		var who := Game.model_name(reward) if Game.has_met(reward) else "Unknown %s creature" % String(Game.model(reward)["rarity"])
-		var reward_hint := UI.rich("{leaf} %s%s" % [who, " / in your roster" if Game.owned_count(reward) > 0 else " / clear to meet"], 8, UI.GOOD if Game.owned_count(reward) > 0 else UI.WARN, HORIZONTAL_ALIGNMENT_CENTER)
-		add_child(UI.place(reward_hint, 90, 338, 438, 12))
+	var cells_label := UI.label("CELLS %d" % Game.cells(), 8, UI.CHARGE)
+	cells_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	add_child(UI.place(cells_label, 520, 4, 112, 12))
+	var rid := String(stage.get("region", ""))
+	if rid != "" and note == "":
+		var residents := Game.region_residents(rid)
+		var hint := UI.rich("{leaf} %d of %d local creatures met / scavenge to find more" % [Game.guide_met_count(residents), residents.size()], 8, UI.DIM, HORIZONTAL_ALIGNMENT_CENTER)
+		add_child(UI.place(hint, 90, 338, 438, 12))
 
 	add_child(UI.place(UI.panel(), 4, 24, 632, 66))
 	add_child(UI.place(UI.wrap_label(String(stage["blurb"]), 620, 8, UI.TEXT), 10, 27, 620, 12))
@@ -123,9 +125,20 @@ func _rebuild() -> void:
 		add_child(UI.place(nl, 120, 334, 400, 12))
 
 	add_child(UI.place(UI.button("Back", func(): main.goto("hub"), 9), 8, 332, 70, 22))
-	var go := UI.primary(UI.button("LAUNCH", _launch, 10))
-	go.disabled = bench.is_empty()
-	add_child(UI.place(go, 536, 332, 100, 22))
+	var cost := Game.stage_cost(stage)
+	if Game.can_afford(stage):
+		var go := UI.primary(UI.button("LAUNCH  /  %d" % cost, _launch, 10))
+		go.tooltip_text = "Launching spends %d reactor cells (you have %d). Losing hands some of them back." % [cost, Game.cells()]
+		go.disabled = bench.is_empty()
+		add_child(UI.place(go, 536, 332, 100, 22))
+	else:
+		# Not enough cells: the way forward is a scavenge run.
+		var need := UI.label("Needs %d cells / you have %d" % [cost, Game.cells()], 7, UI.BAD)
+		need.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		add_child(UI.place(need, 400, 320, 236, 10))
+		var sc := UI.primary(UI.button("SCAVENGE", func(): main.goto("scavenge"), 10), UI.CHARGE)
+		sc.tooltip_text = "Head out on foot to find reactor cells, then come back to launch."
+		add_child(UI.place(sc, 536, 332, 100, 22))
 
 
 func _card(m: Dictionary, rtype: String) -> Control:
@@ -171,7 +184,7 @@ func _toggle(id: int) -> void:
 
 
 func _launch() -> void:
-	if bench.is_empty():
+	if bench.is_empty() or not Game.pay_stage(stage):
 		return
 	Game.save["bench"] = bench
 	Game.save_game()

@@ -125,12 +125,16 @@ func _species(parent: Control, primary: String, x: float, y: float) -> void:
 		parent.add_child(UI.place(UI.label(Game.creature_traits(md), 6, UI.DIM), x + 8, y + 89, 192, 9))
 	else:
 		parent.add_child(UI.place(UI.wrap_label("Not met yet.", 192, 7, UI.FAINT), x + 8, y + 44, 192, 30))
-	var sources := Game.discovery_stages(id)
-	var places: Array = sources.map(func(st): return String(st["name"]))
-	if not places.is_empty():
-		var where := UI.rich("{leaf} %s%s" % ["Clear " if Game.owned_count(id) == 0 else "Found after ", " / ".join(places)], 7, col.lightened(0.2) if met else UI.DIM)
+	var homes := Game.homes_of(id)
+	if not homes.is_empty():
+		var rid := String(homes[0])
+		var rarity := String(md["rarity"])
+		var text := "{leaf} Lives in %s" % Game.region(rid)["name"]
+		if not Game.rarity_open(rid, rarity):
+			text += " / shows up once %d of its stages are clear" % Game.rarity_gate(rarity)
+		var where := UI.rich(text, 7, col.lightened(0.2) if met else UI.DIM)
 		where.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		where.tooltip_text = "Clear this stage to meet the creature. If you let it go, replay the stage to meet it again."
+		where.tooltip_text = "Scavenge in %s to come across it. Rarer creatures turn up as more of the region is cleared." % Game.region(rid)["name"]
 		parent.add_child(UI.place(where, x + 8, y + 104, 192, 24))
 
 
