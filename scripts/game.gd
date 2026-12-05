@@ -539,7 +539,7 @@ func load_game() -> void:
 
 ## JSON stores every number as a float; put the ints back.
 func _normalize() -> void:
-	for key in ["version", "next_id", "total_stages", "run_counter", "cells", "scavenges"]:
+	for key in ["version", "next_id", "total_stages", "run_counter", "cells", "scavenges", "dry_runs"]:
 		save[key] = int(save.get(key, 0))
 	for m in save.get("machines", []):
 		for key in ["id", "level", "kills", "stages_cleared", "mvps", "deployments"]:
@@ -916,8 +916,16 @@ func stage_refund(stage: Dictionary, waves_cleared: int, waves_total: int) -> in
 	return roundi(float(paid["cells"]) * lerpf(float(c["refund_min"]), float(c["refund_max"]), held))
 
 
-## Banks a finished scavenge run (scripts/scavenge/sim.gd result) and returns the cells kept.
-func bank_scavenge(result: Dictionary) -> int:
+## Banks a finished scavenge run (scripts/scavenge/sim.gd result) and returns the cells kept. A creature
+## brought home from `rid` waits at camp for a name (pending_find); runs without one count toward the
+## next sighting's pity bonus.
+func bank_scavenge(result: Dictionary, rid := "") -> int:
+	var found := String(result.get("creature", ""))
+	if found != "" and models.has(found):
+		queue_find(found, rid if rid != "" else String(homes_of(found)[0]))
+		save["dry_runs"] = 0
+	else:
+		save["dry_runs"] = int(save.get("dry_runs", 0)) + 1
 	var kept := int(result.get("kept", 0))
 	save["cells"] = cells() + kept
 	save["scavenges"] = int(save.get("scavenges", 0)) + 1
@@ -925,9 +933,59 @@ func bank_scavenge(result: Dictionary) -> int:
 	return kept
 
 
-# --- Discoveries: guaranteed stage rewards -----------------------------------
-# Stages name their creature reward. A win queues its reveal unless that species is already owned
-# or waiting. Declined creatures can be met again by replaying the same stage.
+# --- Discoveries: wild creatures met while scavenging ---------------------------
+# Each region is home to every species of its class (habitat). A scavenge run may hold one of them
+# (roll_sighting); calming it and extracting queues its reveal at camp. Stages no longer hand out
+# creatures, though old saves keep the rewards their past victories earned (_queue_stage_find).
+
+## Regions open for scavenging: any with a cleared stage, plus the suggested one.
+func scavenge_regions() -> Array:
+	var out := []
+	for r in regions:
+		var rid := String(r["id"])
+		if region_cleared(rid) > 0 or rid == scavenge_region():
+			out.append(rid)
+	return out
+
+
+## The wild creature a run in `rid` holds, or "". The run has `chance` of one, plus `pity_step` for
+## each run since the last creature came home. It is a build from the region's habitat whose rarity
+## has opened there, not already owned or waiting at camp, picked by rarity weight with species not
+## met yet favored (data/scavenge.json "discovery"). The same seed always gives the same answer.
+func roll_sighting(rid: String, seed_value: int) -> String:
+	var d: Dictionary = scavenge["discovery"]
+	var r := RandomNumberGenerator.new()
+	r.seed = hash([seed_value, "wild"])
+	if r.randf() >= float(d["chance"]) + float(d["pity_step"]) * int(save.get("dry_runs", 0)):
+		return ""
+	var waiting: Array = (save.get("finds", []) as Array).map(func(f): return String(f["model"]))
+	var pool := []
+	var total := 0.0
+	for id in habitat(rid):
+		var rarity := String(model(id)["rarity"])
+		if not rarity_open(rid, rarity) or owned_count(id) > 0 or waiting.has(id):
+			continue
+		var w := float((d["weights"] as Dictionary).get(rarity, 0.0)) * (float(d["unmet_bonus"]) if not has_met(id) else 1.0)
+		if w > 0.0:
+			pool.append([id, w])
+			total += w
+	if pool.is_empty():
+		return ""
+	var roll := r.randf() * total
+	for entry in pool:
+		roll -= float(entry[1])
+		if roll <= 0.0:
+			return String(entry[0])
+	return String(pool[-1][0])
+
+
+## Queues a creature's reveal at camp (befriend / let_go decide), marking its species as met.
+func queue_find(model_id: String, rid: String) -> Dictionary:
+	var find := {"model": model_id, "region": rid, "stage": "", "source": "scavenge", "new": not has_met(model_id)}
+	save["met"][model_id] = true
+	(save["finds"] as Array).append(find)
+	return find
+
 
 func _stage_order(stage: Dictionary) -> int:
 	return int(stage.get("ring", 0)) * 2 + (1 if String(stage["id"]).ends_with("b") else 0)
@@ -1099,7 +1157,8 @@ func apply_results(sum: Dictionary) -> Dictionary:
 	if victory and stage.get("mastery", false) and not has_mastery(stage_type(stage)):
 		mastery = stage_type(stage)
 		save["mastery"][mastery] = true
-	var discovery := _queue_stage_find(stage) if victory else {}
+	# Creatures come from scavenging now; a stage clear opens rarer finds in its region instead.
+	var discovery := {}
 	var refund := 0 if victory else stage_refund(stage, int(sum["waves_cleared"]), int(sum["waves_total"]))
 	save["cells"] = cells() + refund
 	save.erase("paid")

@@ -20,7 +20,8 @@ var guide_button: Button
 var mission_button: Button
 var scavenge_button: Button
 var next_stage: Dictionary
-var discovery_stage: Dictionary
+## The region the creature card points at (where scavenging finds new companions).
+var discovery_region := ""
 var find_name: LineEdit
 var find_keep: Button
 var find_release: Button
@@ -117,10 +118,6 @@ func _stage_tip(st: Dictionary) -> String:
 		tip += "\n" + Game.unlock_hint(st)
 	elif Game.save["cleared"].has(st["id"]):
 		tip += "\nCleared. Replay to train your creatures."
-	var reward := Game.stage_creature(st)
-	if reward != "":
-		var who := Game.model_name(reward) if Game.has_met(reward) else "Unknown %s creature" % Game.model(reward)["rarity"]
-		tip += "\n%s / %s" % [who, "already in your roster" if Game.owned_count(reward) > 0 else "guaranteed after clearing this stage"]
 	tip += "\nLaunch cost: %d reactor cells (you have %d)." % [Game.stage_cost(st), Game.cells()]
 	if bool(st.get("boss_stage", false)):
 		tip += "\nDefeat the Warden to recover this region's element core."
@@ -190,47 +187,36 @@ func _region_progress() -> void:
 		var width := 230.0 / maxi(1, chain.size()) - 3
 		add_child(UI.place(b, 388 + i * (width + 3), 191, width, 16))
 		progress_buttons[String(st["id"])] = b
-	var note := "Core at 2A / companion at 3B" if rid != "" else "Power the beacon. Find your way home."
+	var note := "Core at 2A / Behemoth at 3B" if rid != "" else "Power the beacon. Find your way home."
 	add_child(UI.place(UI.label(note, 7, UI.DIM), 388, 214, 232, 10))
 
 
-func _next_discovery() -> Dictionary:
-	var declined := {}
-	for st in _ordered_stages(String(next_stage.get("region", ""))):
-		var id := Game.stage_creature(st)
-		if id == "" or Game.owned_count(id) > 0:
-			continue
-		if not Game.save["cleared"].has(st["id"]):
-			return st
-		if declined.is_empty():
-			declined = st
-	return declined
-
-
+## Wild creatures of the region being worked on: how many are met, a silhouette of one still out
+## there, what clearing more stages opens up, and a shortcut to scavenge for them.
 func _discovery_card() -> void:
+	discovery_region = Game.scavenge_region()
+	var reg := Game.region(discovery_region)
+	var cls := String(reg.get("type", Game.type_order[0]))
 	add_child(UI.place(UI.panel(), 376, 238, 256, 64))
-	add_child(UI.place(UI.label("NEXT CREATURE DISCOVERY", 7, UI.ACCENT), 388, 244, 190, 10))
-	var rid := String(next_stage.get("region", ""))
-	var cls := String(Game.region(rid).get("type", Game.type_order[0]))
+	add_child(UI.place(UI.label("WILD CREATURES / %s" % String(reg.get("name", "")).to_upper(), 7, UI.ACCENT), 388, 244, 190, 10))
 	add_child(UI.place(UI.button("Guide", func(): main.goto("guide", {"class": cls}), 6), 580, 242, 40, 14))
-	discovery_stage = _next_discovery()
-	if discovery_stage.is_empty():
-		var heading := "Every local companion is with you." if rid != "" else "All eight regions are secured."
-		var hint := "Choose another region to meet more." if rid != "" else "Check the guide for any companions you missed."
-		add_child(UI.place(UI.label(heading, 9, UI.GOOD), 388, 263, 232, 14))
-		add_child(UI.place(UI.label(hint, 7, UI.DIM), 388, 282, 232, 10))
-		return
-	var id := Game.stage_creature(discovery_stage)
-	var met := Game.has_met(id)
+	var residents := Game.region_residents(discovery_region)
+	var unmet := residents.filter(func(id): return not Game.has_met(String(id)) and Game.rarity_open(discovery_region, String(Game.model(String(id))["rarity"])))
+	var id := String(unmet[0]) if not unmet.is_empty() else String(residents[0])
 	var portrait := UI.portrait(id, 36)
-	if not met:
+	if not Game.has_met(id):
 		portrait.modulate = Color(0.05, 0.08, 0.09)
 	add_child(UI.place(portrait, 388, 260, 36, 36))
-	var who := Game.model_name(id) if met else "Unknown %s" % Game.model(id)["rarity"]
-	add_child(UI.place(UI.label(who, 10, Game.rarity_color(String(Game.model(id)["rarity"]))), 434, 260, 186, 14))
-	var action := "Replay" if Game.save["cleared"].has(discovery_stage["id"]) else "Clear"
-	add_child(UI.place(UI.label("%s %s" % [action, discovery_stage["name"]], 7, UI.TEXT), 434, 278, 186, 10))
-	add_child(UI.place(UI.label("Guaranteed companion", 6, UI.DIM), 434, 290, 186, 9))
+	add_child(UI.place(UI.label("%d of %d met" % [Game.guide_met_count(residents), residents.size()], 10, Game.type_color(cls).lightened(0.3)), 434, 258, 140, 14))
+	var hint := "Every rarity turns up here now."
+	for rarity in Game.RARITY_ORDER:
+		if not Game.rarity_open(discovery_region, String(rarity)):
+			hint = "%s creatures after %d stages here." % [String(rarity).capitalize(), Game.rarity_gate(String(rarity))]
+			break
+	add_child(UI.place(UI.label(hint, 6, UI.DIM), 434, 274, 186, 9))
+	var go := UI.primary(UI.button("SCAVENGE", func(): main.goto("scavenge", {"region": discovery_region}), 7), UI.CHARGE)
+	go.tooltip_text = "Wild creatures turn up on scavenge runs. Calm one and bring it to the beacon."
+	add_child(UI.place(go, 434, 285, 80, 13))
 
 
 func _squad_strip() -> void:
@@ -288,7 +274,8 @@ func _find_dialog() -> void:
 	p.add_theme_stylebox_override("panel", UI.sb(UI.PANEL, col))
 	add_child(UI.place(p, 132, 74, 376, 214))
 	add_child(UI.place(UI.label("A NEW COMPANION / %s" % String(Game.region(String(find["region"])).get("name", "")).to_upper(), 7, UI.ACCENT), 144, 82, 352, 10))
-	var source := "%s is clear. A local creature approaches." % String(stage.get("name", "The path")) if not stage.is_empty() else "A local creature has found its way to camp."
+	var home := String(Game.region(String(find["region"])).get("name", "the wilds"))
+	var source := "%s is clear. A local creature approaches." % String(stage.get("name", "The path")) if not stage.is_empty() else "It followed you back from %s." % home
 	add_child(UI.place(UI.label(source, 7, UI.DIM), 144, 98, 352, 12))
 	var portrait := UI.portrait(id, 100)
 	portrait.demo_attack = true
@@ -311,7 +298,7 @@ func _find_dialog() -> void:
 	find_name.text_submitted.connect(func(_t): _keep_find())
 	find_name.call_deferred("grab_focus")
 	find_release = UI.button("Let it go", _release_find, 8)
-	find_release.tooltip_text = "Replay %s to meet this creature again." % String(stage.get("name", "one of its home stages"))
+	find_release.tooltip_text = "Scavenge in %s to meet this creature again." % home
 	add_child(UI.place(find_release, 144, 266, 90, 20))
 	find_keep = UI.primary(UI.button("BRING ALONG", _keep_find, 9), col)
 	add_child(UI.place(find_keep, 368, 266, 128, 20))

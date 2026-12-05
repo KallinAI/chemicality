@@ -103,8 +103,8 @@
     "crawler",
     "crawler"
   ],
-  "tier_hp_step": 0.25,
-  "tier_damage_step": 0.1,
+  "tier_hp_step": 0.15,
+  "tier_damage_step": 0.06,
   "caches": 5,
   "cache_cells": [
     4,

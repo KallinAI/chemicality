@@ -2,12 +2,14 @@ extends Control
 ## Scavenge run: the survivor on foot, in first person. The rules live in scripts/scavenge/sim.gd;
 ## this screen draws the map in 3D with creatures and props as pixel sprites that always face the
 ## camera (props-v3.png), reads the keyboard and mouse, plays the synthesized sounds (sfx.gd) and
-## shows the HUD. Cells kept are banked as soon as the run ends.
+## shows the HUD. Cells kept are banked as soon as the run ends. Some runs hold a wild creature of the
+## region (Game.roll_sighting); calming it and extracting brings it to camp as a new companion.
 
 const UI = preload("res://scripts/ui.gd")
 const Visuals = preload("res://scripts/visuals.gd")
 const Sim = preload("res://scripts/scavenge/sim.gd")
 const Sfx = preload("res://scripts/scavenge/sfx.gd")
+const Art = preload("res://scripts/art.gd")
 
 const EYE := 1.15
 const MOUSE_TURN := 0.0032
@@ -53,6 +55,10 @@ var shake := 0.0
 var marker := 0.0
 var marker_kill := false
 var guardian_seen := false
+## The wild creature's billboard and the 2D canvas it is painted on.
+var wild_sprite: Sprite3D
+var wild_canvas: Node2D
+var wild_ring: MeshInstance3D
 var seen := PackedByteArray()
 
 
@@ -62,7 +68,8 @@ func _ready() -> void:
 	var tid := String(reg.get("type", ""))
 	region_col = Game.type_color(tid) if tid != "" else UI.ACCENT
 	var seed_value: int = int(params.get("seed", Time.get_ticks_usec() % 2147483647))
-	sim = Sim.new(Game.scavenge, seed_value, tid, Game.region_tier(region))
+	var wild := String(params.get("wild", Game.roll_sighting(region, seed_value)))
+	sim = Sim.new(Game.scavenge, seed_value, tid, Game.region_tier(region), wild)
 	seen.resize(sim.level.size * sim.level.size)
 	sfx = Sfx.new()
 	add_child(sfx)
@@ -104,6 +111,8 @@ func _build_world(tid: String) -> void:
 	for p in sim.pickups:
 		_pickup_node(p)
 	_beacon()
+	if not sim.wild.is_empty():
+		_wild_node()
 	# The wrecked survey ship marks where the run began.
 	var back: Vector2 = sim.start_pos() - sim.forward() * 1.2
 	var ship := _prop_sprite(PROP["ship"], 1.6)
@@ -273,6 +282,44 @@ func _beacon() -> void:
 	world.add_child(ring)
 
 
+## The wild creature: its painted battle sprite, drawn into a small viewport each frame so it keeps
+## its idle animation, shown on a camera-facing billboard over a faint ring that marks where to stand.
+func _wild_node() -> void:
+	var view := SubViewport.new()
+	view.size = Vector2i(96, 96)
+	view.transparent_bg = true
+	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	view.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	add_child(view)
+	wild_canvas = Node2D.new()
+	view.add_child(wild_canvas)
+	var cd := Game.model(String(sim.wild["model"]))
+	wild_canvas.draw.connect(func():
+		Art.creature(wild_canvas, Vector2(48, 70), cd, 2.6, Vector2(-1, 0.2), Time.get_ticks_msec() / 1000.0))
+	wild_sprite = Sprite3D.new()
+	wild_sprite.texture = view.get_texture()
+	wild_sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	wild_sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	wild_sprite.shaded = false
+	wild_sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	wild_sprite.pixel_size = 1.5 / 96.0
+	world.add_child(wild_sprite)
+	wild_ring = MeshInstance3D.new()
+	var disc := CylinderMesh.new()
+	disc.top_radius = float(Game.scavenge["discovery"]["calm_radius"])
+	disc.bottom_radius = disc.top_radius
+	disc.height = 0.02
+	disc.material = _unshaded(Color(Game.rarity_color(String(cd["rarity"])), 0.16))
+	wild_ring.mesh = disc
+	world.add_child(wild_ring)
+
+
+## The wild creature as the HUD names it: by name once met or calmed, else by rarity.
+func _wild_name() -> String:
+	var id := String(sim.wild["model"])
+	return Game.model_name(id) if Game.has_met(id) or sim.wild["calmed"] else "an unknown %s creature" % String(Game.model(id)["rarity"])
+
+
 ## A quick burst of small bits, for kills and shots hitting rock.
 func _burst(at: Vector2, height: float, col: Color, amount: int, size: float, speed: float) -> void:
 	var p := CPUParticles3D.new()
@@ -319,7 +366,7 @@ func _build_hud() -> void:
 	hud.add_child(UI.place(cells_label, 468, 334, 160, 16))
 	toast = UI.outlined(UI.label("", 9, UI.CHARGE), 2)
 	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hud.add_child(UI.place(toast, 170, 222, 300, 14))
+	hud.add_child(UI.place(toast, 170, 252, 300, 14))
 	minimap = Control.new()
 	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	minimap.draw.connect(_draw_minimap)
@@ -346,6 +393,10 @@ func _draw_effects() -> void:
 	if sim.extract_progress > 0.0:
 		var t: float = sim.extract_progress / float(Game.scavenge["extract_seconds"])
 		effects_layer.draw_arc(c, 22.0, -PI / 2.0, -PI / 2.0 + TAU * t, 40, UI.CHARGE, 3.0)
+	var calm: float = sim.calm_progress()
+	if calm > 0.0 and not sim.wild["calmed"]:
+		var rc := Game.rarity_color(String(Game.model(String(sim.wild["model"]))["rarity"]))
+		effects_layer.draw_arc(c, 30.0, -PI / 2.0, -PI / 2.0 + TAU * calm, 48, rc, 3.0)
 	if sim.hurt_time > 0.0:
 		var a: float = sim.hurt_time / 0.35
 		for i in 5:
@@ -395,6 +446,9 @@ func _draw_minimap() -> void:
 				minimap.draw_rect(Rect2(x * px, y * px, px, px), Color(region_col, 0.45))
 	var ex: Vector2 = sim.exit_pos() / lv.cell_size * px
 	minimap.draw_circle(ex, 2.5, UI.CHARGE)
+	if not sim.wild.is_empty() and (sim.wild["seen"] or sim.wild["calmed"]):
+		var rc := Game.rarity_color(String(Game.model(String(sim.wild["model"]))["rarity"]))
+		minimap.draw_circle(sim.wild["pos"] / lv.cell_size * px, 2.0, rc)
 	for e in sim.enemies:
 		if e["awake"]:
 			minimap.draw_circle(e["pos"] / lv.cell_size * px, 1.2, UI.BAD)
@@ -414,7 +468,12 @@ func _update_hud() -> void:
 	else:
 		var rel := angle_difference(sim.yaw, (sim.exit_pos() - sim.pos).angle())
 		var arrow := "ahead" if absf(rel) < 0.4 else ("behind" if absf(rel) > 2.6 else ("right" if rel > 0.0 else "left"))
-		UI.set_text(objective, "%s  /  Beacon %dm %s  /  Reach it to keep your cells" % [Game.region(region).get("name", "Wilds"), roundi(dist), arrow])
+		var goal := "Reach it to keep your cells"
+		if not sim.wild.is_empty() and sim.wild["calmed"]:
+			goal = "%s is following you" % _wild_name()
+		elif not sim.wild.is_empty() and sim.wild["seen"]:
+			goal = "Stand beside %s to calm it" % _wild_name()
+		UI.set_text(objective, "%s  /  Beacon %dm %s  /  %s" % [Game.region(region).get("name", "Wilds"), roundi(dist), arrow, goal])
 
 
 func _say(text: String, col := UI.CHARGE) -> void:
@@ -511,6 +570,15 @@ func _react(ev: Dictionary) -> void:
 		"spawn":
 			sfx.play("spawn")
 			_say("Something heard you...", UI.WARN)
+		"wild_seen":
+			sfx.play("medkit", 0.7)
+			_say("Something is watching you. It isn't hostile...", Game.rarity_color(String(Game.model(String(sim.wild["model"]))["rarity"])))
+		"ambush":
+			sfx.play("spawn")
+			_say("The commotion drew a pack!", UI.BAD)
+		"calmed":
+			sfx.play("extract", 0.8)
+			_say("%s trusts you. Get it to the beacon!" % _wild_name(), UI.GOOD)
 
 
 func _volume_of(id) -> float:
@@ -574,6 +642,12 @@ func _sync_world(dt: float) -> void:
 		if not present.has(id):
 			pickup_nodes[id].queue_free()
 			pickup_nodes.erase(id)
+	if wild_sprite != null:
+		var wp: Vector2 = sim.wild["pos"]
+		wild_sprite.position = Vector3(wp.x, 0.62, wp.y)
+		wild_canvas.queue_redraw()
+		wild_ring.position = Vector3(wp.x, 0.025, wp.y)
+		wild_ring.visible = not sim.wild["calmed"]
 	var flying := {}
 	for g in sim.projectiles:
 		flying[g["id"]] = true
@@ -654,9 +728,20 @@ func _panel(title: String, color: Color) -> Control:
 func _intro() -> void:
 	var box := _panel("SCAVENGE RUN", region_col)
 	var reg := Game.region(region)
-	box.add_child(UI.place(UI.label(String(reg.get("name", "The wilds")).to_upper(), 8, region_col.lightened(0.3)), 172, 130, 296, 12))
-	box.add_child(UI.place(UI.wrap_label("Set out on foot for reactor cells. Creatures drop them and supply crates hold more. Reach the beacon, past its guardian, to keep everything; if you fall or turn back, you keep a quarter.", 296, 8, UI.DIM), 172, 148, 296, 44))
-	box.add_child(UI.place(UI.wrap_label("WASD move   /   mouse, arrows or Q E turn   /   click or Space fire   /   Esc pause. Creatures rear up before they strike: step back.", 296, 7, UI.FAINT), 172, 198, 296, 30))
+	box.add_child(UI.place(UI.label(String(reg.get("name", "The wilds")).to_upper(), 8, region_col.lightened(0.3)), 172, 130, 200, 12))
+	var choices := Game.scavenge_regions()
+	if choices.size() > 1:
+		var at := choices.find(region)
+		var prev_region := String(choices[(at - 1 + choices.size()) % choices.size()])
+		var next_region := String(choices[(at + 1) % choices.size()])
+		box.add_child(UI.place(UI.button("<", func(): main.goto("scavenge", {"region": prev_region}), 8), 400, 127, 30, 16))
+		box.add_child(UI.place(UI.button(">", func(): main.goto("scavenge", {"region": next_region}), 8), 438, 127, 30, 16))
+	box.add_child(UI.place(UI.wrap_label("Set out on foot for reactor cells. Creatures drop them and supply crates hold more. Reach the beacon, past its guardian, to keep everything; if you fall or turn back, you keep a quarter.", 296, 8, UI.DIM), 172, 146, 296, 36))
+	var residents := Game.region_residents(region)
+	var met := Game.guide_met_count(residents)
+	var open := (Game.RARITY_ORDER as Array).filter(func(r): return Game.rarity_open(region, String(r)))
+	box.add_child(UI.place(UI.rich("{leaf} Wild creatures here: %d of %d met.  Turning up: %s." % [met, residents.size(), ", ".join(open)], 7, UI.GOOD), 172, 183, 296, 12))
+	box.add_child(UI.place(UI.wrap_label("WASD move   /   mouse, arrows or Q E turn   /   click or Space fire   /   Esc pause. Creatures rear up before they strike: step back.", 296, 7, UI.FAINT), 172, 200, 296, 30))
 	box.add_child(UI.place(UI.button("Back", _leave, 9), 172, 242, 100, 22))
 	box.add_child(UI.place(UI.primary(UI.button("SET OUT", _begin, 10), region_col), 348, 240, 120, 24))
 
@@ -694,12 +779,16 @@ func _finish() -> void:
 	var res: Dictionary = sim.result()
 	if not banked:
 		banked = true
-		Game.bank_scavenge(res)
+		Game.bank_scavenge(res, region)
 	var titles := {"extracted": "EXTRACTED", "dead": "OVERRUN", "abandoned": "TURNED BACK"}
 	var box := _panel(String(titles.get(res["state"], "RUN OVER")), UI.GOOD if res["state"] == "extracted" else UI.BAD)
 	var lines := "Cells collected: %d\nCells kept: %d\nCreatures defeated: %d\nTime: %d:%02d" % [res["cells"], res["kept"], res["kills"], int(res["time"]) / 60, int(res["time"]) % 60]
 	box.add_child(UI.place(UI.wrap_label(lines, 296, 9, UI.TEXT), 172, 134, 296, 64))
-	box.add_child(UI.place(UI.label("Reactor cells banked: %d" % Game.cells(), 9, UI.CHARGE), 172, 206, 296, 14))
+	box.add_child(UI.place(UI.label("Reactor cells banked: %d" % Game.cells(), 9, UI.CHARGE), 172, 202, 296, 14))
+	if String(res["creature"]) != "":
+		box.add_child(UI.place(UI.label("%s is coming back to camp with you." % Game.model_name(String(res["creature"])), 8, UI.GOOD), 172, 218, 296, 12))
+	elif bool(res["calmed"]):
+		box.add_child(UI.place(UI.label("The creature you calmed fled back into the dark.", 8, UI.WARN), 172, 218, 296, 12))
 	box.add_child(UI.place(UI.primary(UI.button("BACK TO CAMP", _leave, 10)), 348, 240, 120, 24))
 
 
