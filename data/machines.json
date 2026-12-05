@@ -4,8 +4,10 @@
     "Fe",
     "Cl"
   ],
+  "class_defaults": {"alkali": "Li", "alkaline": "Ca", "transition": "Cu", "metalloid": "B", "carbon": "Gr", "halogen": "Cl", "noble": "Ar", "radioactive": "Th"},
   "random_starters": {
     "count": 3,
+    "pool": ["Ar", "B", "Ca", "Cl", "Cu", "Fe", "Fu", "Gr", "I", "Li", "Mg", "Na", "Ne", "Si", "Th", "U"],
     "rarities": [
       "common"
     ],
