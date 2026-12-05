@@ -12,9 +12,17 @@ const Sfx = preload("res://scripts/scavenge/sfx.gd")
 const Art = preload("res://scripts/art.gd")
 
 const EYE := 1.15
-const MOUSE_TURN := 0.0032
+## Radians of turn per pixel of mouse travel (on the 640x360 canvas), before the player's look speed.
+const MOUSE_TURN := 0.0022
+## One motion event moving farther than this is a glitch (browsers sometimes report a jump when
+## pointer lock starts or the window loses focus), so it is capped.
+const LOOK_SPIKE := 90.0
+## How quickly queued mouse turn is applied: a frame or two of smoothing that evens out trackpads.
+const LOOK_SMOOTH := 40.0
 ## props-v3.png cells.
 const PROP := {"crawler": 0, "skitter": 1, "brute": 2, "titan": 3, "beacon": 4, "ship": 5, "crate": 6, "crystal": 7}
+## Ground warnings for big attacks: a bright amber that stands out on every region's floor.
+const WARN_MARK := Color("#ffd23f")
 ## The mouse button counts as a held key for firing.
 const KEY_MOUSE_FIRE := -1
 
@@ -60,6 +68,26 @@ var wild_sprite: Sprite3D
 var wild_canvas: Node2D
 var wild_ring: MeshInstance3D
 var seen := PackedByteArray()
+## Mouse turn waiting to be applied (radians).
+var look := 0.0
+## The gun's kick after a shot, 1 easing to 0.
+var recoil := 0.0
+## The arc of the latest shot, drawn from the muzzle to where it struck: {"to": Vector3, "life",
+## "hit", "crit"}.
+var bolt := {}
+## Steam puffs off an overheated pistol, in screen space: {"p": Vector2, "v": Vector2, "life"}.
+var steam: Array = []
+var steam_timer := 0.0
+var dry_click := 0.0
+## Damage numbers that rise off creatures: {"at": Vector3, "text", "life", "crit"}.
+var popups: Array = []
+var marker_crit := false
+## Ground markings for big attacks: a slam's reach and a charge's lane, by creature id.
+var slam_nodes := {}
+var charge_nodes := {}
+var look_label: Label
+## One-time hints already shown this run.
+var _told := {}
 
 
 func _ready() -> void:
@@ -382,10 +410,31 @@ func _draw_effects() -> void:
 	for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
 		effects_layer.draw_line(c + d * 3, c + d * 7, cross_col, 1.0)
 	if marker > 0.0:
-		var col := Color(UI.BAD if marker_kill else Color.WHITE, minf(1.0, marker / 0.1))
-		var r := 9.0 if marker_kill else 7.0
+		var base_col := UI.BAD if marker_kill else (Color("#ffd75e") if marker_crit else Color.WHITE)
+		var col := Color(base_col, minf(1.0, marker / 0.1))
+		var r := 9.0 if marker_kill or marker_crit else 7.0
 		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
-			effects_layer.draw_line(c + d * 4, c + d * r, col, 1.5)
+			effects_layer.draw_line(c + d * 4, c + d * r, col, 2.0 if marker_crit else 1.5)
+	# Heat: a small arc under the crosshair that fills as the pistol heats, and a warning while it vents.
+	if sim.heat > 0.02:
+		var start := PI * 0.8
+		var sweep := PI * 0.6
+		effects_layer.draw_arc(c, 13.0, start, start - sweep, 20, Color(0, 0, 0, 0.45), 3.0)
+		effects_layer.draw_arc(c, 13.0, start, start - sweep * sim.heat, 20, _heat_color(), 2.0)
+	if sim.overheated and fmod(sim.time, 0.5) < 0.32:
+		var font := get_theme_default_font()
+		effects_layer.draw_string_outline(font, c + Vector2(-40, 30), "VENTING", HORIZONTAL_ALIGNMENT_CENTER, 80, 8, 3, Color(0, 0, 0, 0.8))
+		effects_layer.draw_string(font, c + Vector2(-40, 30), "VENTING", HORIZONTAL_ALIGNMENT_CENTER, 80, 8, Color("#ff6a4a"))
+	# Damage numbers rising off what was hit; weak-spot hits in gold.
+	for p in popups:
+		if camera.is_position_behind(p["at"]):
+			continue
+		var at := camera.unproject_position(p["at"])
+		var k: float = clampf(p["life"] / 0.25, 0.0, 1.0)
+		var size := 10 if p["crit"] else 8
+		var font := get_theme_default_font()
+		effects_layer.draw_string_outline(font, at + Vector2(-30, 0), p["text"], HORIZONTAL_ALIGNMENT_CENTER, 60, size, 3, Color(0, 0, 0, 0.8 * k))
+		effects_layer.draw_string(font, at + Vector2(-30, 0), p["text"], HORIZONTAL_ALIGNMENT_CENTER, 60, size, Color(Color("#ffd75e") if p["crit"] else Color.WHITE, k))
 	# Health bar beside the number.
 	var frac: float = sim.hp / sim.max_hp
 	effects_layer.draw_rect(Rect2(58, 339, 90, 6), Color(0, 0, 0, 0.6))
@@ -410,30 +459,128 @@ func _draw_effects() -> void:
 		effects_layer.draw_rect(Rect2(0, 0, 640, 360), Color(0.8, 0.05, 0.05, 0.08 * pulse), false, 10.0)
 
 
-func _draw_gun() -> void:
+## The arc pistol's coil color for its heat: the region's charge color when cool, through amber to
+## red-hot, pulsing while it vents.
+func _heat_color() -> Color:
+	var cool := region_col.lightened(0.35)
+	var col := cool.lerp(Color("#ffb347"), clampf(sim.heat * 1.6, 0.0, 1.0)).lerp(Color("#ff4b3a"), clampf(sim.heat * 2.0 - 1.0, 0.0, 1.0))
+	if sim.overheated:
+		col = Color("#ff4b3a").lerp(Color("#ffd7c2"), 0.5 + 0.5 * sin(sim.time * 22.0))
+	return col
+
+
+## Where the gun sits on screen this frame, with sway and kick.
+func _gun_base() -> Vector2:
 	var sway := Vector2(sin(bob) * 5.0, absf(cos(bob)) * 4.0)
-	var kick := Vector2(0, -8.0 * flash / 0.08) if flash > 0.0 else Vector2.ZERO
-	var base := Vector2(392, 316) + sway - kick
-	if flash > 0.0:
-		gun.draw_circle(base + Vector2(-28, -58), 12.0, Color(region_col.lightened(0.5), 0.8))
-		gun.draw_circle(base + Vector2(-28, -58), 6.0, Color(1, 1, 0.9, 0.95))
-	# An arc pistol held in the right hand: a barrel with charge coils over a chunky housing.
+	var k := recoil * recoil
+	return Vector2(392, 316) + sway + Vector2(6.0, 14.0) * k
+
+
+func _draw_gun() -> void:
+	var base := _gun_base()
+	# Between the prong tips, matching the barrel drawn below.
+	# The kick tips the pistol up and back around the grip.
+	var pivot := base + Vector2(10, 50)
+	var tilt := -0.16 * recoil * recoil
+	var o := -Vector2(10, 50)
+	var muzzle := pivot + (o + Vector2(-29, -66)).rotated(tilt)
+	_draw_bolt(muzzle)
+	gun.draw_set_transform(pivot, tilt, Vector2.ONE)
 	var dark := Color("#0a131b")
-	var housing := PackedVector2Array([base + Vector2(-22, -10), base + Vector2(12, -18), base + Vector2(38, 44), base + Vector2(30, 64), base + Vector2(-10, 64), base + Vector2(-24, 22)])
+	var heat_col := _heat_color()
+	var housing := PackedVector2Array([o + Vector2(-22, -10), o + Vector2(12, -18), o + Vector2(38, 44), o + Vector2(30, 64), o + Vector2(-10, 64), o + Vector2(-24, 22)])
 	gun.draw_colored_polygon(housing, Color("#2b3a45"))
 	gun.draw_polyline(housing + PackedVector2Array([housing[0]]), dark, 2.0)
-	var barrel := PackedVector2Array([base + Vector2(-36, -50), base + Vector2(-20, -56), base + Vector2(6, -8), base + Vector2(-14, -2)])
+	var barrel := PackedVector2Array([o + Vector2(-40, -48), o + Vector2(-18, -58), o + Vector2(10, -8), o + Vector2(-16, 2)])
+	# Two emitter prongs at the tip, with the arc crackling between them.
+	var prong_a := PackedVector2Array([barrel[0], barrel[0] + Vector2(-6, -12), barrel[0] + Vector2(-1, -14), barrel[0] + Vector2(5, -3)])
+	var prong_b := PackedVector2Array([barrel[1] + Vector2(-5, 2), barrel[1] + Vector2(-4, -12), barrel[1] + Vector2(1, -13), barrel[1]])
+	for prong in [prong_a, prong_b]:
+		gun.draw_colored_polygon(prong, Color("#4a6070"))
+		gun.draw_polyline(prong + PackedVector2Array([prong[0]]), dark, 1.5)
 	gun.draw_colored_polygon(barrel, Color("#3d5160"))
+	# Heat glows through the barrel plating.
+	if sim.heat > 0.05:
+		gun.draw_colored_polygon(barrel, Color(heat_col, 0.35 * sim.heat))
 	gun.draw_polyline(barrel + PackedVector2Array([barrel[0]]), dark, 2.0)
-	# The coils light up as the weapon recharges between shots.
+	# Three coils: they light as the weapon recharges between shots and shift color as it heats.
 	var charged := 1.0 - sim.shot_cooldown / float(Game.scavenge["weapon"]["cooldown"])
 	for k in 3:
 		var t := 0.25 + k * 0.22
-		var lit := charged >= (k + 1) / 3.0
-		gun.draw_line(barrel[0].lerp(barrel[3], t), barrel[1].lerp(barrel[2], t), region_col.lightened(0.2) if lit else Color("#4d6266"), 2.0)
-	gun.draw_circle(base + Vector2(-28, -53), 5.0, dark)
-	gun.draw_circle(base + Vector2(-28, -53), 2.5, region_col.lightened(0.4))
-	gun.draw_line(base + Vector2(-6, 30), base + Vector2(22, 24), Color("#4d6266"), 3.0)
+		var lit := charged >= (k + 1) / 3.0 and not sim.overheated
+		var a := barrel[0].lerp(barrel[3], t)
+		var b := barrel[1].lerp(barrel[2], t)
+		if lit or sim.overheated:
+			gun.draw_line(a, b, Color(heat_col, 0.35), 5.0)
+		gun.draw_line(a, b, heat_col if lit or sim.overheated else Color("#4d6266"), 2.0)
+	# A live arc flickers between the prong tips while the pistol is charged and ready.
+	var tip_a := prong_a[2]
+	var tip_b := prong_b[2]
+	if charged >= 1.0 and not sim.overheated and randf() < 0.6:
+		var mid := tip_a.lerp(tip_b, 0.5) + Vector2(randf_range(-2, 2), randf_range(-4, 1))
+		gun.draw_polyline(PackedVector2Array([tip_a, mid, tip_b]), Color(heat_col, 0.5), 3.0)
+		gun.draw_polyline(PackedVector2Array([tip_a, mid, tip_b]), Color(1, 1, 1, 0.9), 1.0)
+	gun.draw_circle(tip_a, 1.6, heat_col)
+	gun.draw_circle(tip_b, 1.6, heat_col)
+	gun.draw_circle(o + Vector2(-28, -53), 5.0, dark)
+	gun.draw_circle(o + Vector2(-28, -53), 2.5, heat_col.lightened(0.3))
+	gun.draw_line(o + Vector2(-6, 30), o + Vector2(22, 24), Color("#4d6266"), 3.0)
+	gun.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	# Muzzle flare: a starburst in the region's color around a white-hot core.
+	if flash > 0.0:
+		var f := flash / 0.08
+		gun.draw_circle(muzzle, 16.0 * f, Color(region_col.lightened(0.4), 0.3 * f))
+		for i in 6:
+			var ang := randf() * TAU
+			var len := randf_range(8.0, 18.0) * f
+			var side := Vector2.from_angle(ang + PI / 2.0) * 2.2
+			gun.draw_colored_polygon(PackedVector2Array([muzzle + side, muzzle + Vector2.from_angle(ang) * len, muzzle - side]), Color(region_col.lightened(0.6), 0.85))
+		gun.draw_circle(muzzle, 5.0 * f + 1.0, Color(1, 1, 0.92))
+	for puff in steam:
+		var k: float = puff["life"] / 0.7
+		gun.draw_circle(puff["p"], 4.0 + (1.0 - k) * 9.0, Color(0.88, 0.9, 0.92, 0.6 * k))
+		gun.draw_circle(puff["p"] + Vector2(-1, -1), 2.0 + (1.0 - k) * 5.0, Color(1, 1, 1, 0.5 * k))
+
+
+## The shot as a jagged arc of lightning from the muzzle to where it struck, re-drawn every frame so
+## it crackles, with a few forks and a burst of sparks at the far end.
+func _draw_bolt(muzzle: Vector2) -> void:
+	if bolt.is_empty() or camera.is_position_behind(bolt["to"]):
+		return
+	var a: float = bolt["life"] / 0.12
+	var end := camera.unproject_position(bolt["to"])
+	var span := end - muzzle
+	var n := clampi(int(span.length() / 12.0), 6, 16)
+	var normal := Vector2(-span.y, span.x).normalized()
+	var amp := minf(9.0, span.length() * 0.05)
+	var pts := PackedVector2Array([muzzle])
+	for i in range(1, n):
+		var t := float(i) / n
+		pts.append(muzzle + span * t + normal * randf_range(-1.0, 1.0) * amp * sin(PI * t))
+	pts.append(end)
+	var col := Color("#ffd75e") if bolt["crit"] else region_col.lightened(0.45)
+	var w := 0.5 + 0.5 * a
+	gun.draw_polyline(pts, Color(col, 0.22 * a), 8.0 * w)
+	gun.draw_polyline(pts, Color(col, 0.75 * a), 3.0 * w)
+	gun.draw_polyline(pts, Color(1, 1, 1, a), 1.2)
+	for fork in 2:
+		var i := randi_range(2, n - 2)
+		var p := pts[i]
+		var fk := PackedVector2Array([p])
+		for s in 3:
+			p += (span.normalized().rotated(randf_range(-0.9, 0.9))) * randf_range(5.0, 11.0) + normal * randf_range(-4.0, 4.0)
+			fk.append(p)
+		gun.draw_polyline(fk, Color(col, 0.6 * a), 1.0)
+	# Impact: a glow and sparks; brighter and wider on a weak spot.
+	var big := 1.6 if bolt["crit"] else 1.0
+	if bolt["hit"]:
+		gun.draw_circle(end, 10.0 * big * a, Color(col, 0.35 * a))
+	gun.draw_circle(end, 3.0 * big, Color(1, 1, 1, a))
+	for i in 7:
+		var d := Vector2.from_angle(randf() * TAU)
+		gun.draw_line(end + d * 2.0, end + d * randf_range(5.0, 12.0) * big, Color(col.lightened(0.3), a), 1.0)
+	if bolt["crit"]:
+		gun.draw_arc(end, (1.0 - a) * 22.0 + 4.0, 0.0, TAU, 24, Color(col, a), 1.5)
 
 
 func _draw_minimap() -> void:
@@ -476,6 +623,20 @@ func _update_hud() -> void:
 		UI.set_text(objective, "%s  /  Beacon %dm %s  /  %s" % [Game.region(region).get("name", "Wilds"), roundi(dist), arrow, goal])
 
 
+## Steam puffs off the barrel while the pistol vents after overheating.
+func _update_steam(dt: float) -> void:
+	steam_timer -= dt
+	if sim.overheated and steam_timer <= 0.0:
+		steam_timer = 0.06
+		var base := _gun_base()
+		steam.append({"p": base + Vector2(randf_range(-30, -4), randf_range(-50, -20)), "v": Vector2(randf_range(-14, 6), randf_range(-40, -24)), "life": 0.7})
+	for puff in steam.duplicate():
+		puff["life"] -= dt
+		puff["p"] += puff["v"] * dt
+		if puff["life"] <= 0.0:
+			steam.erase(puff)
+
+
 func _say(text: String, col := UI.CHARGE) -> void:
 	UI.set_text(toast, text)
 	toast.add_theme_color_override("font_color", col)
@@ -485,6 +646,11 @@ func _say(text: String, col := UI.CHARGE) -> void:
 # --- Frames and input -----------------------------------------------------------
 
 func _process(dt: float) -> void:
+	# The last shot's arc fades before this frame's firing, so a new one is always drawn at least once.
+	if not bolt.is_empty():
+		bolt["life"] -= minf(dt, 0.05)
+		if bolt["life"] <= 0.0:
+			bolt = {}
 	if sim.state == "playing" and started and not paused and overlay == null:
 		# The browser drops the pointer lock itself when Esc is pressed; treat losing it as pausing.
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -497,6 +663,13 @@ func _process(dt: float) -> void:
 	toast_time = maxf(0.0, toast_time - dt)
 	toast.modulate.a = clampf(toast_time / 0.4, 0.0, 1.0)
 	flash = maxf(0.0, flash - dt)
+	recoil = maxf(0.0, recoil - dt * 7.0)
+	_update_steam(dt)
+	for p in popups.duplicate():
+		p["life"] -= dt
+		p["at"].y += dt * 0.7
+		if p["life"] <= 0.0:
+			popups.erase(p)
 	marker = maxf(0.0, marker - dt)
 	shake = maxf(0.0, shake - dt)
 	_update_hud()
@@ -508,9 +681,17 @@ func _process(dt: float) -> void:
 func _play(dt: float) -> void:
 	var move := Vector2(float(_down(KEY_D)) - float(_down(KEY_A)), float(_down(KEY_W)) - float(_down(KEY_S)))
 	var turn := (float(_down(KEY_RIGHT)) - float(_down(KEY_LEFT)) + float(_down(KEY_E)) - float(_down(KEY_Q))) * float(Game.scavenge["player"]["turn_speed"]) * dt
+	var take := look * (1.0 - exp(-dt * LOOK_SMOOTH))
+	look -= take
+	turn += take
+	dry_click = maxf(0.0, dry_click - dt)
 	if _down(KEY_SPACE) or _down(KEY_MOUSE_FIRE):
 		if sim.shoot():
 			flash = 0.08
+			recoil = 1.0
+		elif sim.overheated and dry_click <= 0.0:
+			dry_click = 0.3
+			sfx.play("empty", 0.8)
 	var events: Array = sim.events.duplicate()
 	sim.step(dt, move, turn)
 	events.append_array(sim.events)
@@ -539,10 +720,47 @@ func _react(ev: Dictionary) -> void:
 	match ev["type"]:
 		"shot":
 			sfx.play("shot", 0.8)
+			var to: Vector2 = ev["to"]
+			# Ends on the creature's body if it struck one, else on the wall at eye height.
+			var height := EYE - 0.1
+			if ev["hit"]:
+				height = minf(EYE - 0.1, 0.6)
+			bolt = {"to": Vector3(to.x, height, to.y) - Vector3(ev["dir"].x, 0, ev["dir"].y) * 0.15, "life": 0.12, "hit": ev["hit"], "crit": ev.get("crit", false)}
 		"hit":
-			sfx.play("hit", 0.9)
+			sfx.play("crit" if ev["crit"] else "hit", 0.9)
 			marker = 0.12
 			marker_kill = false
+			marker_crit = ev["crit"]
+			if bolt.has("to"):
+				bolt["crit"] = ev["crit"]
+				bolt["to"].y = clampf(float(ev["height"]) * 0.7, 0.3, EYE - 0.1)
+			popups.append({"at": Vector3(ev["at"].x, float(ev["height"]) * 1.35 + 0.1, ev["at"].y), "text": str(roundi(ev["damage"])), "life": 0.6, "crit": ev["crit"]})
+			_burst(ev["at"], float(ev["height"]) * 0.6, region_col.lightened(0.5), 6 if ev["crit"] else 3, 0.05, 3.0)
+		"overheat":
+			sfx.play("overheat")
+			_say("Overheated! Venting...", Color("#ff6a4a"))
+		"vented":
+			sfx.play("vent", 0.6)
+		"rush":
+			sfx.play("charge", _volume_of(ev["id"]) * 0.8)
+		"slam_windup":
+			sfx.play("windup", 1.0)
+		"slam":
+			sfx.play("slam", 1.0)
+			shake = maxf(shake, 0.3 if sim.pos.distance_to(ev["at"]) < ev["radius"] + 1.0 else 0.12)
+			_slam_dust(ev["at"], ev["radius"])
+		"charge_windup":
+			sfx.play("charge", _volume_of(ev["id"]))
+			if not _told.has("charge"):
+				_told["charge"] = true
+				_say("It's lowering its head: get out of its path!", UI.BAD)
+		"charge":
+			sfx.play("spawn", 0.8)
+		"crash":
+			sfx.play("slam", 0.7)
+			shake = maxf(shake, 0.15)
+			_burst(ev["at"], 1.0, Color("#b9c7c3"), 12, 0.08, 3.5)
+			_say("It slammed into the wall. It's dazed!", UI.GOOD)
 		"kill":
 			sfx.play("kill")
 			marker = 0.2
@@ -569,7 +787,8 @@ func _react(ev: Dictionary) -> void:
 			sfx.play("splat", 0.4)
 		"spawn":
 			sfx.play("spawn")
-			_say("Something heard you...", UI.WARN)
+			var behind: bool = ev.has("at") and sim.forward().dot((ev["at"] - sim.pos).normalized()) < -0.2
+			_say("Something is coming up behind you..." if behind else "Something heard you...", UI.WARN)
 		"wild_seen":
 			sfx.play("medkit", 0.7)
 			_say("Something is watching you. It isn't hostile...", Game.rarity_color(String(Game.model(String(sim.wild["model"]))["rarity"])))
@@ -586,6 +805,92 @@ func _volume_of(id) -> float:
 		if e["id"] == id:
 			return clampf(1.2 - sim.pos.distance_to(e["pos"]) / 14.0, 0.15, 1.0)
 	return 0.5
+
+
+## A slam throws up a ring of dust as far as it reaches.
+func _slam_dust(at: Vector2, radius: float) -> void:
+	for i in 10:
+		var d := Vector2.from_angle(i * TAU / 10.0)
+		_burst(at + d * radius * 0.9, 0.15, Color("#9aa7a3"), 4, 0.09, 2.5)
+
+
+## A flat marking on the floor: a disc or a strip, for telegraphing big attacks.
+func _ground_mark(col: Color) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2.ONE
+	var mat := _unshaded(col)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	plane.material = mat
+	mi.mesh = plane
+	world.add_child(mi)
+	return mi
+
+
+## Draws what a big creature is about to do: a red disc that fills toward a slam's full reach, and
+## the lane a charge will run down (it narrows once the aim is locked).
+func _telegraphs(e: Dictionary) -> void:
+	var id = e["id"]
+	if e["slamming"]:
+		var r := float(e["slam"]["radius"])
+		if not slam_nodes.has(id):
+			var outer := MeshInstance3D.new()
+			var inner := MeshInstance3D.new()
+			# A hard bright edge so the reach reads on any floor.
+			var edge := MeshInstance3D.new()
+			var torus := TorusMesh.new()
+			torus.inner_radius = r - 0.1
+			torus.outer_radius = r
+			torus.rings = 48
+			torus.material = _unshaded(Color(WARN_MARK, 0.85))
+			edge.mesh = torus
+			edge.scale = Vector3(1, 0.05, 1)
+			for n in [outer, inner, edge]:
+				world.add_child(n)
+			slam_nodes[id] = [outer, inner, edge]
+		var fill: float = 1.0 - e["windup"] / float(e["slam"]["windup"])
+		var nodes: Array = slam_nodes[id]
+		nodes[0].mesh = _disc_mesh(r, Color(WARN_MARK, 0.14))
+		nodes[1].mesh = _disc_mesh(maxf(0.1, r * fill), Color(WARN_MARK, 0.38))
+		for k in 3:
+			nodes[k].position = Vector3(e["pos"].x, 0.03 + k * 0.004, e["pos"].y)
+	elif slam_nodes.has(id):
+		for n in slam_nodes[id]:
+			n.queue_free()
+		slam_nodes.erase(id)
+	if e["charge_state"] == "aim":
+		if not charge_nodes.has(id):
+			charge_nodes[id] = _ground_mark(Color(WARN_MARK, 0.3))
+		var lane: Vector2 = e["charge_dir"]
+		var length := float(e["charge"]["range"][1])
+		var locked: bool = e["charge_time"] <= float(e["charge"].get("lock", 0.4))
+		var width: float = (e["radius"] + 0.35) * 2.0 * (1.0 if locked else 1.3)
+		var mi: MeshInstance3D = charge_nodes[id]
+		mi.scale = Vector3(length, 1, width)
+		mi.rotation = Vector3(0, -lane.angle(), 0)
+		var mid: Vector2 = e["pos"] + lane * length * 0.5
+		mi.position = Vector3(mid.x, 0.03, mid.y)
+		(mi.mesh as PlaneMesh).material.albedo_color = Color(WARN_MARK, 0.5 if locked else 0.22 + 0.1 * sin(sim.time * 20.0))
+	elif charge_nodes.has(id):
+		charge_nodes[id].queue_free()
+		charge_nodes.erase(id)
+
+
+var _discs := {}
+
+
+## A flat disc of radius `r`, cached by size so the slam marker doesn't build a mesh every frame.
+func _disc_mesh(r: float, col: Color) -> Mesh:
+	var key := "%.2f/%s" % [snappedf(r, 0.05), col.to_html()]
+	if not _discs.has(key):
+		var disc := CylinderMesh.new()
+		disc.top_radius = snappedf(r, 0.05)
+		disc.bottom_radius = disc.top_radius
+		disc.height = 0.01
+		disc.radial_segments = 32
+		disc.material = _unshaded(col)
+		_discs[key] = disc
+	return _discs[key]
 
 
 ## A killed creature's sprite flashes and shrinks away instead of vanishing.
@@ -620,15 +925,36 @@ func _sync_world(dt: float) -> void:
 			col = Color(2.5, 2.5, 2.5)
 		elif e["windup"] > 0.0:
 			# Rearing up, glowing hot, just before a blow lands.
-			rear = 1.12
+			rear = 1.12 if not e["slamming"] else 1.0 + 0.2 * (1.0 - e["windup"] / float(e["slam"]["windup"]))
 			col = Color(1.8, 0.7, 0.6)
+		elif e["charge_state"] == "aim":
+			# Head down, pawing, flickering hot.
+			rear = 0.92
+			col = Color(1.8, 0.9, 0.5) if fmod(sim.time, 0.16) < 0.08 else Color(1.3, 0.6, 0.4)
+		elif e["charge_state"] == "run" or e["rush_time"] > 0.0:
+			col = Color(1.6, 0.55, 0.45)
+			wobble *= 2.5
+		elif e["stagger"] > 0.5:
+			# Dazed after a crash: dim and swaying.
+			col = Color(0.6, 0.6, 0.8)
+			wobble = sin(sim.time * 8.0) * 0.08
 		s.modulate = col
+		_telegraphs(e)
 		s.scale = Vector3.ONE * rear
 		s.position = Vector3(e["pos"].x, size * rear * 0.5 + wobble - 0.08, e["pos"].y)
 	for id in sprites.keys():
 		if not alive.has(id):
 			sprites[id].queue_free()
 			sprites.erase(id)
+	for id in slam_nodes.keys():
+		if not alive.has(id):
+			for n in slam_nodes[id]:
+				n.queue_free()
+			slam_nodes.erase(id)
+	for id in charge_nodes.keys():
+		if not alive.has(id):
+			charge_nodes[id].queue_free()
+			charge_nodes.erase(id)
 	var present := {}
 	for p in sim.pickups:
 		present[p["id"]] = true
@@ -694,7 +1020,7 @@ func _input(event: InputEvent) -> void:
 		return
 	elif event is InputEventMouseMotion:
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-			sim.yaw = wrapf(sim.yaw + event.relative.x * MOUSE_TURN, -PI, PI)
+			look += clampf(event.relative.x, -LOOK_SPIKE, LOOK_SPIKE) * MOUSE_TURN * Game.look_speed()
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not paused:
 		if event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
@@ -713,6 +1039,7 @@ func _panel(title: String, color: Color) -> Control:
 	if overlay != null:
 		overlay.queue_free()
 	keys.clear()
+	look = 0.0
 	locked = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	overlay = Control.new()
@@ -741,9 +1068,27 @@ func _intro() -> void:
 	var met := Game.guide_met_count(residents)
 	var open := (Game.RARITY_ORDER as Array).filter(func(r): return Game.rarity_open(region, String(r)))
 	box.add_child(UI.place(UI.rich("{leaf} Wild creatures here: %d of %d met.  Turning up: %s." % [met, residents.size(), ", ".join(open)], 7, UI.GOOD), 172, 183, 296, 12))
-	box.add_child(UI.place(UI.wrap_label("WASD move   /   mouse, arrows or Q E turn   /   click or Space fire   /   Esc pause. Creatures rear up before they strike: step back.", 296, 7, UI.FAINT), 172, 200, 296, 30))
+	box.add_child(UI.place(UI.wrap_label("WASD move  /  mouse or Q E turn  /  click or Space fire  /  Esc pause. Shots heat the pistol; hits dead center strike weak spots. Red on the ground: get clear.", 296, 7, UI.FAINT), 172, 197, 296, 24))
+	_look_control(box, 223)
 	box.add_child(UI.place(UI.button("Back", _leave, 9), 172, 242, 100, 22))
 	box.add_child(UI.place(UI.primary(UI.button("SET OUT", _begin, 10), region_col), 348, 240, 120, 24))
+
+
+## "Look speed  -  1.00x  +": how far the view turns for a given mouse movement. Remembered on this
+## device.
+func _look_control(box: Control, y: float) -> void:
+	box.add_child(UI.place(UI.label("Look speed", 8, UI.DIM), 172, y + 2, 70, 12))
+	look_label = UI.label("", 8, UI.TEXT)
+	look_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(UI.place(UI.button("-", func(): _step_look(-1), 8), 244, y, 18, 15))
+	box.add_child(UI.place(look_label, 264, y + 2, 40, 12))
+	box.add_child(UI.place(UI.button("+", func(): _step_look(1), 8), 306, y, 18, 15))
+	_step_look(0)
+
+
+func _step_look(direction: int) -> void:
+	var v := Game.step_look_speed(direction) if direction != 0 else Game.look_speed()
+	UI.set_text(look_label, "%.2fx" % v)
 
 
 func _begin() -> void:
@@ -761,6 +1106,7 @@ func _close_overlay() -> void:
 func _pause() -> void:
 	var box := _panel("PAUSED", UI.ACCENT)
 	box.add_child(UI.place(UI.wrap_label("Cells collected: %d. Turning back keeps %d of them." % [sim.cells, floori(sim.cells * float(Game.scavenge["death_keep"]))], 296, 8, UI.DIM), 172, 134, 296, 30))
+	_look_control(box, 176)
 	box.add_child(UI.place(UI.button("Turn back", _abandon, 9), 172, 242, 120, 22))
 	box.add_child(UI.place(UI.primary(UI.button("RESUME", _resume, 10)), 348, 240, 120, 24))
 

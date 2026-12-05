@@ -10,6 +10,8 @@ const AIM_ERROR := 0.05
 
 var sim
 var greedy := true
+## Plays like someone who found a safe spot: retreats and shoots instead of moving around fights.
+var camp := false
 var rng := RandomNumberGenerator.new()
 var _paths := {}
 var _noticed := {}
@@ -19,9 +21,10 @@ var _strafe := 1.0
 var _strafe_timer := 0.0
 
 
-func _init(run, collect_everything := true) -> void:
+func _init(run, collect_everything := true, camper := false) -> void:
 	sim = run
 	greedy = collect_everything
+	camp = camper
 	rng.seed = 77
 
 
@@ -43,7 +46,10 @@ func think(dt: float) -> Dictionary:
 		var off := absf(angle_difference(sim.yaw + turn, to.angle()))
 		var on_target := absf(to.cross(Vector2.from_angle(sim.yaw + turn))) < float(target["radius"]) + 0.1 and off < 0.5
 		var move := Vector2(_strafe * 0.7, 0)
-		if _calming():
+		if camp:
+			# Backs away down whatever corridor is behind it and shoots, never closing in.
+			move = Vector2(0, -1.0 if to.length() < 8.0 else 0.0)
+		elif _calming():
 			move = Vector2.ZERO
 		if target["windup"] > 0.0 or to.length() < float(target["reach"]) + 0.9:
 			move.y = -1.0
@@ -59,9 +65,37 @@ func think(dt: float) -> Dictionary:
 
 func step(dt: float) -> void:
 	var input := think(dt)
-	if input["fire"]:
+	var dodge := _dodge()
+	if dodge != Vector2.ZERO:
+		input["move"] = dodge
+	# Like a player who watches the heat bar: lets it cool before it locks up, unless pressed close.
+	var close: bool = sim.enemies.any(func(e): return e["awake"] and sim.pos.distance_to(e["pos"]) < 3.0)
+	if input["fire"] and (sim.heat < 0.85 or close):
 		sim.shoot()
 	sim.step(dt, input["move"], input["turn"])
+
+
+## Getting out of the way of the big attacks, once it has had a moment to react: backing out of a
+## slam's reach, and sidestepping a charge.
+func _dodge() -> Vector2:
+	for e in sim.enemies:
+		var d: float = sim.pos.distance_to(e["pos"])
+		if e["slamming"] and e["windup"] < float(e["slam"]["windup"]) - REACTION and d < float(e["slam"]["radius"]) + 0.8:
+			return _local((sim.pos - e["pos"]).normalized())
+		if e["charge_state"] == "aim" and e["charge_time"] < float(e["charge"]["windup"]) - REACTION and d < 15.0:
+			# Out of the lane, on whichever side it's already nearer.
+			var lane: Vector2 = e["charge_dir"]
+			var side := Vector2(-lane.y, lane.x)
+			if (sim.pos - e["pos"]).dot(side) < 0.0:
+				side = -side
+			return _local(side)
+	return Vector2.ZERO
+
+
+## A direction on the map as the bot's move input (strafe right, forward).
+func _local(dir: Vector2) -> Vector2:
+	var f: Vector2 = sim.forward()
+	return Vector2(dir.dot(Vector2(-f.y, f.x)), dir.dot(f))
 
 
 ## Standing beside a wild creature that isn't calm yet: hold still and let it settle.

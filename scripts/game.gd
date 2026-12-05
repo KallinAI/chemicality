@@ -863,6 +863,37 @@ func points(type_id: String) -> int:
 
 # --- Scavenge runs -----------------------------------------------------------
 
+const PREFS_PATH := "user://prefs.cfg"
+const LOOK_SPEEDS := [0.25, 0.4, 0.55, 0.7, 0.85, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5]
+var _look_speed := -1.0
+
+
+## Mouse look speed for scavenge runs, as a multiple of the default. A device preference, kept apart
+## from the save so a new game or a cloud save from another computer leaves it alone.
+func look_speed() -> float:
+	if _look_speed < 0.0:
+		_look_speed = 1.0
+		var cf := ConfigFile.new()
+		if persist and cf.load(PREFS_PATH) == OK:
+			_look_speed = clampf(float(cf.get_value("scavenge", "look_speed", 1.0)), LOOK_SPEEDS[0], LOOK_SPEEDS[-1])
+	return _look_speed
+
+
+## Steps the look speed up or down the LOOK_SPEEDS ladder and remembers it.
+func step_look_speed(direction: int) -> float:
+	var at := 0
+	for i in LOOK_SPEEDS.size():
+		if absf(LOOK_SPEEDS[i] - look_speed()) < absf(LOOK_SPEEDS[at] - look_speed()):
+			at = i
+	_look_speed = LOOK_SPEEDS[clampi(at + direction, 0, LOOK_SPEEDS.size() - 1)]
+	if persist:
+		var cf := ConfigFile.new()
+		cf.load(PREFS_PATH)
+		cf.set_value("scavenge", "look_speed", _look_speed)
+		cf.save(PREFS_PATH)
+	return _look_speed
+
+
 ## Reactor cells banked from scavenge runs.
 func cells() -> int:
 	return int(save.get("cells", 0))
