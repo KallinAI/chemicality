@@ -126,5 +126,29 @@
     "start_cells": 100,
     "refund_min": 0.25,
     "refund_max": 0.5
+  },
+  "discovery": {
+    "open_after": {
+      "common": 0,
+      "uncommon": 2,
+      "rare": 4,
+      "legendary": 6
+    },
+    "weights": {
+      "common": 60,
+      "uncommon": 28,
+      "rare": 10,
+      "legendary": 2
+    },
+    "unmet_bonus": 3.0,
+    "chance": 0.55,
+    "pity_step": 0.2,
+    "calm_seconds": 3.0,
+    "calm_radius": 2.2,
+    "ambush_pack": [
+      "skitter",
+      "crawler",
+      "skitter"
+    ]
   }
 }

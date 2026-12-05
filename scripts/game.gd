@@ -460,16 +460,9 @@ func models_of_class(cls: String) -> Array:
 	return out
 
 
-## Primary builds for species the field guide can show under the current discovery rules.
+## Primary builds of every species in a class (the first build of each element), common first.
 func guide_species(cls: String) -> Array:
-	var residents := {}
-	for stage in stages:
-		var id := stage_creature(stage)
-		if id != "":
-			residents[id] = true
-	return models_of_class(cls).filter(func(id):
-		var builds: Array = element_for_model(id).get("models", [id])
-		return id == builds[0] and builds.any(func(build): return has_met(build) or residents.has(build)))
+	return models_of_class(cls).filter(func(id): return String(element_for_model(id).get("models", [id])[0]) == id)
 
 
 func guide_met_count(ids: Array) -> int:
@@ -948,21 +941,32 @@ func stage_creature(stage: Dictionary) -> String:
 func discovery_stages(model_id: String) -> Array:
 	return stages.filter(func(st): return stage_creature(st) == model_id)
 
-## Creature ids introduced by a region's stages, in campaign order.
+## Species that live in a region: every species of its class, common first.
 func region_residents(rid: String) -> Array:
-	var chain := region_stages(rid)
-	chain.sort_custom(func(a, b): return _stage_order(a) < _stage_order(b))
-	var ids := []
-	for st in chain:
-		var id := stage_creature(st)
-		if id != "" and not ids.has(id):
-			ids.append(id)
-	return ids
+	return guide_species(String(region(rid).get("type", "")))
 
 
-## The regions a creature lives in.
+## Every build that can turn up in a region (alternate builds count separately).
+func habitat(rid: String) -> Array:
+	var cls := String(region(rid).get("type", ""))
+	return models_of_class(cls) if cls != "" else []
+
+
+## Whether a rarity turns up in a region yet: deeper finds wait until more of its stages are cleared
+## (data/scavenge.json "discovery" "open_after").
+func rarity_open(rid: String, rarity: String) -> bool:
+	return region_cleared(rid) >= int(scavenge["discovery"]["open_after"].get(rarity, 99))
+
+
+## Stages a region needs cleared before a rarity turns up there.
+func rarity_gate(rarity: String) -> int:
+	return int(scavenge["discovery"]["open_after"].get(rarity, 99))
+
+
+## The regions a creature lives in: the one of its class.
 func homes_of(model_id: String) -> Array:
-	return regions.filter(func(r): return region_residents(String(r["id"])).has(model_id)).map(func(r): return String(r["id"]))
+	var cls := String(model(model_id).get("class", ""))
+	return regions.filter(func(r): return String(r["type"]) == cls).map(func(r): return String(r["id"]))
 
 
 func has_met(model_id: String) -> bool:
