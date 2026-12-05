@@ -22,7 +22,8 @@ const REAR_SIGHT_UV := Vector2(0.326, 0.443)
 const SHOT_COLOR := Color("#8ff5ff")
 const FLASH_TIME := 0.11
 const RECOIL_TIME := 0.17
-const MOUSE_TURN := 0.0032
+const MOUSE_TURN := 0.0020
+const DANGER := Color("#ff9b65")
 ## The mouse button counts as a held key for firing.
 const KEY_MOUSE_FIRE := -1
 
@@ -61,11 +62,15 @@ var locked := false
 var started := false
 var banked := false
 var bob := 0.0
+var sway := 0.0
+var vent := 0.0
+var warnings := {}
 var flash := 0.0
 var recoil := 0.0
 var shot_at := Vector3.ZERO
 var marker := 0.0
 var marker_kill := false
+var marker_crit := false
 var guardian_seen := false
 ## The wild creature's billboard and the 2D canvas it is painted on.
 var wild_sprite: Sprite3D
@@ -359,7 +364,7 @@ func _draw_effects() -> void:
 		effects_layer.draw_line(c + d * 3, c + d * 7, Color("#081018"), 3.0)
 		effects_layer.draw_line(c + d * 3, c + d * 7, cross_col, 1.0)
 	if marker > 0.0:
-		var col := Color(UI.BAD if marker_kill else Color.WHITE, minf(1.0, marker / 0.1))
+		var col := Color(UI.BAD if marker_kill else (UI.WARN if marker_crit else Color.WHITE), minf(1.0, marker / 0.1))
 		var r := 9.0 if marker_kill else 7.0
 		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
 			effects_layer.draw_line(c + d * 4, c + d * r, col, 1.5)
@@ -401,10 +406,10 @@ func _weapon_size() -> Vector2:
 ## Keep the painted bore aimed at the crosshair even while the hand sways or kicks back.
 func _weapon_pose() -> Transform2D:
 	var size := _weapon_size()
-	var roll := sin(bob) * 0.052
+	var roll := sin(bob) * 0.024 * sway
 	var axis := ((MUZZLE_UV - REAR_SIGHT_UV) * size).normalized().rotated(roll)
 	var kick := pow(clampf(recoil / RECOIL_TIME, 0.0, 1.0), 2.0)
-	var distance := 68.0 + sin(bob * 2.0) * 1.8 + kick * 12.0
+	var distance := 71.0 + sin(bob * 2.0) * 1.2 * sway + kick * 7.0
 	return Transform2D(roll, CROSSHAIR - axis * distance)
 
 
@@ -414,14 +419,34 @@ func _draw_gun() -> void:
 	var muzzle := pose.origin
 	gun.draw_set_transform_matrix(pose)
 	gun.draw_texture_rect(PISTOL_ART, Rect2(-MUZZLE_UV * size, size), false)
+	# The heat cue sits on the painted coil windows above the frame.
+	var heat_color := SHOT_COLOR.lerp(DANGER, smoothstep(0.35, 0.90, sim.heat))
+	var heat_glow := smoothstep(0.25, 0.92, sim.heat)
+	for uv in [Vector2(0.22, 0.25), Vector2(0.43, 0.25)]:
+		var coil: Vector2 = (uv - MUZZLE_UV) * size
+		for i in range(4, 0, -1):
+			gun.draw_circle(coil, i * 1.7, Color(heat_color, heat_glow * 0.10), true, -1, true)
+		if vent > 0.0:
+			for i in 5:
+				var u := fposmod(sim.time * 1.25 + i * 0.21, 1.0)
+				var steam: Vector2 = coil + Vector2((uv.x - MUZZLE_UV.x) * u * 55, -u * 29)
+				gun.draw_circle(steam, 1.0 + 4.0 * u, Color("#d7e1e0", vent * sin(u * PI) * 0.19), true, -1, true)
 	gun.draw_set_transform(Vector2.ZERO)
+	_draw_heat(heat_color)
 	if flash <= 0.0:
 		return
 	var strength := clampf(flash / FLASH_TIME, 0.0, 1.0)
 	if not camera.is_position_behind(shot_at):
 		var impact := camera.unproject_position(shot_at) * SCREEN_SIZE / world_view.get_visible_rect().size
-		gun.draw_line(muzzle, impact, Color(SHOT_COLOR, strength * 0.43), 3.0)
-		gun.draw_line(muzzle, impact, Color(0.91, 1.0, 1.0, strength * 0.94), 1.0)
+		var span := impact - muzzle
+		var bolt := PackedVector2Array([muzzle])
+		for i in range(1, 11):
+			var u := float(i) / 11.0
+			var jitter := sin(i * 17.2 + flash * 75.0) * sin(u * PI) * 2.2 * strength
+			bolt.append(muzzle + span * u + span.normalized().orthogonal() * jitter)
+		bolt.append(impact)
+		gun.draw_polyline(bolt, Color(SHOT_COLOR, strength * 0.36), 3.2, true)
+		gun.draw_polyline(bolt, Color(0.91, 1.0, 1.0, strength * 0.95), 1.0, true)
 	var axis := (CROSSHAIR - muzzle).normalized()
 	var fan := axis.orthogonal()
 	var flare := PackedVector2Array([muzzle - axis * 3.0, muzzle + fan * 10.0 + axis * 4.0,
@@ -429,6 +454,20 @@ func _draw_gun() -> void:
 		muzzle - fan * 10.0 + axis * 6.0])
 	gun.draw_colored_polygon(flare, Color(SHOT_COLOR, strength * 0.92))
 	gun.draw_circle(muzzle + axis * 3.0, 3.0, Color(0.94, 1.0, 1.0, strength))
+
+
+func _draw_heat(col: Color) -> void:
+	var at := Vector2(404, 327)
+	var ink := Color(col, 0.95 if sim.heat > 0.7 else 0.66)
+	var label := "VENTING" if sim.overheated else "HEAT"
+	gun.draw_string_outline(ThemeDB.fallback_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 7, 3, Color("#101b22"))
+	gun.draw_string(ThemeDB.fallback_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 7, ink)
+	for i in 10:
+		var p := Rect2(at + Vector2(i * 7, 5), Vector2(5, 3))
+		gun.draw_rect(p, Color("#101b22", 0.85))
+		p.size.x *= clampf(sim.heat * 10.0 - i, 0.0, 1.0)
+		if p.size.x > 0.0:
+			gun.draw_rect(p, ink)
 
 
 func _draw_minimap() -> void:
@@ -498,6 +537,7 @@ func _process(dt: float) -> void:
 	flash = maxf(0.0, flash - elapsed)
 	marker = maxf(0.0, marker - elapsed)
 	recoil = maxf(0.0, recoil - elapsed)
+	vent = move_toward(vent, 1.0 if sim.overheated else 0.0, elapsed * 4.5)
 	_update_hud()
 	gun.queue_redraw()
 	vitals_bar.queue_redraw()
@@ -509,9 +549,11 @@ func _play(dt: float) -> void:
 	var move := Vector2(float(_down(KEY_D)) - float(_down(KEY_A)), float(_down(KEY_W)) - float(_down(KEY_S)))
 	var turn := (float(_down(KEY_RIGHT)) - float(_down(KEY_LEFT)) + float(_down(KEY_E)) - float(_down(KEY_Q))) * float(Game.scavenge["player"]["turn_speed"]) * dt
 	var lift := (float(_down(KEY_UP)) - float(_down(KEY_DOWN))) * dt * 1.65
+	var previous := sim.pos
 	sim.step(dt, move, turn, lift, _down(KEY_SPACE) or _down(KEY_MOUSE_FIRE))
-	if move != Vector2.ZERO:
-		bob += dt * 9.0
+	var stride := sim.pos.distance_to(previous)
+	bob += stride * 2.15
+	sway = move_toward(sway, clampf(stride / (dt * 3.8), 0.0, 1.0), dt * 9.0)
 	for ev in sim.events:
 		_react(ev)
 	if not guardian_seen and sim.enemies.any(func(e): return e["guardian"] and e["awake"]):
@@ -539,10 +581,11 @@ func _react(ev: Dictionary) -> void:
 			recoil = RECOIL_TIME
 			sfx.play("shot", 0.8)
 		"hit":
-			sfx.play("hit", 0.8)
-			marker = 0.12
+			marker_crit = bool(ev.get("crit", false))
+			sfx.play("crit" if marker_crit else "hit", 0.8)
+			marker = 0.18 if marker_crit else 0.12
 			marker_kill = false
-			_burst(ev["at"], SHOT_COLOR, 5, 0.032, 1.45)
+			_burst(ev["at"], UI.WARN if marker_crit else SHOT_COLOR, 11 if marker_crit else 5, 0.034, 1.45)
 		"kill":
 			sfx.play("kill")
 			marker = 0.2
@@ -565,6 +608,22 @@ func _react(ev: Dictionary) -> void:
 				_say("+%d cells" % int(ev["amount"]))
 		"windup":
 			sfx.play("windup_" + String(ev["kind"]), _volume_of(ev["id"]))
+		"overheat":
+			sfx.play("overheat", 0.75)
+		"vented":
+			sfx.play("vent", 0.55)
+		"charge_windup", "slam_windup":
+			sfx.play("windup_titan", _volume_of(ev["id"]))
+		"rush":
+			sfx.play("windup_brute", _volume_of(ev["id"]))
+		"slam", "crash":
+			sfx.play("slam", _volume_of(ev["id"]))
+			var at: Vector2 = ev["at"]
+			_burst(Vector3(at.x, 0.14, at.y), DANGER, 16, 0.073, 2.5)
+		"charge":
+			sfx.play("charge", _volume_of(ev["id"]))
+			if sprites.has(ev["id"]):
+				sprites[ev["id"]].strike(sim.time)
 		"spit", "strike":
 			if sprites.has(ev["id"]):
 				sprites[ev["id"]].strike(sim.time)
@@ -590,6 +649,46 @@ func _react(ev: Dictionary) -> void:
 			_burst(Vector3(at.x, 0.45, at.y), wild_glow.lightened(0.35), 13, 0.058, 1.1)
 			sfx.play("extract", 0.8)
 			_say("%s trusts you. Get it to the beacon!" % _wild_name(), UI.GOOD)
+
+
+func _sync_warning(e: Dictionary) -> void:
+	var id: int = e["id"]
+	var charge: bool = e["charge_state"] == "aim"
+	var slam: bool = e["slamming"]
+	if not charge and not slam:
+		if warnings.has(id):
+			warnings[id].queue_free()
+			warnings.erase(id)
+		return
+	var at: Vector2 = e["pos"]
+	if not warnings.has(id):
+		if slam:
+			warnings[id] = Terrain.ground_light(at, float(e["slam"]["radius"]) + 0.3, DANGER, true)
+		else:
+			var mark := MeshInstance3D.new()
+			var mesh := PlaneMesh.new()
+			mesh.size = Vector2.ONE
+			var mat := ShaderMaterial.new()
+			mat.shader = preload("res://assets/art/scavenge/charge-lane.gdshader")
+			mesh.material = mat
+			mark.mesh = mesh
+			warnings[id] = mark
+		world.add_child(warnings[id])
+	var warning: MeshInstance3D = warnings[id]
+	var mat := warning.mesh.material as ShaderMaterial
+	if slam:
+		var fill := 1.0 - float(e["windup"]) / float(e["slam"]["windup"])
+		mat.set_shader_parameter("tint", Color(DANGER, lerpf(0.26, 0.88, fill)))
+		return
+	var dir: Vector2 = e["charge_dir"]
+	var length := sim.charge_distance(e)
+	var width := (float(e["radius"]) + float(sim.cfg["player"]["radius"])) * 2.0
+	var mid := at + dir * length * 0.5
+	warning.position = Vector3(mid.x, 0.033, mid.y)
+	warning.rotation.y = -dir.angle()
+	warning.scale = Vector3(maxf(0.001, length), 1, width)
+	mat.set_shader_parameter("locked", e["charge_time"] <= float(e["charge"]["lock"]))
+	mat.set_shader_parameter("progress", 1.0 - float(e["charge_time"]) / float(e["charge"]["windup"]))
 
 
 func _volume_of(id) -> float:
@@ -621,6 +720,11 @@ func _sync_world(dt: float) -> void:
 			_enemy_sprite(e)
 		var actor: CreatureView = sprites[e["id"]]
 		actor.update_pose(e, sim.time, sim.forward().orthogonal(), float(sim.cfg["windup"]))
+		_sync_warning(e)
+	for id in warnings.keys():
+		if not alive.has(id):
+			warnings[id].queue_free()
+			warnings.erase(id)
 	for id in sprites.keys():
 		if not alive.has(id):
 			sprites[id].queue_free()
@@ -688,7 +792,8 @@ func _input(event: InputEvent) -> void:
 		return
 	elif event is InputEventMouseMotion:
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not paused:
-			sim.look(event.screen_relative.x * MOUSE_TURN, -event.screen_relative.y * MOUSE_TURN)
+			var motion: Vector2 = event.screen_relative.limit_length(160.0) * MOUSE_TURN * Game.look_speed()
+			sim.look(motion.x, -motion.y)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not paused:
 		if event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
@@ -732,9 +837,27 @@ func _intro() -> void:
 		box.add_child(UI.place(UI.button(">", func(): main.goto("scavenge", {"region": next_region}), 8), 438, 127, 30, 16))
 	box.add_child(UI.place(UI.wrap_label("Find reactor cells in supply crates and by defeating hostiles. Reach the beacon to keep everything. If you fall or turn back, you keep a quarter.", 296, 8, UI.DIM), 172, 146, 296, 36))
 
-	box.add_child(UI.place(UI.wrap_label("WASD move  /  mouse or arrows aim  /  click or Space fire  /  Esc pause. Step back when a creature winds up.", 296, 7, UI.FAINT), 172, 200, 296, 30))
+	box.add_child(UI.place(UI.wrap_label("WASD move  /  Mouse or arrows aim  /  Click or Space fire  /  Esc pause", 296, 7, UI.DIM), 172, 189, 296, 22))
+	_look_control(box, 215)
 	box.add_child(UI.place(UI.button("Back", _leave, 9), 172, 242, 100, 22))
 	box.add_child(UI.place(UI.primary(UI.button("SET OUT", _begin, 10), region_col), 348, 240, 120, 24))
+
+
+func _look_control(box: Control, y: float) -> void:
+	box.add_child(UI.place(UI.label("Mouse sensitivity", 8, UI.DIM), 172, y, 95, 15))
+	var readout := UI.label("%.2fx" % Game.look_speed(), 8, UI.TEXT)
+	readout.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	box.add_child(UI.place(readout, 423, y, 45, 15))
+	var slider := HSlider.new()
+	slider.min_value = 0.25
+	slider.max_value = 2.5
+	slider.step = 0.05
+	slider.value = Game.look_speed()
+	slider.value_changed.connect(func(value: float):
+		Game.set_look_speed(value)
+		UI.set_text(readout, "%.2fx" % value)
+	)
+	box.add_child(UI.place(slider, 275, y, 142, 15))
 
 
 func _begin() -> void:
@@ -752,6 +875,7 @@ func _close_overlay() -> void:
 func _pause() -> void:
 	var box := _panel("PAUSED", UI.ACCENT)
 	box.add_child(UI.place(UI.wrap_label("Cells collected: %d. Turning back keeps %d of them." % [sim.cells, floori(sim.cells * float(Game.scavenge["death_keep"]))], 296, 8, UI.DIM), 172, 134, 296, 30))
+	_look_control(box, 172)
 	box.add_child(UI.place(UI.button("Turn back", _abandon, 9), 172, 242, 120, 22))
 	box.add_child(UI.place(UI.primary(UI.button("RESUME", _resume, 10)), 348, 240, 120, 24))
 

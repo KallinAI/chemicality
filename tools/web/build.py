@@ -30,7 +30,7 @@ def export_preset():
         "scavenge/canyon-geology-1-v1.png", "scavenge/canyon-geology-2-v1.png",
         "scavenge/canyon-ridges-1-v1.png", "scavenge/canyon-ridges-2-v1.png",
         "scavenge/mineral-growth-1-v1.png", "scavenge/mineral-growth-2-v1.png",
-        "scavenge/survey-equipment-v1.png", "scavenge/canyon.gdshader", "scavenge/ground-light.gdshader",
+        "scavenge/survey-equipment-v1.png", "scavenge/canyon.gdshader", "scavenge/ground-light.gdshader", "scavenge/charge-lane.gdshader",
     }
     artwork.update(path.relative_to(ROOT / "assets/art").as_posix()
                    for path in (ROOT / "assets/art/expedition").glob("trail-*-v1.png"))
