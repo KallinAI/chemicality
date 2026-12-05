@@ -4,6 +4,10 @@ extends RefCounted
 ## with a hitscan weapon, collects reactor cells, and keeps them by reaching the extraction beacon,
 ## which a guardian watches over. Dying or abandoning the run keeps only a share (death_keep).
 ##
+## Some runs hold a wild creature (`wild`). Standing beside it for a moment calms it, though the
+## noise draws a pack; a calmed creature follows the survivor and comes home only if the run is
+## extracted.
+##
 ## Creatures wind up before a melee blow, so stepping back in time dodges it, and some spit slow
 ## globs that can be sidestepped. Shots knock creatures back a little.
 ##
@@ -46,13 +50,17 @@ var projectiles: Array = []
 ## "spawn"|"windup"|"spit"|"splat"|"miss", ...}
 var events: Array = []
 
+## The run's wild creature, or empty: {"model", "pos", "calm" (seconds so far), "calmed", "seen",
+## "ambushed"}.
+var wild: Dictionary = {}
+
 var _next_id := 0
 var _reinforce_timer := 0.0
 var _flow := PackedInt32Array()
 var _flow_from := Vector2i(-1, -1)
 
 
-func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0) -> void:
+func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wild_model := "") -> void:
 	cfg = config
 	rng.seed = seed_value
 	etype = enemy_type
@@ -84,6 +92,27 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0) -> 
 		else:
 			amount = int(cfg["medkit_hp"])
 		_add_pickup(String(p["kind"]), level.center_of(p["cell"]), amount)
+	if wild_model != "":
+		_place_wild(wild_model)
+
+
+## Puts the wild creature in a room away from the crash site and the beacon (a random one, so finding
+## it takes some exploring).
+func _place_wild(model_id: String) -> void:
+	var options: Array[Rect2i] = []
+	for r in level.rooms:
+		if not r.has_point(level.start) and not r.has_point(level.exit):
+			options.append(r)
+	if options.is_empty():
+		options = level.rooms.duplicate()
+	var room: Rect2i = options[rng.randi_range(0, options.size() - 1)]
+	wild = {"model": model_id, "pos": level.center_of(room.get_center()) + Vector2(0.3, -0.2), "calm": 0.0,
+		"calmed": false, "seen": false, "ambushed": false}
+
+
+## The wild creature's discovery settings (data/scavenge.json "discovery").
+func _disc(key: String, fallback: Variant) -> Variant:
+	return (cfg.get("discovery", {}) as Dictionary).get(key, fallback)
 
 
 func forward() -> Vector2:
@@ -138,6 +167,7 @@ func step(dt: float, move: Vector2, turn := 0.0) -> void:
 	_update_projectiles(dt)
 	_collect()
 	_reinforce(dt)
+	_update_wild(dt)
 	if pos.distance_to(exit_pos()) <= float(cfg["extract_radius"]):
 		extract_progress += dt
 		if extract_progress >= float(cfg["extract_seconds"]):
@@ -212,6 +242,9 @@ func _kill(e: Dictionary) -> void:
 
 func _hurt(amount: float, from: Vector2) -> void:
 	hp -= amount
+	# A hit startles a creature that isn't calm yet.
+	if not wild.is_empty() and not wild["calmed"]:
+		wild["calm"] = float(wild["calm"]) * 0.75
 	hurt_time = 0.35
 	hurt_from = from
 	events.append({"type": "hurt", "from": from})
@@ -344,6 +377,46 @@ func _reinforce(dt: float) -> void:
 	events.append({"type": "spawn"})
 
 
+## Spotting, calming and then leading the wild creature.
+func _update_wild(dt: float) -> void:
+	if wild.is_empty():
+		return
+	var wpos: Vector2 = wild["pos"]
+	var d := wpos.distance_to(pos)
+	if wild["calmed"]:
+		# Follows a step behind.
+		if d > 1.4:
+			wild["pos"] = _slide(wpos, (pos - wpos).normalized() * minf(d - 1.2, float(cfg["player"]["speed"]) * 1.1 * dt), 0.25)
+		return
+	if not wild["seen"] and d < float(cfg["sight"]) and level.line_of_sight(pos, wpos) and forward().dot((wpos - pos).normalized()) > 0.5:
+		wild["seen"] = true
+		events.append({"type": "wild_seen"})
+	if d <= float(_disc("calm_radius", 2.2)):
+		if not wild["ambushed"]:
+			# The commotion draws a pack out of the dark beyond the creature.
+			wild["ambushed"] = true
+			var away := (wpos - pos).normalized() if d > 0.01 else Vector2.RIGHT
+			var at := wpos + away * 2.0
+			if not level.is_open(level.cell_at(at)):
+				at = wpos
+			for kind in _disc("ambush_pack", []):
+				_spawn(String(kind), at + Vector2(rng.randf_range(-0.6, 0.6), rng.randf_range(-0.6, 0.6)), true)
+			events.append({"type": "ambush"})
+		wild["calm"] = float(wild["calm"]) + dt
+		if float(wild["calm"]) >= float(_disc("calm_seconds", 3.0)):
+			wild["calmed"] = true
+			events.append({"type": "calmed", "model": wild["model"]})
+	else:
+		wild["calm"] = maxf(0.0, float(wild["calm"]) - dt * 0.5)
+
+
+## How far along calming the wild creature is, 0..1 (1 once it follows).
+func calm_progress() -> float:
+	if wild.is_empty():
+		return 0.0
+	return 1.0 if wild["calmed"] else clampf(float(wild["calm"]) / float(_disc("calm_seconds", 3.0)), 0.0, 1.0)
+
+
 func abandon() -> void:
 	if state == "playing":
 		state = "abandoned"
@@ -352,4 +425,6 @@ func abandon() -> void:
 ## How the run ended and what it keeps: everything when extracted, a share otherwise.
 func result() -> Dictionary:
 	var kept := cells if state == "extracted" else floori(cells * float(cfg["death_keep"]))
-	return {"state": state, "cells": cells, "kept": kept, "kills": kills, "time": time}
+	var found := String(wild["model"]) if not wild.is_empty() and wild["calmed"] and state == "extracted" else ""
+	return {"state": state, "cells": cells, "kept": kept, "kills": kills, "time": time, "creature": found,
+		"wild": String(wild.get("model", "")), "calmed": not wild.is_empty() and bool(wild["calmed"])}

@@ -43,10 +43,14 @@ func think(dt: float) -> Dictionary:
 		var off := absf(angle_difference(sim.yaw + turn, to.angle()))
 		var on_target := absf(to.cross(Vector2.from_angle(sim.yaw + turn))) < float(target["radius"]) + 0.1 and off < 0.5
 		var move := Vector2(_strafe * 0.7, 0)
+		if _calming():
+			move = Vector2.ZERO
 		if target["windup"] > 0.0 or to.length() < float(target["reach"]) + 0.9:
 			move.y = -1.0
 		return {"move": move, "turn": turn, "fire": on_target}
 	var goal := _goal()
+	if _calming():
+		return {"move": Vector2.ZERO, "turn": 0.0, "fire": false}
 	var waypoint := _next_waypoint(goal)
 	var turn := _turn_toward((waypoint - sim.pos).angle(), dt)
 	var facing := absf(angle_difference(sim.yaw + turn, (waypoint - sim.pos).angle()))
@@ -58,6 +62,13 @@ func step(dt: float) -> void:
 	if input["fire"]:
 		sim.shoot()
 	sim.step(dt, input["move"], input["turn"])
+
+
+## Standing beside a wild creature that isn't calm yet: hold still and let it settle.
+func _calming() -> bool:
+	if sim.wild.is_empty() or sim.wild["calmed"]:
+		return false
+	return sim.pos.distance_to(sim.wild["pos"]) < float(sim.cfg["discovery"]["calm_radius"]) - 0.6
 
 
 func _turn_toward(angle: float, dt: float) -> float:
@@ -89,6 +100,9 @@ func _goal() -> Vector2:
 		if d >= 0 and d < best_d and (greedy or d < 6):
 			best = p["pos"]
 			best_d = d
+	# A wild creature comes before the beacon: walk to it and stand beside it until it's calm.
+	if not sim.wild.is_empty() and not sim.wild["calmed"] and best == sim.exit_pos():
+		return sim.wild["pos"]
 	return best
 
 

@@ -59,7 +59,7 @@ func _run() -> void:
 
 	# Command center: next mission, region route, discovery preview, and a separate story journal.
 	var command = main.current
-	check(not command.next_stage.is_empty() and not command.discovery_stage.is_empty() and command.mission_button != null, "command center shows a suggested mission and the next guaranteed discovery")
+	check(not command.next_stage.is_empty() and command.discovery_region != "" and command.mission_button != null, "command center shows a suggested mission and where to find wild creatures")
 	await click(command.journal_button.position + command.journal_button.size / 2.0)
 	check(_screen() == "journal", "Journal opens the separate field journal")
 	await frames(3)
@@ -321,12 +321,17 @@ func _run() -> void:
 	await frames(5)
 	await shot("hub_after")
 
-	# The win itself guarantees a fixed creature and opens its reveal on returning to camp.
+	# Stage clears no longer bring creatures; a creature brought back from scavenging opens its reveal.
 	var hub = main.current
+	check(Game.pending_find().is_empty() and hub.find_keep == null, "clearing a stage brings no creature to camp")
+	check(hub.guide_buttons.has("nw"), "Rust Hollow shows its creature progress and a guide shortcut")
+	Game.bank_scavenge({"kept": 0, "creature": "Cu"}, "nw")
+	main.goto("hub")
+	await frames(3)
+	hub = main.current
 	var machines_before: int = (Game.save["machines"] as Array).size()
 	var find := Game.pending_find().duplicate(true)
-	check(find.get("model") == "Cu" and find.get("stage") == "nw1" and hub.find_keep != null, "clearing Rust Hollow I automatically reveals Coppercoil")
-	check(hub.guide_buttons.has("nw"), "Rust Hollow shows its creature progress and a guide shortcut")
+	check(find.get("model") == "Cu" and find.get("region") == "nw" and hub.find_keep != null, "a creature brought back from scavenging opens its reveal at camp")
 	await frames(30)
 	hub.find_name.text = "Forge"
 	await shot("creature_discovery")
@@ -339,24 +344,21 @@ func _run() -> void:
 	check(main.current.next_stage.get("id") == "nw1b" and main.current.progress_buttons.has("nw1b"), "after a clear, the mission card and region route point to stage 1B")
 	await shot("hub_after_find")
 
-	# Decline another fixed reward, then replay that stage to meet it again.
-	Game.apply_results({"stage": Game.stage_by_id("nw2b"), "victory": true, "rows": [], "leftover": 0,
-		"points": {}, "core_hp": 20, "core_max": 20, "waves_cleared": 15, "waves_total": 15})
+	# Let one go; scavenging can meet it again.
+	Game.bank_scavenge({"kept": 0, "creature": "Ti"}, "nw")
 	main.goto("hub")
 	await frames(3)
 	hub = main.current
-	check(Game.pending_find().get("model") == "Ti" and hub.find_release != null, "the later guaranteed reward opens Anvilwing's reveal")
+	check(Game.pending_find().get("model") == "Ti" and hub.find_release != null, "a second find opens Anvilwing's reveal")
 	await click(hub.find_release.position + hub.find_release.size / 2.0)
 	check(Game.pending_find().is_empty() and Game.owned_count("Ti") == 0, "Let it go closes the reveal without adding the creature")
-	Game.apply_results({"stage": Game.stage_by_id("nw2b"), "victory": true, "rows": [], "leftover": 0,
-		"points": {}, "core_hp": 20, "core_max": 20, "waves_cleared": 15, "waves_total": 15})
+
+	# The wild-creature card sends the survivor scavenging in that region.
+	var card_region: String = main.current.discovery_region
+	await click(Vector2(474, 291))
+	check(_screen() == "scavenge" and main.current.region == card_region, "the wild-creature card's SCAVENGE opens a run in its region")
 	main.goto("hub")
 	await frames(3)
-	hub = main.current
-	check(Game.pending_find().get("model") == "Ti" and not bool(Game.pending_find().get("new", true)), "replaying its stage brings back the same declined creature")
-	await click(hub.find_release.position + hub.find_release.size / 2.0)
-	# Remove this fixture's out-of-order clear; the next real mission remains Rust Hollow 1B.
-	Game.save["cleared"].erase("nw2b")
 
 	# The map shortcut opens the appropriate family directly.
 	hub = main.current

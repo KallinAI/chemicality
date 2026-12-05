@@ -37,11 +37,11 @@ func _rebuild() -> void:
 	var cells_label := UI.label("CELLS %d" % Game.cells(), 8, UI.CHARGE)
 	cells_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(UI.place(cells_label, 520, 4, 112, 12))
-	var reward := Game.stage_creature(stage)
-	if reward != "" and note == "":
-		var who := Game.model_name(reward) if Game.has_met(reward) else "Unknown %s creature" % String(Game.model(reward)["rarity"])
-		var reward_hint := UI.rich("{leaf} %s%s" % [who, " / in your roster" if Game.owned_count(reward) > 0 else " / clear to meet"], 8, UI.GOOD if Game.owned_count(reward) > 0 else UI.WARN, HORIZONTAL_ALIGNMENT_CENTER)
-		add_child(UI.place(reward_hint, 90, 338, 438, 12))
+	var rid := String(stage.get("region", ""))
+	if rid != "" and note == "":
+		var residents := Game.region_residents(rid)
+		var hint := UI.rich("{leaf} %d of %d local creatures met / scavenge to find more" % [Game.guide_met_count(residents), residents.size()], 8, UI.DIM, HORIZONTAL_ALIGNMENT_CENTER)
+		add_child(UI.place(hint, 90, 338, 438, 12))
 
 	add_child(UI.place(UI.panel(), 4, 24, 632, 66))
 	add_child(UI.place(UI.wrap_label(String(stage["blurb"]), 620, 8, UI.TEXT), 10, 27, 620, 12))
