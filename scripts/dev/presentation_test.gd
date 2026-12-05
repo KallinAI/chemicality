@@ -1,5 +1,5 @@
 extends Node
-## Windowed coverage for all 128 forms, every attack signature and live transformations.
+## Windowed coverage for every form, attack signature and live transformations.
 ## Run: godot --path . --fixed-fps 60 -- --presentation-test=/tmp/towers_presentation
 
 const Battle = preload("res://scripts/battle/battle.gd")
@@ -34,6 +34,7 @@ func run() -> void:
 	Game.new_game(["Sparky", "Switchback", "Mosslight"])
 	main.goto("guide", {"class": "alkali"})
 	await frames(3)
+	var form_count := 0
 	for cls in Game.type_order:
 		for id in Game.models_of_class(cls):
 			main.goto("guide", {"class": cls})
@@ -41,7 +42,8 @@ func run() -> void:
 			main.current._view_forms(String(id))
 			await frames(3)
 			await shot("forms_" + String(id))
-			checked += 4
+			form_count += Evolution.forms(Game.model(String(id))).size()
+			checked += Evolution.forms(Game.model(String(id))).size()
 	# Each attack runs in a real battle. Durable targets keep beams and arc jumps visible.
 	for cls in Game.type_order:
 		for id in Game.models_of_class(cls):
@@ -104,5 +106,5 @@ func run() -> void:
 	main.current._view_forms("Na")
 	await frames(3)
 	await shot("evolution_preview")
-	print("PRESENTATION PASSED: 128 forms and 32 attack presentations (%d checks); captures: %s" % [checked, out_dir])
+	print("PRESENTATION PASSED: %d forms and %d attack presentations (%d checks); captures: %s" % [form_count, Game.models.size(), checked, out_dir])
 	get_tree().quit()

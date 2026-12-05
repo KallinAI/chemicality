@@ -74,6 +74,7 @@ class Enemy:
 	var last_hit := -10.0
 	var brittle := 0.0
 	var brittle_time := 0.0
+	var tracer := {}
 	var field_time := 0.0
 	var field_src = null
 	var lane := 0
@@ -842,7 +843,7 @@ func upgrade_tiers(u: Unit) -> int:
 ## Everything the UI needs about one upgrade path of a creature.
 func upgrade_info(u: Unit, p: int) -> Dictionary:
 	var paths := upgrade_paths(u)
-	if p >= paths.size():
+	if p < 0 or p >= paths.size():
 		return {}
 	var tiers: Array = paths[p]["tiers"]
 	var cur := int(u.tiers[p])
@@ -1314,6 +1315,10 @@ func _update_enemies(dt: float) -> void:
 			e.slow = 0.0
 		e.stun_time = maxf(0.0, e.stun_time - dt)
 		e.brittle_time = maxf(0.0, e.brittle_time - dt)
+		if not e.tracer.is_empty():
+			e.tracer["left"] = float(e.tracer["left"]) - dt
+			if float(e.tracer["left"]) <= 0.0:
+				e.tracer.clear()
 		e.field_time = maxf(0.0, e.field_time - dt)
 		e.react_cd = maxf(0.0, e.react_cd - dt)
 		if not e.residue.is_empty():
@@ -1646,7 +1651,7 @@ func _bonus_applies(vs: String, e: Enemy) -> bool:
 		"stunned":
 			return e.stun_time > 0.0
 		"marked":
-			return e.brittle_time > 0.0
+			return e.brittle_time > 0.0 or not e.tracer.is_empty()
 		"burning":
 			return not e.dots.is_empty() or e.field_time > 0.0
 		"full_hp":
@@ -1673,6 +1678,12 @@ func _apply_effect(u: Unit, e: Enemy, eff: Dictionary) -> void:
 				near.sort_custom(func(a, b): return a.pos.distance_to(e.pos) < b.pos.distance_to(e.pos))
 				for o in near.slice(0, n):
 					_mark(o, float(eff["amount"]), float(eff["time"]))
+		"tracer":
+			var strength := float(eff["amount"])
+			var duration := float(eff["time"])
+			var current := float(e.tracer.get("amount", 0.0))
+			if strength > current or (strength == current and duration >= float(e.tracer.get("duration", 0.0))):
+				e.tracer = {"amount": strength, "left": duration, "duration": duration, "owner": u.uid}
 		"knockback":
 			if not e.boss:
 				e.dist = maxf(0.0, e.dist - float(eff["distance"]) * (0.5 if e.elite else 1.0))
@@ -1791,6 +1802,8 @@ func _fire_chain(u: Unit) -> void:
 	u.shot_count += 1
 	var col := Game.type_color(u.cls)
 	var hit: Array = []
+	var jump_range := float(u.atk["jump_range"])
+	var shred_reach := float(u.atk["jump_range_on_shred"])
 	_begin_attack()
 	for start in _more_targets(u, first):
 		if hit.has(start):
@@ -1799,12 +1812,14 @@ func _fire_chain(u: Unit) -> void:
 		var pts := PackedVector2Array([attack_origin(u), start.pos])
 		var cur: Vector2 = start.pos
 		hit.append(start)
+		var armor_before: float = start.armor
 		_hit(u, start, dmg, u.shot_count, true)
+		var stripped: bool = start.armor < armor_before
 		_splash(u, start.pos, start, dmg, u.shot_count)
 		for j in stat_jumps(u):
 			dmg *= float(u.atk["falloff"])
 			var nxt: Enemy = null
-			var nd := float(u.atk["jump_range"])
+			var nd := jump_range + (shred_reach if stripped else 0.0)
 			for e in enemies:
 				if not e.alive or hit.has(e):
 					continue
@@ -1817,8 +1832,10 @@ func _fire_chain(u: Unit) -> void:
 			hit.append(nxt)
 			pts.append(nxt.pos)
 			cur = nxt.pos
+			armor_before = nxt.armor
 			_hit(u, nxt, dmg, u.shot_count, false)
-		_fx_arc(pts, col, CreatureFX.style(u.cd), Evolution.tier(u.level))
+			stripped = nxt.armor < armor_before
+		_fx_arc(pts, col, CreatureFX.style(u.cd), Evolution.tier(u.cd, u.level))
 	_after_attack(u, first.pos, stat_damage(u), u.shot_count)
 	_end_attack(first.pos)
 	_type_tag(u, first)
@@ -1848,7 +1865,7 @@ func _fire_pulse(u: Unit) -> void:
 	var f := Fx.new()
 	f.kind = "signature"
 	f.style = CreatureFX.style(u.cd)
-	f.tier = Evolution.tier(u.level)
+	f.tier = Evolution.tier(u.cd, u.level)
 	f.pos = attack_origin(u)
 	f.radius = stat_range(u)
 	f.color = CreatureFX.color(u.cd)
@@ -2002,8 +2019,8 @@ func deal(u: Unit, e: Enemy, amount: float, is_dot: bool = false, can_crit: bool
 	if not e.alive or amount <= 0.0:
 		return 0.0
 	var d := amount * type_mult_for(u, e.etype)
-	if e.brittle_time > 0.0:
-		d *= 1.0 + e.brittle
+	var mark := e.brittle if e.brittle_time > 0.0 else 0.0
+	d *= 1.0 + maxf(mark, float(e.tracer.get("amount", 0.0)))
 	var crit := false
 	if can_crit and rng.randf() < crit_chance(u):
 		d *= crit_mult(u)
@@ -2033,6 +2050,8 @@ func deal(u: Unit, e: Enemy, amount: float, is_dot: bool = false, can_crit: bool
 	if e.hp <= 0.0001:
 		_kill(e, u)
 	elif not is_dot and not _in_reaction:
+		if not e.tracer.is_empty() and int(e.tracer["owner"]) != u.uid:
+			e.tracer["left"] = e.tracer["duration"]
 		_react(u, e)
 	return dealt
 
@@ -2176,8 +2195,10 @@ func _kill(e: Enemy, by: Unit) -> void:
 	for eff in by.atk["effects"]:
 		match String(eff["type"]):
 			"burst_on_kill":
-				if _gate(eff, by.shot_count):
-					_burst_queue.append({"src": by, "pos": e.pos, "dmg": stat_damage(by) * float(eff["mult"]), "radius": float(eff["radius"]), "dot": false, "field_dps": 0.0})
+				var uses_ramp := bool(eff["scale_with_ramp"])
+				if (not uses_ramp or by.beam_target == e) and _gate(eff, by.shot_count):
+					var power := by.ramp if uses_ramp else 1.0
+					_burst_queue.append({"src": by, "pos": e.pos, "dmg": stat_damage(by) * float(eff["mult"]) * power, "radius": float(eff["radius"]), "dot": false, "field_dps": 0.0})
 			"charge_on_kill":
 				if _gate(eff, by.shot_count):
 					_earn(roundi(float(eff["amount"]) * econ_f), "kills")
@@ -2239,7 +2260,7 @@ func _gain_xp(u: Unit, amount: float) -> void:
 	while u.level < cap and u.live_xp >= Game.xp_to_next(u.level):
 		u.live_xp -= Game.xp_to_next(u.level)
 		u.level += 1
-		if u.level % 25 == 0 and u.level <= 75:
+		if Evolution.tier(u.cd, u.level) > Evolution.tier(u.cd, u.level - 1):
 			u.evolution_flash = 2.4
 			var form_name := Evolution.form_name(u.cd, u.level)
 			toast.emit("{up} %s evolved into %s!" % [u.m["name"], form_name], CreatureFX.color(u.cd))
@@ -2386,7 +2407,7 @@ func _signature(u: Unit, pos: Vector2, radius: float, active := false, life := 0
 	f.kind = "signature"
 	f.pos = pos
 	f.style = CreatureFX.style(u.cd)
-	f.tier = Evolution.tier(u.level)
+	f.tier = Evolution.tier(u.cd, u.level)
 	f.color = CreatureFX.color(u.cd)
 	f.radius = radius
 	f.active = active

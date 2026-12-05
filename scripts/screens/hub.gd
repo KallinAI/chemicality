@@ -53,9 +53,12 @@ func _build() -> void:
 	journal_button = UI.button("Journal", func(): main.goto("journal"), 8)
 	journal_button.tooltip_text = "Story and field notes from your journey."
 	add_child(UI.place(journal_button, 394, 6, 62, 20))
-	var met := Game.models.keys().filter(func(id): return Game.has_met(String(id))).size()
-	guide_button = UI.primary(UI.rich_button("{book} GUIDE %d/%d" % [met, Game.models.size()], func(): main.goto("guide"), 8), UI.ACCENT)
-	UI.set_button_rich(guide_button, "{book} GUIDE %d/%d" % [met, Game.models.size()], UI.BG)
+	var species := []
+	for cls in Game.type_order:
+		species.append_array(Game.guide_species(cls))
+	var guide_text := "{book} GUIDE %d/%d" % [Game.guide_met_count(species), species.size()]
+	guide_button = UI.primary(UI.rich_button(guide_text, func(): main.goto("guide"), 8), UI.ACCENT)
+	UI.set_button_rich(guide_button, guide_text, UI.BG)
 	add_child(UI.place(guide_button, 462, 6, 112, 20))
 	add_child(UI.place(UI.button("Menu", func(): main.goto("title"), 8), 580, 6, 48, 20))
 	add_child(UI.place(UI.label("PLANETARY SURVEY", 8, UI.ACCENT), 18, 48, 220, 12))
@@ -180,7 +183,7 @@ func _region_progress() -> void:
 		var width := 230.0 / maxi(1, chain.size()) - 3
 		add_child(UI.place(b, 388 + i * (width + 3), 191, width, 16))
 		progress_buttons[String(st["id"])] = b
-	var note := "Core at 2A / rare companion at 3B" if rid != "" else "Power the beacon. Find your way home."
+	var note := "Core at 2A / companion at 3B" if rid != "" else "Power the beacon. Find your way home."
 	add_child(UI.place(UI.label(note, 7, UI.DIM), 388, 214, 232, 10))
 
 

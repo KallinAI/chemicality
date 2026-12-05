@@ -8,8 +8,8 @@ const Evolution = preload("res://scripts/evolution.gd")
 const CREATURE_DIR := "res://data/creatures"
 const SAVE_PATH := "user://save.json"
 const SAVE_VERSION := 3
-const RARITY_ORDER := ["common", "uncommon", "rare"]
-const RARITY_COLORS := {"common": Color("#b9c7c3"), "uncommon": Color("#77d9c6"), "rare": Color("#ffd166"), "epic": Color("#ff8fd0")}
+const RARITY_ORDER = Schema.RARITIES
+const RARITY_COLORS := {"common": Color("#b9c7c3"), "uncommon": Color("#77d9c6"), "rare": Color("#ffd166"), "legendary": Color("#ff9866"), "epic": Color("#ff8fd0")}
 
 ## After each save is written; the browser build uploads it to the cloud copy (scripts/cloud.gd).
 signal saved
@@ -22,11 +22,15 @@ var weak_mult := 0.5
 ## (`models` is the same dictionary, kept as the save's term for a creature's design.)
 var creatures: Dictionary = {}
 var models: Dictionary = {}
+## Periodic-table species by atomic number and by playable model ID.
+var elements: Dictionary = {}
+var elements_by_model: Dictionary = {}
 ## Problems found while loading creature files; the unit tests fail if this isn't empty.
 var creature_errors: Array = []
 ## The fixed starting trio (tests and dev modes); real new games roll theirs (roll_starters).
 var starters: Array = []
 var starter_rules: Dictionary = {}
+var class_defaults: Dictionary = {}
 var enemies: Dictionary = {}
 var affixes: Dictionary = {}
 var waves: Dictionary = {}
@@ -54,7 +58,7 @@ func _ready() -> void:
 	rng.randomize()
 	# Dev modes must never migrate or overwrite the real save, so decide before loading it.
 	for a in OS.get_cmdline_user_args():
-		if a in ["--autotest", "--demo"] or a.begins_with("--playtest") or a.begins_with("--screen=") or a.begins_with("--replay="):
+		if a in ["--autotest", "--demo"] or a.begins_with("--playtest") or a.begins_with("--screen=") or a.begins_with("--replay=") or a.begins_with("--presentation-test"):
 			persist = false
 	_load_data()
 	load_game()
@@ -86,7 +90,11 @@ func _load_data() -> void:
 	var mach: Dictionary = _read_json("res://data/machines.json")
 	starters = mach["starters"]
 	starter_rules = mach.get("random_starters", {})
+	class_defaults = mach.get("class_defaults", {})
 	_load_creatures()
+	_load_elements()
+	for e in creature_errors:
+		push_warning("Creature data: " + e)
 	var en: Dictionary = _read_json("res://data/enemies.json")
 	enemies = en["kinds"]
 	affixes = en["affixes"]
@@ -172,8 +180,42 @@ func _load_creatures() -> void:
 		if errs.is_empty():
 			creatures[json.data["id"]] = Schema.with_defaults(json.data)
 	models = creatures
-	for e in creature_errors:
-		push_warning("Creature data: " + e)
+
+
+func _load_elements() -> void:
+	elements.clear()
+	elements_by_model.clear()
+	var entries = _read_json("res://data/elements.json")
+	if not entries is Array or entries.size() != 118:
+		creature_errors.append("elements.json: expected 118 elements in atomic-number order")
+		return
+	var symbols := {}
+	for number in range(1, 119):
+		if not entries[number - 1] is Dictionary:
+			creature_errors.append("elements.json: expected an element object at atomic number %d" % number)
+			continue
+		var entry: Dictionary = entries[number - 1]
+		var symbol := String(entry.get("symbol", ""))
+		var cls := String(entry.get("class", ""))
+		var rarity := String(entry.get("rarity", ""))
+		if entry.get("number") != number or symbol.is_empty() or symbols.has(symbol) \
+				or not types.has(cls) or not RARITY_ORDER.has(rarity) \
+				or String(entry.get("name", "")).is_empty() or String(entry.get("role", "")).is_empty():
+			creature_errors.append("elements.json: invalid element at atomic number %d" % number)
+			continue
+		elements[number] = entry
+		symbols[symbol] = true
+		var builds: Array = entry.get("models", [])
+		for j in builds.size():
+			var id := String(builds[j])
+			var cd := model(id)
+			if cd.is_empty() or elements_by_model.has(id) or cd["class"] != cls or (j == 0 and cd["rarity"] != rarity):
+				creature_errors.append("elements.json: invalid model %s for %s" % [id, symbol])
+				continue
+			elements_by_model[id] = entry
+	for id in models:
+		if not elements_by_model.has(id):
+			creature_errors.append("elements.json: model %s has no element" % id)
 
 
 func region(id: String) -> Dictionary:
@@ -386,6 +428,14 @@ func model(id: String) -> Dictionary:
 	return models.get(id, {})
 
 
+func element_for_model(id: String) -> Dictionary:
+	return elements_by_model.get(id, {})
+
+
+func element_symbol(id: String) -> String:
+	return String(element_for_model(id).get("symbol", id))
+
+
 func model_name(id: String) -> String:
 	return String(models.get(id, {}).get("name", id))
 
@@ -405,6 +455,27 @@ func models_of_class(cls: String) -> Array:
 		var rb := RARITY_ORDER.find(models[b]["rarity"])
 		return ra < rb if ra != rb else String(a) < String(b))
 	return out
+
+
+## Primary builds for species the field guide can show under the current discovery rules.
+func guide_species(cls: String) -> Array:
+	var residents := {}
+	for stage in stages:
+		var id := stage_creature(stage)
+		if id != "":
+			residents[id] = true
+	return models_of_class(cls).filter(func(id):
+		var builds: Array = element_for_model(id).get("models", [id])
+		return id == builds[0] and builds.any(func(build): return has_met(build) or residents.has(build)))
+
+
+func guide_met_count(ids: Array) -> int:
+	var count := 0
+	for id in ids:
+		var builds: Array = element_for_model(id).get("models", [id])
+		if builds.any(func(build): return has_met(build)):
+			count += 1
+	return count
 
 
 ## Level-1 stat text with icon tokens for a creature, e.g. "{dmg}26  {rate}0.6/s  {range}70".
@@ -436,6 +507,9 @@ func creature_traits(cd: Dictionary) -> String:
 
 
 func default_model(cls: String) -> String:
+	var preferred := String(class_defaults.get(cls, ""))
+	if models.has(preferred):
+		return preferred
 	var ids := models_of_class(cls)
 	return ids[0] if not ids.is_empty() else ""
 
@@ -476,7 +550,8 @@ func _normalize() -> void:
 			m[key] = int(m.get(key, 0))
 		if int(save.get("version", 1)) >= 2 and not models.has(String(m.get("model", ""))) and default_model(String(m["type"])) != "":
 			m["model"] = default_model(String(m["type"]))
-			m["element"] = m["model"]
+		if models.has(String(m.get("model", ""))):
+			m["element"] = element_symbol(String(m["model"]))
 		m["xp"] = float(m.get("xp", 0.0))
 		m["damage"] = float(m.get("damage", 0.0))
 		# Banked XP past this level's need (e.g. after an XP curve change) becomes levels.
@@ -542,7 +617,7 @@ func _migrate() -> void:
 			if not models.has(mid) or models[mid]["class"] != m["type"]:
 				mid = default_model(String(m["type"]))
 			m["model"] = mid
-			m["element"] = mid
+			m["element"] = element_symbol(mid)
 	for m in save.get("machines", []):
 		save["met"][String(m["model"])] = true
 	# Honor an exploration find already waiting for a decision, then catch up past stage rewards.
@@ -560,7 +635,7 @@ func _migrate() -> void:
 	save.erase("found")
 	save.erase("stages_since_drop")
 	save["version"] = SAVE_VERSION
-	add_log("Field note: clearing stages brings new companions to camp. Each region's rare creature appears after its final Behemoth. Past victories count too.")
+	add_log("Field note: clearing stages brings new companions to camp. Each region has a companion after its final Behemoth. Past victories count too.")
 	save_game()
 
 
@@ -611,14 +686,15 @@ func save_summary(text: String) -> String:
 
 
 ## Random companions for a new game, by machines.json "random_starters": `count` creatures of the
-## listed rarities, each of a different element if `distinct_classes`, with at most `max_support`
+## configured pool and rarities, each of a different class if `distinct_classes`, with at most `max_support`
 ## support (aura) creatures and at most `max_late_bloomers` of the `late_bloomers` (creatures that
 ## can't carry an early stage). Without rules, the fixed "starters" list.
 func roll_starters() -> Array:
 	if starter_rules.is_empty():
 		return starters.duplicate()
 	var rarities: Array = starter_rules.get("rarities", ["common"])
-	var pool := models.keys().filter(func(id): return rarities.has(String(models[id]["rarity"])))
+	var eligible: Array = starter_rules.get("pool", models.keys())
+	var pool := eligible.filter(func(id): return models.has(id) and rarities.has(String(models[id]["rarity"])))
 	var count := int(starter_rules.get("count", 3))
 	for attempt in 50:
 		for i in range(pool.size() - 1, 0, -1):
@@ -678,7 +754,10 @@ func new_game(starter_names: Array, picks: Array = []) -> void:
 		save["machines"].append(m)
 		save["bench"].append(m["id"])
 		save["met"][String(trio[i])] = true
-	add_log("Day 1. The survey ship is a crater. The crust here is thick with elements, and the crash woke the creatures that live in it. %s, %s and %s followed the beacon signal to camp. Next: find the element cores and power a beacon." % starter_names)
+	var companions := String(starter_names[0])
+	if starter_names.size() > 1:
+		companions = "%s and %s" % [", ".join(starter_names.slice(0, -1)), starter_names[-1]]
+	add_log("Day 1. The survey ship is a crater. The crust here is thick with elements, and the crash woke the creatures that live in it. %s followed the beacon signal to camp. Next: find the element cores and power a beacon." % companions)
 	save_game()
 
 
@@ -697,7 +776,7 @@ func make_machine(model_id: String, mname: String) -> Dictionary:
 		"name": mname,
 		"type": String(md["class"]),
 		"model": model_id,
-		"element": model_id,
+		"element": element_symbol(model_id),
 		"level": 1,
 		"xp": 0.0,
 		"kills": 0,

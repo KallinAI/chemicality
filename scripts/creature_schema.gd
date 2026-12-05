@@ -4,7 +4,8 @@ extends RefCounted
 ## Creature files live in data/creatures/<id>.json; files starting with "_" are ignored.
 
 const CLASSES := ["alkali", "alkaline", "transition", "metalloid", "carbon", "halogen", "noble", "radioactive"]
-const RARITIES := ["common", "uncommon", "rare"]
+const RARITIES := ["common", "uncommon", "rare", "legendary"]
+const Evolution = preload("res://scripts/evolution.gd")
 const TARGETING := ["first", "last", "strong", "weak"]
 
 ## Base stats. Numbers here are level-1 values.
@@ -21,7 +22,7 @@ const STATS := {
 const DELIVERIES := {
 	"bolt": {"speed": 180.0},                                       # homing projectile
 	"lob": {"speed": 150.0},                                        # lands where the target is heading; can miss
-	"chain": {"jumps": 3, "jump_range": 46.0, "falloff": 0.75},     # instant arc that jumps between enemies
+	"chain": {"jumps": 3, "jump_range": 46.0, "jump_range_on_shred": 0.0, "falloff": 0.75},     # instant arc that jumps between enemies
 	"beam": {"ramp_rate": 0.0, "ramp_max": 1.0, "keep_ramp": 0},    # continuous; damage is per second
 	"pulse": {},                                                    # hits everything in range at once
 	"line": {"speed": 280.0, "pierce": 1, "spread": 10.0, "reach": 1.25},  # straight shard that passes through enemies
@@ -36,12 +37,13 @@ const EFFECTS := {
 	"stun": {"time": 0.5},
 	"shred": {"armor": 1.0},
 	"mark": {"amount": 0.15, "time": 3.0, "spread": 0},
+	"tracer": {"amount": 0.15, "time": 2.0},
 	"knockback": {"distance": 20.0},
 	"execute": {"threshold": 0.1},
 	"bonus": {"vs": "elite", "mult": 1.5},
 	"field": {"dps": 5.0, "time": 3.0, "radius": 20.0, "kind": "rad"},
 	"fallout": {"damage": 10.0, "radius": 26.0, "field_dps": 0.0},
-	"burst_on_kill": {"mult": 0.5, "radius": 24.0},
+	"burst_on_kill": {"mult": 0.5, "radius": 24.0, "scale_with_ramp": false},
 	"charge_on_kill": {"amount": 1},
 	"contagion": {"range": 40.0},
 	"cluster": {"count": 4, "mult": 0.5, "radius": 18.0},
@@ -50,7 +52,7 @@ const EFFECTS := {
 }
 const EFFECT_COMMON := {"every": 0, "chance": 1.0, "primary_only": false}
 ## Effects applied to each enemy an attack hits (the rest act once per attack or on kills).
-const PER_TARGET := ["dot", "slow", "stun", "shred", "mark", "knockback", "execute"]
+const PER_TARGET := ["dot", "slow", "stun", "shred", "mark", "tracer", "knockback", "execute"]
 const BONUS_VS := ["elite", "boss", "armored", "shielded", "slowed", "stunned", "marked", "burning", "full_hp"]
 const KINDS := ["acid", "burn", "rad", "fire"]
 
@@ -174,21 +176,25 @@ static func validate(c: Dictionary, file: String) -> Array:
 		_check_passive(c["passives"][i], "passives[%d]" % i, err)
 	if c.has("look"):
 		_check_look(c["look"], "look", err)
+	var fixed_form: bool = c["rarity"] in ["rare", "legendary"]
+	var form_count := Evolution.LEVELS.size() if c.has("evolutions") else 1
 	if c.has("animation"):
-		_check_animation(c["animation"], err)
+		_check_animation(c["animation"], form_count, err)
 	if c.has("evolutions"):
-		if not c["evolutions"] is Array or c["evolutions"].size() != 4:
+		if fixed_form:
+			err.call("evolutions", "rare and legendary creatures use a single base form")
+		if not c["evolutions"] is Array or c["evolutions"].size() != form_count:
 			err.call("evolutions", "needs four forms at levels 1, 25, 50 and 75")
 		else:
-			for i in 4:
+			for i in form_count:
 				var f = c["evolutions"][i]
 				var where := "evolutions[%d]" % i
 				if not f is Dictionary:
 					err.call(where, "must be a form object")
 					continue
 				_known(f, ["level", "name", "look"], where, err)
-				if f.get("level", 0) != [1, 25, 50, 75][i]:
-					err.call(where + ".level", "must be %d" % [1, 25, 50, 75][i])
+				if f.get("level", 0) != Evolution.LEVELS[i]:
+					err.call(where + ".level", "must be %d" % Evolution.LEVELS[i])
 				if not f.get("name", "") is String or String(f.get("name", "")).is_empty():
 					err.call(where + ".name", "needs a form name")
 				if not f.get("look", {}) is Dictionary:
@@ -199,7 +205,10 @@ static func validate(c: Dictionary, file: String) -> Array:
 					_check_look(merged, where + ".look", err)
 
 	var paths: Array = c["upgrades"]
-	if paths.size() != UPGRADE_PATHS:
+	if c["rarity"] == "legendary":
+		if not paths.is_empty():
+			err.call("upgrades", "legendary creatures have a fixed kit and no upgrade paths")
+	elif paths.size() != UPGRADE_PATHS:
 		err.call("upgrades", "needs exactly %d paths (has %d)" % [UPGRADE_PATHS, paths.size()])
 	for p in paths.size():
 		var path: Dictionary = paths[p]
@@ -279,19 +288,19 @@ static func _check_effect(e, where: String, active: bool, err: Callable) -> void
 			err.call(where + "." + frac, "must be between 0 and 1")
 
 
-static func _check_animation(a, err: Callable) -> void:
+static func _check_animation(a, form_count: int, err: Callable) -> void:
 	if not a is Dictionary:
 		err.call("animation", "must be an animation object")
 		return
 	_known(a, ["atlas", "scale", "anchors", "emitters", "emitter_offsets", "airborne", "action"], "animation", err)
 	_check_params(a, {"atlas": "", "scale": 1.0, "anchors": [], "emitters": [], "emitter_offsets": [], "airborne": false, "action": ""}, "animation", err)
 	if not a.get("atlas", "") is String or String(a.get("atlas", "")).is_empty():
-		err.call("animation.atlas", "needs an eight-column, four-row attack sheet")
+		err.call("animation.atlas", "needs an eight-column attack sheet with one row per form")
 	var anchors = a.get("anchors", [])
-	if not anchors is Array or anchors.size() != 4:
-		err.call("animation.anchors", "needs one foot pivot for each of the four forms")
+	if not anchors is Array or anchors.size() != form_count:
+		err.call("animation.anchors", "needs one foot pivot per form")
 	else:
-		for i in 4:
+		for i in form_count:
 			if not (anchors[i] is int or anchors[i] is float) or float(anchors[i]) < 0 or float(anchors[i]) > 1:
 				err.call("animation.anchors[%d]" % i, "must be a number from 0 to 1")
 	var emitters = a.get("emitters", [])
@@ -308,10 +317,10 @@ static func _check_animation(a, err: Callable) -> void:
 					err.call("animation.emitters[%d][%d]" % [i, j], "must be a number from 0 to 1")
 	if a.has("emitter_offsets"):
 		var offsets = a["emitter_offsets"]
-		if not offsets is Array or offsets.size() != 4:
+		if not offsets is Array or offsets.size() != form_count:
 			err.call("animation.emitter_offsets", "needs one [x, y] registration offset for each form")
 		else:
-			for i in 4:
+			for i in form_count:
 				if not offsets[i] is Array or offsets[i].size() != 2:
 					err.call("animation.emitter_offsets[%d]" % i, "must be an [x, y] pair")
 					continue

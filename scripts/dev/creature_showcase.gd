@@ -123,4 +123,4 @@ func _draw() -> void:
 			phase = "CHANNELING"
 		draw_string(font, origin + Vector2(16, 139), phase, HORIZONTAL_ALIGNMENT_LEFT, 210, 7, UI.DIM)
 		for k in 4:
-			draw_circle(origin + Vector2(256 + k * 9, 136), 2, col if k <= Evolution.tier(u.level) else UI.BORDER)
+			draw_circle(origin + Vector2(256 + k * 9, 136), 2, col if k <= Evolution.tier(u.cd, u.level) else UI.BORDER)
