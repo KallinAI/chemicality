@@ -372,8 +372,9 @@ func _run() -> void:
 	await shot("field_guide")
 	await click(Vector2(100, 42 + Game.type_order.find("transition") * 39 + 18)) # Transition family
 	check(main.current.cls == "transition", "picking a family shows its species")
-	var met_id := String(find["model"]) if Game.model(String(find["model"]))["class"] == "transition" else String(Game.models_of_class("transition")[0])
-	var idx: int = Game.models_of_class("transition").find(met_id)
+	var metals := Game.guide_species("transition")
+	var met_id := String(find["model"]) if Game.model(String(find["model"]))["class"] == "transition" else String(metals[0])
+	var idx := metals.find(met_id)
 	if Game.has_met(met_id):
 		await click(Vector2(212 + (idx % 2) * 212 + 170, 64 + (idx / 2) * 138 + 29)) # EVOLUTIONS
 		check(main.current.viewing_model == met_id, "EVOLUTIONS opens the four-form viewer for a met species")
@@ -457,6 +458,40 @@ func _run() -> void:
 		check(r["match"], "replaying %s from its log reproduces the UI run exactly" % first_run)
 		if not r["match"]:
 			print("      expected %s\n      replayed %s" % [JSON.stringify(r["expected"]), JSON.stringify(r["actual"])])
+
+	# Present the fixed-form profiles and switch between kits in the same battle panel.
+	Game.new_game(["Carbon", "Tracer", "Void"], ["Fu", "Tc", "Og"])
+	main.goto("guide", {"class": "carbon"})
+	await frames(3)
+	var guide = main.current
+	check(Game.guide_species("carbon") == ["Gr"] and Game.guide_met_count(["Gr"]) == 1,
+		"meeting an alternate Carbon build fills the single Carbon species entry")
+	main.goto("guide", {"class": "noble"})
+	await frames(3)
+	guide = main.current
+	guide._view_forms("Og")
+	await frames(3)
+	check(guide.viewing_model == "Og", "a single-form Legendary opens its profile")
+	await shot("legendary_profile")
+
+	main.goto("stage", {"stage": Game.stage_by_id("nw1"), "seed": 4201})
+	await frames(3)
+	st = main.current
+	b = st.battle
+	st.paused = true
+	b.charge = 1000
+	var legendary = b.units[2]
+	var rare = b.units[1]
+	b.deploy(legendary, Bot.best_cell(b, legendary))
+	b.deploy(rare, Bot.best_cell(b, rare))
+	st.selected = legendary
+	st._refresh_info()
+	check(st.active_button.visible and st.path_rows.all(func(row): return not row["button"].visible),
+		"the Legendary panel shows its active and hides upgrade paths")
+	st.selected = rare
+	st._refresh_info()
+	check(st.path_rows.all(func(row): return row["button"].visible),
+		"switching to a Rare restores both upgrade paths")
 
 	print("\nPLAYTEST: %d passed, %d failed.%s" % [passes, fails, "" if headless() else " Screenshots in " + out_dir])
 	print("PLAYTEST LOG: " + log_path)

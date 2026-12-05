@@ -5,16 +5,17 @@ Strange creatures. Eight cores. One way home.
 A creature defense game about named, persistent elemental companions from the periodic table. Element
 classes react with each other, and the campaign covers 49 stages around a crash site.
 
-**v0.4: 32 unique elemental companions.** Every species has its own stats, attack, active,
-passives, and two upgrade paths. The [bestiary](docs/BESTIARY.md) describes the whole roster.
-[Designing creatures](docs/CREATURES.md) is the authoring guide.
+**118 elemental species, one for every element.** The [element roster](data/elements.json)
+maps each species to its combat build. See the [bestiary](docs/BESTIARY.md) for creature kits and
+[Designing creatures](docs/CREATURES.md) for the authoring guide and development squads.
 
-Creatures have **four forms: levels 1, 25, 50 and 75**. The level cap remains 100.
-Species-specific projectiles, beams, arcs, fields and actives accompany animated windups, strikes
-and recoveries. The field guide's **EVOLUTIONS** button previews every form and its attack movement.
-All 32 creatures now use drawn animation cels with moving jaws, legs, tails, wings, trunks and tentacles.
-See [the animation artwork](assets/art/attacks/README.md) for the roster and exact art prompts.
-Existing saves keep their companions; saved levels select the appropriate form automatically.
+All 358 forms have painted sprites. Common and Uncommon creatures evolve at levels 25, 50,
+and 75. Rare and Legendary creatures gain strength in a single form, and every rarity can
+reach level 100. The field guide previews each companion’s forms, attacks and active.
+
+The original 32 builds have drawn attack cels. The expansion uses painted sprites animated by
+Godot’s creature mesh. See the [artwork guide](assets/art/CREATURES.md) for the atlases and
+generation prompts.
 
 Eight painted biomes, illustrated enemies, a reactor and crashed survey ship, cinematic title
 scenery, and a shaded planetary survey map surround the companions. All artwork ships in
@@ -151,12 +152,12 @@ Run only what your change needs:
 
 ```sh
 python3 tools/test.py                  # the suites affected by files changed since the last passing run
-python3 tools/test.py unit creatures   # rules, creature validation, every building block, every creature (~5s)
+python3 tools/test.py unit creatures   # rules, creature validation, every building block, every creature
 python3 tools/test.py creatures --creature=K   # one creature after editing data/creatures/K.json
 python3 tools/test.py balance --ring=2 --squad=Na:30,Cu:30,Cl:30,Si:28,Ne:28,U:28,Fe:26,Li:26 --tier=3
 python3 tools/test.py campaign         # the bot plays the campaign region by region, recruiting as it goes (~1.5 min)
-python3 tools/test.py ui               # windowed click-through playtest with screenshots (~40s)
-godot --path . -- --presentation-test=/tmp/towers_presentation  # all 128 forms and 32 attacks
+python3 tools/test.py ui               # headless click-through playtest
+godot --path . -- --presentation-test=/tmp/towers_presentation  # all 358 forms and 121 attacks
 ```
 
 `balance` runs one Godot process per stage in parallel. Add `--log=1` to write bot run logs you can inspect.

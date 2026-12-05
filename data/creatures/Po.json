@@ -2,7 +2,7 @@
   "id": "Po",
   "class": "radioactive",
   "name": "Witherwing",
-  "rarity": "rare",
+  "rarity": "uncommon",
   "desc": "A black moth with lime-veined wings. Seeks weak prey; venom and executions carry its blight onward.",
   "look": {
     "body": "bird",

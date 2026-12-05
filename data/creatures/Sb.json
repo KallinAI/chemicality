@@ -2,7 +2,7 @@
   "id": "Sb",
   "class": "metalloid",
   "name": "Hexcap",
-  "rarity": "rare",
+  "rarity": "uncommon",
   "desc": "A mushroom-octopus whose pulses expose whole crowds. Allies inside its spore halo hit harder.",
   "look": {
     "body": "jelly",

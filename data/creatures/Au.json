@@ -2,7 +2,7 @@
   "id": "Au",
   "class": "transition",
   "name": "Auricrow",
-  "rarity": "rare",
+  "rarity": "uncommon",
   "desc": "A raven with living gold feathers. Critical sparks and extra Charge reward finishing blows.",
   "look": {
     "body": "bird",

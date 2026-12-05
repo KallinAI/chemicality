@@ -96,7 +96,15 @@ func _ready() -> void:
 			return
 		if a == "--demo" or a.begins_with("--screen="):
 			Game.persist = false
-			Game.new_game(Game.random_names(3))
+			var picks := []
+			for option in args:
+				if option.begins_with("--squad="):
+					picks = Array(option.trim_prefix("--squad=").split(",", false))
+			if picks.size() > Game.bench_size() or not picks.all(func(id): return Game.models.has(id)):
+				push_error("Invalid demo squad. Supply up to %d creature IDs." % Game.bench_size())
+				get_tree().quit(2)
+				return
+			Game.new_game(Game.random_names(picks.size() if not picks.is_empty() else Game.starters.size()), picks)
 			var stage: Dictionary = Game.stages[0]
 			if a == "--demo":
 				goto("stage", {"stage": stage, "bot": true})
