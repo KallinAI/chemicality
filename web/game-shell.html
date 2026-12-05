@@ -86,6 +86,9 @@
         }
       },
       onSignedIn(done) { signedIn = done; },
+      profile: done => cloud.profile().then(r => done(r.result, r.username ?? '')),
+      setUsername: (name, done) => cloud.setUsername(name).then(r => done(r.result, r.username ?? '')),
+      leaderboard: done => cloud.leaderboard().then(r => done(r.result, r.text)),
     };
     // A sign-in page in another window or tab stored a new session.
     let signedIn = () => {};

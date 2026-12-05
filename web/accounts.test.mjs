@@ -4,6 +4,7 @@ import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 import {handleAuth} from "./accounts.mjs";
 import {handleSave} from "./cloud-saves.mjs";
+import {handleLeaderboard} from "./leaderboard.mjs";
 
 const CLIENT = "test-client.apps.googleusercontent.com";
 const save = n => JSON.stringify({machines: [{id: n}]});
@@ -21,7 +22,7 @@ async function idToken(claims) {
 
 function environment(t) {
   const db = new DatabaseSync(":memory:");
-  for (const file of ["0002_cloud_saves.sql", "0003_accounts.sql"]) db.exec(readFileSync(new URL("./migrations/" + file, import.meta.url), "utf8"));
+  for (const file of ["0002_cloud_saves.sql", "0003_accounts.sql", "0004_leaderboard.sql"]) db.exec(readFileSync(new URL("./migrations/" + file, import.meta.url), "utf8"));
   t.after(() => db.close());
   const emails = [];
   const send = async (url, options) => {
@@ -33,6 +34,7 @@ function environment(t) {
     return {bind(...args) {return {
       async run() {return {meta: {changes: Number(db.prepare(sql).run(...args).changes)}};},
       async first() {return db.prepare(sql).get(...args) ?? null;},
+      async all() {return {results: db.prepare(sql).all(...args)};},
     };}};
   }}};
   const post = (path, data, extra = {}, now = 1000) => handleAuth(new Request("https://vanillak.games" + path, {method: "POST",
@@ -97,4 +99,56 @@ test("signing out ends the session", async t => {
   const {token} = await (await post("/api/auth/google", {id_token: await idToken({email: "a@example.com"})})).json();
   await post("/api/auth/signout", {}, {Authorization: "Bearer " + token});
   assert.equal((await saveRequest("GET", token)).status, 401);
+});
+
+async function signIn(post, email) {
+  return (await (await post("/api/auth/google", {id_token: await idToken({email})})).json()).token;
+}
+const me = (env, token) => handleAuth(new Request("https://vanillak.games/api/auth/me", {headers: {Authorization: "Bearer " + token}}), env, 1000);
+const board = async (env, token) => (await handleLeaderboard(new Request("https://vanillak.games/api/chemicality/leaderboard",
+  {headers: token ? {Authorization: "Bearer " + token} : {}}), env, 3000)).json();
+
+test("players pick a unique username, which sign-in and /me report", async t => {
+  const {env, post} = environment(t);
+  const a = await signIn(post, "a@example.com");
+  const b = await signIn(post, "b@example.com");
+  assert.deepEqual(await (await me(env, a)).json(), {email: "a@example.com", username: ""});
+  const named = await post("/api/auth/username", {username: "Kallin_1"}, {Authorization: "Bearer " + a});
+  assert.deepEqual(await named.json(), {username: "Kallin_1"});
+  assert.equal((await (await me(env, a)).json()).username, "Kallin_1");
+  assert.equal((await post("/api/auth/username", {username: "kallin_1"}, {Authorization: "Bearer " + b})).status, 409);
+  for (const bad of ["ab", "has space", "me@example.com", "x".repeat(17), "Admin", "shithead"]) {
+    assert.equal((await post("/api/auth/username", {username: bad}, {Authorization: "Bearer " + b})).status, 400, bad);
+  }
+  assert.equal((await post("/api/auth/username", {username: "Other"}, {Authorization: "Bearer s_" + "x".repeat(43)})).status, 401);
+  // Changing your own name, even only its case, is allowed.
+  assert.equal((await post("/api/auth/username", {username: "KALLIN_1"}, {Authorization: "Bearer " + a})).status, 200);
+  assert.equal((await (await post("/api/auth/google", {id_token: await idToken({email: "a@example.com"})})).json()).username, "KALLIN_1");
+});
+
+test("the leaderboard ranks named players by score and shows your own rank", async t => {
+  const {env, post, saveRequest, db} = environment(t);
+  const players = [["a@example.com", "Alpha", {nw1: true}], ["b@example.com", "Bravo", {nw1: true, beacon: true}], ["c@example.com", "", {nw1: true, s1: true}]];
+  const tokens = [];
+  for (const [email, name, cleared] of players) {
+    const token = await signIn(post, email);
+    tokens.push(token);
+    if (name) await post("/api/auth/username", {username: name}, {Authorization: "Bearer " + token});
+    // Creatures of unknown species count for nothing, which keeps these scores to stages alone.
+    await saveRequest("PUT", token, {base: 0, save: JSON.stringify({machines: [{id: 1}], cleared})});
+  }
+  // Sync-code saves have no name and never appear.
+  await handleSave(new Request("https://vanillak.games/api/chemicality/save", {method: "POST",
+    headers: {Origin: "https://vanillak.games", "Content-Type": "application/json"},
+    body: JSON.stringify({save: JSON.stringify({machines: [{id: 1}], cleared: {beacon: true, nw1: true, s1: true}})})}), env, 2000);
+  const view = await board(env, tokens[0]);
+  assert.deepEqual(view.top, [{rank: 1, name: "Bravo", score: 2100, stages: 2, creatures: 0}, {rank: 2, name: "Alpha", score: 100, stages: 1, creatures: 0}]);
+  assert.deepEqual(view.me, {rank: 2, name: "Alpha", score: 100, stages: 1, creatures: 0, stagePoints: 100, squadPoints: 0});
+  assert.equal((await board(env, tokens[2])).me, null);
+  assert.equal((await board(env)).me, null);
+  // Saves from before scores existed, or scored under older rules, are scored when the leaderboard is read.
+  db.prepare("UPDATE saves SET score = NULL, stages = NULL, score_version = NULL").run();
+  assert.deepEqual((await board(env)).top.map(row => row.score), [2100, 100]);
+  db.prepare("UPDATE saves SET score = 5, score_version = 0").run();
+  assert.deepEqual((await board(env)).top.map(row => row.score), [2100, 100]);
 });
