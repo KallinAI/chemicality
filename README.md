@@ -105,15 +105,14 @@ The window opens at the largest integer multiple of 640x360 that fits your scree
   set for the 1st through 8th region (now ring-1 waves for regions 1-3, ring-2 for 4-6, ring-3 for 7-8). Within a
   region, `hp_mult` in `stages.json` rises from 1.0 to 1.45 toward the Behemoth. Securing all 8 regions unlocks
   **The Beacon**, the finale.
-- **Guaranteed creature discoveries.** Each region introduces its two common creatures after **1A** and **1B**, its
-  uncommon after **2B**, and its rare after the final **3B Behemoth**. These are fixed rewards (`"creature"` on a stage
-  in `stages.json`). On returning to camp, a short reveal lets you name the creature and bring it along at level 1,
-  or let it go. Replaying its stage lets you meet a declined creature again. Species already in your roster are skipped.
-  Reveals are saved until you decide. Existing saves receive any unowned rewards from stages already cleared.
-- **Command center.** The planetary map sits beside the next mission, a six-stage region route, the next creature
-  discovery and your ready squad. **Journal** opens the story and activity notes on a separate screen.
-- **Field guide.** Every species by element, where it lives, and its four forms. Species you haven't met show as
-  silhouettes, with the stage to clear to meet them. Region book icons open their local guide.
+- **Wild creature discoveries.** Scavenge runs can reveal a creature. Common creatures live in their class's region,
+  and local Uncommon creatures become eligible after two stages there. Rare and Legendary creatures can appear on
+  any scavenge run. Calm a creature and extract to meet it at camp, where you can name it and bring it along at
+  level 1 or let it go. Pending reveals are saved until you decide.
+- **Command center.** The planetary map sits beside the next mission, a six-stage region route, local guide progress
+  and your ready squad. **Journal** opens the story and activity notes on a separate screen.
+- **Field guide.** Every species by element, including its forms and attacks. Species you haven't met show as
+  silhouettes. Region book icons show progress for local species.
 - **Salvage.** Defeated natives still drop salvage of their element, but nothing spends it right now.
 
 ## Run logs
@@ -143,7 +142,7 @@ Balance lives in `data/*.json`, with no code changes needed:
 | `cards.json` | Field draft cards |
 | `enemies.json` | Enemy kinds (bosses: Titan, Warden, Behemoth, Colossus) and traits |
 | `waves.json` | Wave sets for rings 1-3 and the finale, each with its `ring` and `hp_scale` |
-| `stages.json` | Regions and all 49 stages: guaranteed creature rewards (`creature`), paths, lanes, unlock chain, boss, HP |
+| `stages.json` | Regions and all 49 stages: paths, lanes, unlock chain, boss, HP, and legacy creature rewards |
 | `types.json` | The element chart |
 
 ## Tests

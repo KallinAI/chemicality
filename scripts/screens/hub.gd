@@ -188,29 +188,23 @@ func _region_progress() -> void:
 	add_child(UI.place(core_note, 388, 214, 232, 10))
 
 
-## Wild creatures of the region being worked on: how many are met, a silhouette of one still out
-## there, what clearing more stages opens up, and a shortcut to scavenge for them.
+## Local discoveries and a shortcut to scavenge in the current region.
 func _discovery_card() -> void:
 	discovery_region = Game.scavenge_region()
 	var reg := Game.region(discovery_region)
 	var cls := String(reg.get("type", Game.type_order[0]))
 	add_child(UI.place(UI.panel(), 376, 238, 256, 64))
-	add_child(UI.place(UI.label("WILD CREATURES / %s" % String(reg.get("name", "")).to_upper(), 7, UI.ACCENT), 388, 244, 190, 10))
+	add_child(UI.place(UI.label("LOCAL CREATURES / %s" % String(reg.get("name", "")).to_upper(), 7, UI.ACCENT), 388, 244, 190, 10))
 	add_child(UI.place(UI.button("Guide", func(): main.goto("guide", {"class": cls}), 6), 580, 242, 40, 14))
 	var residents := Game.region_residents(discovery_region)
-	var unmet := residents.filter(func(id): return not Game.has_met(String(id)) and Game.rarity_open(discovery_region, String(Game.model(String(id))["rarity"])))
+	var unmet := residents.filter(func(id): return not Game.has_met(String(id)))
 	var id := String(unmet[0]) if not unmet.is_empty() else String(residents[0])
 	var portrait := UI.portrait(id, 36)
 	if not Game.has_met(id):
 		portrait.modulate = Color(0.05, 0.08, 0.09)
 	add_child(UI.place(portrait, 388, 260, 36, 36))
 	add_child(UI.place(UI.label("%d of %d met" % [Game.guide_met_count(residents), residents.size()], 10, Game.type_color(cls).lightened(0.3)), 434, 258, 140, 14))
-	var hint := "Every rarity turns up here now."
-	for rarity in Game.RARITY_ORDER:
-		if not Game.rarity_open(discovery_region, String(rarity)):
-			hint = "%s creatures after %d stages here." % [String(rarity).capitalize(), Game.rarity_gate(String(rarity))]
-			break
-	add_child(UI.place(UI.label(hint, 6, UI.DIM), 434, 274, 186, 9))
+
 	var go := UI.primary(UI.button("SCAVENGE", func(): main.goto("scavenge", {"region": discovery_region}), 7), UI.CHARGE)
 	go.tooltip_text = "Wild creatures turn up on scavenge runs. Calm one and bring it to the beacon."
 	add_child(UI.place(go, 434, 285, 80, 13))
@@ -291,7 +285,7 @@ func _region_guides() -> void:
 		var met := residents.filter(func(id): return Game.has_met(String(id))).size()
 		var pos := CENTER + Vector2.from_angle(-PI / 2.0 + i * TAU / Game.regions.size() + 0.38) * 98.0
 		var b := UI.rich_button("{book}%d/%d" % [met, residents.size()], func(): main.goto("guide", {"class": reg["type"]}), 6)
-		b.tooltip_text = "%s / %d of %d creatures met" % [reg["name"], met, residents.size()]
+		b.tooltip_text = "%s / %d of %d local species met" % [reg["name"], met, residents.size()]
 		add_child(UI.place(b, pos.x - 15, pos.y - 6, 30, 12))
 		guide_buttons[rid] = b
 
