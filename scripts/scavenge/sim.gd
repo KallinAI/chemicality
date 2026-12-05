@@ -1,0 +1,355 @@
+extends RefCounted
+## A scavenge run's rules, separate from how it's drawn (scripts/screens/scavenge.gd), so tests can
+## play it headlessly. The survivor walks a generated map (level.gd), shoots the region's creatures
+## with a hitscan weapon, collects reactor cells, and keeps them by reaching the extraction beacon,
+## which a guardian watches over. Dying or abandoning the run keeps only a share (death_keep).
+##
+## Creatures wind up before a melee blow, so stepping back in time dodges it, and some spit slow
+## globs that can be sidestepped. Shots knock creatures back a little.
+##
+## The map is flat: positions are Vector2(x, z) in meters. The survivor faces `yaw`, where 0 looks
+## along +x and positive yaw turns toward +z.
+
+const Level = preload("res://scripts/scavenge/level.gd")
+## The beacon's footprint, which nothing walks through (well inside extract_radius).
+const BEACON_RADIUS := 0.75
+
+var cfg: Dictionary
+var level: Level
+var rng := RandomNumberGenerator.new()
+var etype := ""
+var hp_mult := 1.0
+var damage_mult := 1.0
+
+var pos := Vector2.ZERO
+var yaw := 0.0
+var hp := 100.0
+var max_hp := 100.0
+var cells := 0
+var kills := 0
+var time := 0.0
+## "playing", then "extracted", "dead" or "abandoned".
+var state := "playing"
+var extract_progress := 0.0
+var shot_cooldown := 0.0
+var hurt_time := 0.0
+## Where the last hit came from, for the HUD's damage direction.
+var hurt_from := Vector2.ZERO
+
+## {"id", "kind", "pos", "hp", "max_hp", "awake", "cooldown", "windup", "stagger", "flash", plus the kind's stats}
+var enemies: Array = []
+## {"id", "kind" ("cache", "medkit" or "cell"), "pos", "amount"}
+var pickups: Array = []
+## Spit globs in flight: {"id", "pos", "vel", "damage"}
+var projectiles: Array = []
+## What happened this step, for sounds and effects: {"type": "shot"|"hit"|"kill"|"hurt"|"pickup"|
+## "spawn"|"windup"|"spit"|"splat"|"miss", ...}
+var events: Array = []
+
+var _next_id := 0
+var _reinforce_timer := 0.0
+var _flow := PackedInt32Array()
+var _flow_from := Vector2i(-1, -1)
+
+
+func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0) -> void:
+	cfg = config
+	rng.seed = seed_value
+	etype = enemy_type
+	hp_mult = 1.0 + float(cfg.get("tier_hp_step", 0.0)) * tier
+	damage_mult = 1.0 + float(cfg.get("tier_damage_step", 0.0)) * tier
+	level = Level.generate(cfg, seed_value)
+	max_hp = float(cfg["player"]["hp"])
+	hp = max_hp
+	pos = level.center_of(level.start)
+	# Face the most open direction out of the crash site.
+	var best := -1.0
+	for a in 8:
+		var d := Vector2.from_angle(a * TAU / 8.0)
+		var reach: float = level.ray_to_wall(pos, d, 30.0)
+		if reach > best:
+			best = reach
+			yaw = a * TAU / 8.0
+	for pack in level.packs:
+		for i in pack["kinds"].size():
+			_spawn(String(pack["kinds"][i]), level.center_of(pack["cells"][i]) + Vector2(rng.randf_range(-0.4, 0.4), rng.randf_range(-0.4, 0.4)), false)
+	var guard := String(cfg.get("guardian", ""))
+	if guard != "":
+		var g := _spawn(guard, exit_pos() + Vector2(0.5, 0.5), false)
+		g["guardian"] = true
+	for p in level.pickups:
+		var amount := 0
+		if p["kind"] == "cache":
+			amount = rng.randi_range(int(cfg["cache_cells"][0]), int(cfg["cache_cells"][1]))
+		else:
+			amount = int(cfg["medkit_hp"])
+		_add_pickup(String(p["kind"]), level.center_of(p["cell"]), amount)
+
+
+func forward() -> Vector2:
+	return Vector2.from_angle(yaw)
+
+
+func exit_pos() -> Vector2:
+	return level.center_of(level.exit)
+
+
+func start_pos() -> Vector2:
+	return level.center_of(level.start)
+
+
+func _spawn(kind: String, at: Vector2, awake: bool) -> Dictionary:
+	var k: Dictionary = cfg["kinds"][kind]
+	_next_id += 1
+	var e := {"id": _next_id, "kind": kind, "pos": at, "hp": float(k["hp"]) * hp_mult, "max_hp": float(k["hp"]) * hp_mult,
+		"awake": awake, "cooldown": rng.randf_range(0.0, 0.6), "windup": 0.0, "stagger": 0.0, "flash": 0.0,
+		"speed": float(k["speed"]), "damage": float(k["damage"]) * damage_mult, "attack_every": float(k["attack_every"]),
+		"reach": float(k["reach"]), "cells": int(k["cells"]), "height": float(k["height"]), "radius": float(k["radius"]),
+		"spit": k.get("spit", {}), "spit_timer": rng.randf_range(0.5, 1.5), "guardian": false}
+	enemies.append(e)
+	return e
+
+
+func _add_pickup(kind: String, at: Vector2, amount: int) -> void:
+	_next_id += 1
+	pickups.append({"id": _next_id, "kind": kind, "pos": at, "amount": amount})
+
+
+## One step of play. `move` is (strafe right, forward), each -1..1; `turn` is radians to add to yaw.
+func step(dt: float, move: Vector2, turn := 0.0) -> void:
+	events.clear()
+	if state != "playing":
+		return
+	time += dt
+	yaw = wrapf(yaw + turn, -PI, PI)
+	shot_cooldown = maxf(0.0, shot_cooldown - dt)
+	hurt_time = maxf(0.0, hurt_time - dt)
+	if move.length() > 1.0:
+		move = move.normalized()
+	var f := forward()
+	var right := Vector2(-f.y, f.x)
+	pos = _slide(pos, (f * move.y + right * move.x) * float(cfg["player"]["speed"]) * dt, float(cfg["player"]["radius"]))
+	# The beacon is solid: the survivor stands beside it, not inside it.
+	var off := pos - exit_pos()
+	var clear := BEACON_RADIUS + float(cfg["player"]["radius"])
+	if off.length() < clear:
+		pos = exit_pos() + (off.normalized() if off.length() > 0.001 else Vector2.RIGHT) * clear
+	_update_enemies(dt)
+	_update_projectiles(dt)
+	_collect()
+	_reinforce(dt)
+	if pos.distance_to(exit_pos()) <= float(cfg["extract_radius"]):
+		extract_progress += dt
+		if extract_progress >= float(cfg["extract_seconds"]):
+			state = "extracted"
+	else:
+		extract_progress = 0.0
+
+
+## Moves a circle of `radius` by `delta`, sliding along walls one axis at a time.
+func _slide(from: Vector2, delta: Vector2, radius: float) -> Vector2:
+	var p := from
+	if not _blocked(p + Vector2(delta.x, 0), radius):
+		p.x += delta.x
+	if not _blocked(p + Vector2(0, delta.y), radius):
+		p.y += delta.y
+	return p
+
+
+func _blocked(p: Vector2, radius: float) -> bool:
+	for corner in [Vector2(-radius, -radius), Vector2(radius, -radius), Vector2(-radius, radius), Vector2(radius, radius)]:
+		if not level.is_open(level.cell_at(p + corner)):
+			return true
+	return false
+
+
+## Fires the weapon straight ahead. Hits the nearest creature in line before a wall.
+func shoot() -> bool:
+	if state != "playing" or shot_cooldown > 0.0:
+		return false
+	var w: Dictionary = cfg["weapon"]
+	shot_cooldown = float(w["cooldown"])
+	events.append({"type": "shot"})
+	var f := forward()
+	var wall: float = level.ray_to_wall(pos, f, float(w["range"]))
+	var target = null
+	var best := wall
+	for e in enemies:
+		var to: Vector2 = e["pos"] - pos
+		var along := to.dot(f)
+		if along <= 0.0 or along >= best:
+			continue
+		# A little forgiveness around the body, since aim is only left and right.
+		if absf(to.cross(f)) <= float(e["radius"]) + 0.15:
+			best = along
+			target = e
+	# Gunfire wakes creatures that can see the survivor.
+	for e in enemies:
+		if not e["awake"] and pos.distance_to(e["pos"]) < float(cfg["sight"]) * 0.6 and level.line_of_sight(pos, e["pos"]):
+			e["awake"] = true
+	if target == null:
+		events.append({"type": "miss", "at": pos + f * wall})
+		return true
+	target["hp"] -= float(w["damage"])
+	target["flash"] = 0.1
+	target["awake"] = true
+	# A hit staggers: the creature is knocked back and its wind-up is spoiled.
+	target["stagger"] = float(w.get("stagger", 0.15)) / (2.0 if target["guardian"] else 1.0)
+	target["windup"] = 0.0
+	target["pos"] = _slide(target["pos"], f * float(w.get("knockback", 0.3)) / (target["radius"] / 0.35), target["radius"] * 0.8)
+	events.append({"type": "hit", "id": target["id"], "at": target["pos"]})
+	if target["hp"] <= 0.0:
+		_kill(target)
+	return true
+
+
+func _kill(e: Dictionary) -> void:
+	enemies.erase(e)
+	kills += 1
+	events.append({"type": "kill", "id": e["id"], "pos": e["pos"], "kind": e["kind"]})
+	_add_pickup("cell", e["pos"], int(e["cells"]))
+
+
+func _hurt(amount: float, from: Vector2) -> void:
+	hp -= amount
+	hurt_time = 0.35
+	hurt_from = from
+	events.append({"type": "hurt", "from": from})
+	if hp <= 0.0:
+		hp = 0.0
+		state = "dead"
+
+
+func _update_enemies(dt: float) -> void:
+	var here: Vector2i = level.cell_at(pos)
+	if here != _flow_from:
+		_flow = level.distances(here)
+		_flow_from = here
+	for e in enemies.duplicate():
+		if state != "playing":
+			return
+		e["flash"] = maxf(0.0, e["flash"] - dt)
+		e["cooldown"] = maxf(0.0, e["cooldown"] - dt)
+		var to: Vector2 = pos - e["pos"]
+		var dist := to.length()
+		if not e["awake"]:
+			var wake := float(cfg.get("guardian_wake", 8.0)) if e["guardian"] else float(cfg["sight"])
+			if dist < wake and level.line_of_sight(e["pos"], pos):
+				e["awake"] = true
+			continue
+		if e["stagger"] > 0.0:
+			e["stagger"] = maxf(0.0, e["stagger"] - dt)
+			continue
+		var reach: float = e["reach"] + float(cfg["player"]["radius"])
+		# A blow lands after its wind-up only if the survivor is still in reach.
+		if e["windup"] > 0.0:
+			e["windup"] -= dt
+			if e["windup"] <= 0.0:
+				e["windup"] = 0.0
+				e["cooldown"] = e["attack_every"]
+				if dist <= reach + 0.25:
+					_hurt(e["damage"], e["pos"])
+				else:
+					events.append({"type": "whiff", "id": e["id"]})
+			continue
+		if dist <= reach:
+			if e["cooldown"] <= 0.0:
+				e["windup"] = float(cfg.get("windup", 0.3))
+				events.append({"type": "windup", "id": e["id"]})
+			continue
+		var sees: bool = level.line_of_sight(e["pos"], pos)
+		var spit: Dictionary = e["spit"]
+		if not spit.is_empty() and sees:
+			e["spit_timer"] -= dt
+			if dist >= float(spit["range"][0]) and dist <= float(spit["range"][1]):
+				if e["spit_timer"] <= 0.0:
+					e["spit_timer"] = float(spit["every"]) * rng.randf_range(0.85, 1.2)
+					_next_id += 1
+					projectiles.append({"id": _next_id, "pos": e["pos"] + to / dist * (e["radius"] + 0.1),
+						"vel": to / dist * float(spit["speed"]), "damage": float(spit["damage"]) * damage_mult})
+					events.append({"type": "spit", "id": e["id"]})
+				# Spitters keep their distance instead of closing in.
+				if dist < float(spit["range"][1]) * 0.75:
+					continue
+		var goal: Vector2 = pos if sees else _downhill(e["pos"])
+		var dir: Vector2 = (goal - e["pos"]).normalized()
+		# Keep a little space from other creatures so packs spread out.
+		for o in enemies:
+			if o != e:
+				var away: Vector2 = e["pos"] - o["pos"]
+				var gap := away.length()
+				if gap > 0.001 and gap < e["radius"] + o["radius"]:
+					dir += away / gap * 0.6
+		e["pos"] = _slide(e["pos"], dir.normalized() * e["speed"] * dt, e["radius"] * 0.8)
+
+
+func _update_projectiles(dt: float) -> void:
+	for p in projectiles.duplicate():
+		var next: Vector2 = p["pos"] + p["vel"] * dt
+		if not level.is_open(level.cell_at(next)):
+			projectiles.erase(p)
+			events.append({"type": "splat", "at": p["pos"]})
+		elif next.distance_to(pos) < float(cfg["player"]["radius"]) + 0.25:
+			projectiles.erase(p)
+			_hurt(p["damage"], p["pos"])
+		else:
+			p["pos"] = next
+
+
+## The next cell center toward the survivor along the flow field.
+func _downhill(from: Vector2) -> Vector2:
+	var c: Vector2i = level.cell_at(from)
+	var best := c
+	var best_d: int = _flow[c.y * level.size + c.x] if level.is_open(c) else 1 << 30
+	for d in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+		var n: Vector2i = c + d
+		if level.is_open(n):
+			var nd: int = _flow[n.y * level.size + n.x]
+			if nd >= 0 and (best_d < 0 or nd < best_d):
+				best = n
+				best_d = nd
+	return level.center_of(best)
+
+
+func _collect() -> void:
+	for p in pickups.duplicate():
+		if pos.distance_to(p["pos"]) > 0.9:
+			continue
+		if p["kind"] == "medkit":
+			if hp >= max_hp:
+				continue
+			hp = minf(max_hp, hp + p["amount"])
+		else:
+			cells += int(p["amount"])
+		pickups.erase(p)
+		events.append({"type": "pickup", "kind": p["kind"], "amount": p["amount"]})
+
+
+## The longer a run goes, the more creatures home in on the survivor, from somewhere out of sight.
+func _reinforce(dt: float) -> void:
+	_reinforce_timer += dt
+	if _reinforce_timer < float(cfg["reinforce_every"]):
+		return
+	_reinforce_timer = 0.0
+	var far := []
+	for r in level.rooms:
+		var c: Vector2 = level.center_of(r.get_center())
+		if c.distance_to(pos) > float(cfg["sight"]) and not level.line_of_sight(c, pos):
+			far.append(c)
+	if far.is_empty():
+		return
+	var at: Vector2 = far[rng.randi_range(0, far.size() - 1)]
+	for kind in cfg["reinforce_pack"]:
+		_spawn(String(kind), at + Vector2(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5)), true)
+	events.append({"type": "spawn"})
+
+
+func abandon() -> void:
+	if state == "playing":
+		state = "abandoned"
+
+
+## How the run ended and what it keeps: everything when extracted, a share otherwise.
+func result() -> Dictionary:
+	var kept := cells if state == "extracted" else floori(cells * float(cfg["death_keep"]))
+	return {"state": state, "cells": cells, "kept": kept, "kills": kills, "time": time}

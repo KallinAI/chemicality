@@ -38,6 +38,8 @@ var _reaction_by_pair := {}
 var regions: Array = []
 var stages: Array = []
 var econ: Dictionary = {}
+## Scavenge run tuning (data/scavenge.json).
+var scavenge: Dictionary = {}
 var name_pool: Array = []
 var data_hash := ""
 
@@ -103,6 +105,7 @@ func _load_data() -> void:
 	regions = s["regions"]
 	stages = s["stages"]
 	econ = _read_json("res://data/economy.json")
+	scavenge = _read_json("res://data/scavenge.json")
 	var n: Dictionary = _read_json("res://data/names.json")
 	name_pool = n["names"]
 
@@ -469,7 +472,7 @@ func load_game() -> void:
 
 ## JSON stores every number as a float; put the ints back.
 func _normalize() -> void:
-	for key in ["version", "next_id", "total_stages", "run_counter"]:
+	for key in ["version", "next_id", "total_stages", "run_counter", "cells", "scavenges"]:
 		save[key] = int(save.get(key, 0))
 	for m in save.get("machines", []):
 		for key in ["id", "level", "kills", "stages_cleared", "mvps", "deployments"]:
@@ -501,6 +504,10 @@ func _normalize() -> void:
 		save["route"] = _legacy_route()
 	if not save.has("met"):
 		save["met"] = {}
+	# Stages cost reactor cells now; saves from before that get the same stake a new game starts with.
+	if not save.has("cell_grant") and save.has("machines"):
+		save["cells"] = int(save["cells"]) + int(scavenge["stage_cost"]["start_cells"])
+		save["cell_grant"] = true
 	# Best reactor health left after each won stage, in percent; the leaderboard score rewards it.
 	var best: Dictionary = save.get("best", {})
 	for id in best:
@@ -672,6 +679,8 @@ func new_game(starter_names: Array, picks: Array = []) -> void:
 		"best": {},
 		"finds": [],
 		"log": [],
+		"cells": int(scavenge["stage_cost"]["start_cells"]),
+		"cell_grant": true,
 	}
 	for i in trio.size():
 		var m := make_machine(String(trio[i]), String(starter_names[i]))
@@ -778,6 +787,70 @@ func add_xp(m: Dictionary, amount: float) -> int:
 ## Salvage of one element. Banked from cleared waves; nothing spends it yet.
 func points(type_id: String) -> int:
 	return int((save.get("points", {}) as Dictionary).get(type_id, 0))
+
+
+# --- Scavenge runs -----------------------------------------------------------
+
+## Reactor cells banked from scavenge runs.
+func cells() -> int:
+	return int(save.get("cells", 0))
+
+
+## The region a scavenge run explores: the one in progress, else the suggested direction.
+func scavenge_region() -> String:
+	var cur := current_region()
+	if cur != "":
+		return cur
+	var st := recommended_stage()
+	return String(st.get("region", "")) if String(st.get("region", "")) != "" else String(regions[0]["id"])
+
+
+## Reactor cells it takes to launch a stage (data/scavenge.json "stage_cost"): more for outer rings,
+## core stages and the finale, rounded to fives.
+func stage_cost(stage: Dictionary) -> int:
+	var c: Dictionary = scavenge["stage_cost"]
+	if stage.get("finale", false):
+		return int(c["finale"])
+	var rings: Array = c["ring"]
+	var cost := float(rings[clampi(stage_ring(stage) - 1, 0, rings.size() - 1)])
+	if stage.get("boss_stage", false):
+		cost *= float(c["boss_mult"])
+	return roundi(cost / 5.0) * 5
+
+
+func can_afford(stage: Dictionary) -> bool:
+	return cells() >= stage_cost(stage)
+
+
+## Spends a stage's cells as it launches. A lost stage hands part of them back (apply_results).
+func pay_stage(stage: Dictionary) -> bool:
+	var cost := stage_cost(stage)
+	if cells() < cost:
+		return false
+	save["cells"] = cells() - cost
+	save["paid"] = {"stage": String(stage["id"]), "cells": cost}
+	save_game()
+	return true
+
+
+## Cells handed back for a lost stage: refund_min of the cost, rising to refund_max with the share of
+## waves held. Nothing comes back for a stage that wasn't paid for (dev launches, tests).
+func stage_refund(stage: Dictionary, waves_cleared: int, waves_total: int) -> int:
+	var paid: Dictionary = save.get("paid", {})
+	if String(paid.get("stage", "")) != String(stage["id"]):
+		return 0
+	var c: Dictionary = scavenge["stage_cost"]
+	var held := clampf(float(waves_cleared) / maxf(1.0, float(waves_total)), 0.0, 1.0)
+	return roundi(float(paid["cells"]) * lerpf(float(c["refund_min"]), float(c["refund_max"]), held))
+
+
+## Banks a finished scavenge run (scripts/scavenge/sim.gd result) and returns the cells kept.
+func bank_scavenge(result: Dictionary) -> int:
+	var kept := int(result.get("kept", 0))
+	save["cells"] = cells() + kept
+	save["scavenges"] = int(save.get("scavenges", 0)) + 1
+	save_game()
+	return kept
 
 
 # --- Discoveries: guaranteed stage rewards -----------------------------------
@@ -944,6 +1017,9 @@ func apply_results(sum: Dictionary) -> Dictionary:
 		mastery = stage_type(stage)
 		save["mastery"][mastery] = true
 	var discovery := _queue_stage_find(stage) if victory else {}
+	var refund := 0 if victory else stage_refund(stage, int(sum["waves_cleared"]), int(sum["waves_total"]))
+	save["cells"] = cells() + refund
+	save.erase("paid")
 
 	save_game()
 	return {
@@ -966,4 +1042,5 @@ func apply_results(sum: Dictionary) -> Dictionary:
 		"core_max": sum["core_max"],
 		"waves_cleared": sum["waves_cleared"],
 		"waves_total": sum["waves_total"],
+		"refund": refund,
 	}

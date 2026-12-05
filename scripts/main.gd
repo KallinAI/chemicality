@@ -18,6 +18,7 @@ const SCREENS := {
 	"results": preload("res://scripts/screens/results.gd"),
 	"guide": preload("res://scripts/screens/field_guide.gd"),
 	"journal": preload("res://scripts/screens/journal.gd"),
+	"scavenge": preload("res://scripts/screens/scavenge.gd"),
 }
 
 var current: Control = null

@@ -1,0 +1,708 @@
+extends Control
+## Scavenge run: the survivor on foot, in first person. The rules live in scripts/scavenge/sim.gd;
+## this screen draws the map in 3D with creatures and props as pixel sprites that always face the
+## camera (props-v3.png), reads the keyboard and mouse, plays the synthesized sounds (sfx.gd) and
+## shows the HUD. Cells kept are banked as soon as the run ends.
+
+const UI = preload("res://scripts/ui.gd")
+const Visuals = preload("res://scripts/visuals.gd")
+const Sim = preload("res://scripts/scavenge/sim.gd")
+const Sfx = preload("res://scripts/scavenge/sfx.gd")
+
+const EYE := 1.15
+const MOUSE_TURN := 0.0032
+## props-v3.png cells.
+const PROP := {"crawler": 0, "skitter": 1, "brute": 2, "titan": 3, "beacon": 4, "ship": 5, "crate": 6, "crystal": 7}
+## The mouse button counts as a held key for firing.
+const KEY_MOUSE_FIRE := -1
+
+var main
+var params := {}
+## Settings sets this while it's open (main.open_settings).
+var paused := false
+
+var sim: Sim
+var sfx
+var region := ""
+var region_col := Color.WHITE
+var camera: Camera3D
+var world: Node3D
+var sprites := {}
+var pickup_nodes := {}
+var glob_nodes := {}
+## Short-lived 3D effects: {"node": Node3D, "life": seconds left, "total": seconds, "kind": "die"|"puff"}
+var effects: Array = []
+var hud: Control
+var effects_layer: Control
+var minimap: Control
+var gun: Control
+var overlay: Control
+var toast: Label
+var toast_time := 0.0
+var cells_label: Label
+var hp_label: Label
+var objective: Label
+var keys := {}
+## The mouse is captured for aiming; losing it (Esc in the browser) pauses the run.
+var locked := false
+var started := false
+var banked := false
+var bob := 0.0
+var flash := 0.0
+var shake := 0.0
+var marker := 0.0
+var marker_kill := false
+var guardian_seen := false
+var seen := PackedByteArray()
+
+
+func _ready() -> void:
+	region = String(params.get("region", Game.scavenge_region()))
+	var reg := Game.region(region)
+	var tid := String(reg.get("type", ""))
+	region_col = Game.type_color(tid) if tid != "" else UI.ACCENT
+	var seed_value: int = int(params.get("seed", Time.get_ticks_usec() % 2147483647))
+	sim = Sim.new(Game.scavenge, seed_value, tid, Game.region_tier(region))
+	seen.resize(sim.level.size * sim.level.size)
+	sfx = Sfx.new()
+	add_child(sfx)
+	_build_world(tid)
+	_build_hud()
+	_intro()
+
+
+# --- 3D world -----------------------------------------------------------------
+
+func _build_world(tid: String) -> void:
+	var container := SubViewportContainer.new()
+	container.stretch = true
+	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(UI.place(container, 0, 0, 640, 360))
+	var view := SubViewport.new()
+	view.size = Vector2i(640, 360)
+	view.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	container.add_child(view)
+	world = Node3D.new()
+	view.add_child(world)
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color("#070d14")
+	env.fog_enabled = true
+	env.fog_light_color = Color("#0b141c")
+	env.fog_density = 0.065
+	var we := WorldEnvironment.new()
+	we.environment = env
+	world.add_child(we)
+	camera = Camera3D.new()
+	camera.fov = 72.0
+	camera.near = 0.05
+	camera.far = 60.0
+	world.add_child(camera)
+	world.add_child(_map_mesh(tid))
+	for e in sim.enemies:
+		_enemy_sprite(e)
+	for p in sim.pickups:
+		_pickup_node(p)
+	_beacon()
+	# The wrecked survey ship marks where the run began.
+	var back: Vector2 = sim.start_pos() - sim.forward() * 1.2
+	var ship := _prop_sprite(PROP["ship"], 1.6)
+	ship.position = Vector3(back.x, 0.8, back.y)
+	world.add_child(ship)
+
+
+## Floor and walls as one mesh: the region's ground texture underfoot, and the same ground,
+## shaded darker, on the canyon walls.
+func _map_mesh(tid: String) -> MeshInstance3D:
+	var lv = sim.level
+	var cs: float = lv.cell_size
+	var h := float(Game.scavenge["wall_height"])
+	var tex := Visuals.texture("biomes-v3.png")
+	var uv_rect := Rect2(0, 0, 1, 1)
+	if tex != null:
+		var r := Visuals.atlas_rect(tex, Visuals.slot(tid)).grow(-2.0)
+		uv_rect = Rect2(r.position / tex.get_size(), r.size / tex.get_size())
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for y in lv.size:
+		for x in lv.size:
+			if not lv.is_open(Vector2i(x, y)):
+				continue
+			var x0: float = x * cs
+			var z0: float = y * cs
+			# Each floor tile shows a quarter of the ground picture, so it doesn't repeat every cell.
+			var q := Vector2((x % 2) * 0.5, (y % 2) * 0.5)
+			var sub := Rect2(uv_rect.position + q * uv_rect.size, uv_rect.size * 0.5)
+			_quad(st, [Vector3(x0, 0, z0), Vector3(x0 + cs, 0, z0), Vector3(x0 + cs, 0, z0 + cs), Vector3(x0, 0, z0 + cs)], sub, Color(0.72, 0.72, 0.72))
+			for d in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+				if lv.is_open(Vector2i(x, y) + d):
+					continue
+				var shade := 0.5 if d.x != 0 else 0.38
+				var a: Vector3
+				var b: Vector3
+				match d:
+					Vector2i.LEFT:
+						a = Vector3(x0, 0, z0 + cs)
+						b = Vector3(x0, 0, z0)
+					Vector2i.RIGHT:
+						a = Vector3(x0 + cs, 0, z0)
+						b = Vector3(x0 + cs, 0, z0 + cs)
+					Vector2i.UP:
+						a = Vector3(x0, 0, z0)
+						b = Vector3(x0 + cs, 0, z0)
+					_:
+						a = Vector3(x0 + cs, 0, z0 + cs)
+						b = Vector3(x0, 0, z0 + cs)
+				var up := Vector3(0, h, 0)
+				_quad(st, [a + up, b + up, b, a], Rect2(uv_rect.position, Vector2(uv_rect.size.x * 0.5, uv_rect.size.y)), Color(shade, shade, shade))
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	mat.albedo_texture = tex
+	st.set_material(mat)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	return mi
+
+
+func _quad(st: SurfaceTool, v: Array, uv: Rect2, col: Color) -> void:
+	var uvs := [uv.position, Vector2(uv.end.x, uv.position.y), uv.end, Vector2(uv.position.x, uv.end.y)]
+	for i in [0, 1, 2, 0, 2, 3]:
+		st.set_color(col)
+		st.set_uv(uvs[i])
+		st.add_vertex(v[i])
+
+
+func _unshaded(col: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = col
+	if col.a < 1.0:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return m
+
+
+## A props-v3.png cell as an upright sprite `height` meters tall, centered on its node.
+func _prop_sprite(index: int, height: float) -> Sprite3D:
+	var s := Sprite3D.new()
+	var tex := Visuals.texture("props-v3.png")
+	s.texture = tex
+	if tex != null:
+		s.region_enabled = true
+		s.region_rect = Visuals.atlas_rect(tex, index).grow(-1.0)
+		s.pixel_size = height / s.region_rect.size.y
+	s.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	s.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	s.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	return s
+
+
+func _tint() -> Color:
+	return Color.WHITE.lerp(Game.type_color(sim.etype), 0.25) if sim.etype != "" else Color.WHITE
+
+
+func _enemy_sprite(e: Dictionary) -> void:
+	var s := _prop_sprite(int(PROP.get(e["kind"], 0)), float(e["height"]) * 1.35)
+	s.modulate = _tint()
+	world.add_child(s)
+	sprites[e["id"]] = s
+
+
+func _pickup_node(p: Dictionary) -> void:
+	var node: Node3D
+	match p["kind"]:
+		"cache":
+			node = _prop_sprite(PROP["crate"], 0.75)
+			node.position = Vector3(p["pos"].x, 0.37, p["pos"].y)
+		"medkit":
+			var mi := MeshInstance3D.new()
+			var box := BoxMesh.new()
+			box.size = Vector3(0.45, 0.3, 0.45)
+			box.material = _unshaded(UI.GOOD)
+			mi.mesh = box
+			var cross := MeshInstance3D.new()
+			var bar := BoxMesh.new()
+			bar.size = Vector3(0.3, 0.02, 0.08)
+			bar.material = _unshaded(Color.WHITE)
+			cross.mesh = bar
+			cross.position.y = 0.16
+			mi.add_child(cross)
+			var cross2 := cross.duplicate()
+			cross2.rotation.y = PI / 2.0
+			mi.add_child(cross2)
+			mi.position = Vector3(p["pos"].x, 0.15, p["pos"].y)
+			node = mi
+		_:
+			# Reactor cells: small glowing shards.
+			var mi := MeshInstance3D.new()
+			var gem := PrismMesh.new()
+			gem.size = Vector3(0.18, 0.3, 0.18)
+			gem.material = _unshaded(UI.CHARGE.lightened(0.2))
+			mi.mesh = gem
+			mi.position = Vector3(p["pos"].x, 0.45, p["pos"].y)
+			node = mi
+	world.add_child(node)
+	pickup_nodes[p["id"]] = node
+
+
+## The extraction beacon: the reactor prop under a tall light, over a ring on the ground.
+func _beacon() -> void:
+	var at: Vector2 = sim.exit_pos()
+	var reactor := _prop_sprite(PROP["beacon"], 1.8)
+	reactor.position = Vector3(at.x, 0.9, at.y)
+	world.add_child(reactor)
+	var beam := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.12
+	cyl.bottom_radius = 0.22
+	cyl.height = 9.0
+	cyl.material = _unshaded(Color(UI.CHARGE, 0.4))
+	beam.mesh = cyl
+	beam.position = Vector3(at.x, 6.0, at.y)
+	world.add_child(beam)
+	var ring := MeshInstance3D.new()
+	var disc := CylinderMesh.new()
+	disc.top_radius = float(Game.scavenge["extract_radius"])
+	disc.bottom_radius = disc.top_radius
+	disc.height = 0.02
+	disc.material = _unshaded(Color(UI.CHARGE, 0.22))
+	ring.mesh = disc
+	ring.position = Vector3(at.x, 0.02, at.y)
+	world.add_child(ring)
+
+
+## A quick burst of small bits, for kills and shots hitting rock.
+func _burst(at: Vector2, height: float, col: Color, amount: int, size: float, speed: float) -> void:
+	var p := CPUParticles3D.new()
+	p.one_shot = true
+	p.emitting = true
+	p.amount = amount
+	p.lifetime = 0.45
+	p.explosiveness = 1.0
+	p.direction = Vector3(0, 1, 0)
+	p.spread = 80.0
+	p.initial_velocity_min = speed * 0.5
+	p.initial_velocity_max = speed
+	p.gravity = Vector3(0, -9.0, 0)
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(size, size, size)
+	mesh.material = _unshaded(col)
+	p.mesh = mesh
+	p.position = Vector3(at.x, height, at.y)
+	world.add_child(p)
+	effects.append({"node": p, "life": 0.6, "total": 0.6, "kind": "puff"})
+
+
+# --- HUD ----------------------------------------------------------------------
+
+func _build_hud() -> void:
+	hud = Control.new()
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(UI.place(hud, 0, 0, 640, 360))
+	effects_layer = Control.new()
+	effects_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	effects_layer.draw.connect(_draw_effects)
+	hud.add_child(UI.place(effects_layer, 0, 0, 640, 360))
+	gun = Control.new()
+	gun.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gun.draw.connect(_draw_gun)
+	hud.add_child(UI.place(gun, 0, 0, 640, 360))
+	hud.add_child(UI.place(UI.rect(Color(0, 0, 0, 0.45)), 0, 0, 640, 22))
+	objective = UI.label("", 8, UI.TEXT)
+	hud.add_child(UI.place(objective, 10, 6, 520, 12))
+	hp_label = UI.outlined(UI.label("", 10, UI.TEXT), 2)
+	hud.add_child(UI.place(hp_label, 12, 334, 160, 16))
+	cells_label = UI.outlined(UI.label("", 10, UI.CHARGE), 2)
+	cells_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hud.add_child(UI.place(cells_label, 468, 334, 160, 16))
+	toast = UI.outlined(UI.label("", 9, UI.CHARGE), 2)
+	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud.add_child(UI.place(toast, 170, 222, 300, 14))
+	minimap = Control.new()
+	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	minimap.draw.connect(_draw_minimap)
+	hud.add_child(UI.place(minimap, 640 - 92, 28, 84, 84))
+	_update_hud()
+
+
+## Crosshair, hit markers, the health bar, extraction progress, and red edges when hurt (strongest
+## on the side the hit came from).
+func _draw_effects() -> void:
+	var c := Vector2(320, 180)
+	var cross_col := Color(UI.TEXT, 0.85)
+	for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+		effects_layer.draw_line(c + d * 3, c + d * 7, cross_col, 1.0)
+	if marker > 0.0:
+		var col := Color(UI.BAD if marker_kill else Color.WHITE, minf(1.0, marker / 0.1))
+		var r := 9.0 if marker_kill else 7.0
+		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+			effects_layer.draw_line(c + d * 4, c + d * r, col, 1.5)
+	# Health bar beside the number.
+	var frac: float = sim.hp / sim.max_hp
+	effects_layer.draw_rect(Rect2(58, 339, 90, 6), Color(0, 0, 0, 0.6))
+	effects_layer.draw_rect(Rect2(58, 339, 90 * frac, 6), UI.GOOD.lerp(UI.BAD, 1.0 - frac))
+	if sim.extract_progress > 0.0:
+		var t: float = sim.extract_progress / float(Game.scavenge["extract_seconds"])
+		effects_layer.draw_arc(c, 22.0, -PI / 2.0, -PI / 2.0 + TAU * t, 40, UI.CHARGE, 3.0)
+	if sim.hurt_time > 0.0:
+		var a: float = sim.hurt_time / 0.35
+		for i in 5:
+			effects_layer.draw_rect(Rect2(i * 4, i * 4, 640 - i * 8, 360 - i * 8), Color(0.9, 0.1, 0.1, a * 0.3 / (i + 1)), false, 4.0)
+		var rel := angle_difference(sim.yaw, (sim.hurt_from - sim.pos).angle())
+		# Screen angle: straight ahead is up.
+		var screen_a := -PI / 2.0 + rel
+		effects_layer.draw_arc(c, 60.0, screen_a - 0.5, screen_a + 0.5, 16, Color(1, 0.2, 0.15, a * 0.9), 4.0)
+	if sim.hp < sim.max_hp * 0.3 and sim.state == "playing":
+		var pulse := 0.5 + 0.5 * sin(sim.time * 6.0)
+		effects_layer.draw_rect(Rect2(0, 0, 640, 360), Color(0.8, 0.05, 0.05, 0.08 * pulse), false, 10.0)
+
+
+func _draw_gun() -> void:
+	var sway := Vector2(sin(bob) * 5.0, absf(cos(bob)) * 4.0)
+	var kick := Vector2(0, -8.0 * flash / 0.08) if flash > 0.0 else Vector2.ZERO
+	var base := Vector2(392, 316) + sway - kick
+	if flash > 0.0:
+		gun.draw_circle(base + Vector2(-28, -58), 12.0, Color(region_col.lightened(0.5), 0.8))
+		gun.draw_circle(base + Vector2(-28, -58), 6.0, Color(1, 1, 0.9, 0.95))
+	# An arc pistol held in the right hand: a barrel with charge coils over a chunky housing.
+	var dark := Color("#0a131b")
+	var housing := PackedVector2Array([base + Vector2(-22, -10), base + Vector2(12, -18), base + Vector2(38, 44), base + Vector2(30, 64), base + Vector2(-10, 64), base + Vector2(-24, 22)])
+	gun.draw_colored_polygon(housing, Color("#2b3a45"))
+	gun.draw_polyline(housing + PackedVector2Array([housing[0]]), dark, 2.0)
+	var barrel := PackedVector2Array([base + Vector2(-36, -50), base + Vector2(-20, -56), base + Vector2(6, -8), base + Vector2(-14, -2)])
+	gun.draw_colored_polygon(barrel, Color("#3d5160"))
+	gun.draw_polyline(barrel + PackedVector2Array([barrel[0]]), dark, 2.0)
+	# The coils light up as the weapon recharges between shots.
+	var charged := 1.0 - sim.shot_cooldown / float(Game.scavenge["weapon"]["cooldown"])
+	for k in 3:
+		var t := 0.25 + k * 0.22
+		var lit := charged >= (k + 1) / 3.0
+		gun.draw_line(barrel[0].lerp(barrel[3], t), barrel[1].lerp(barrel[2], t), region_col.lightened(0.2) if lit else Color("#4d6266"), 2.0)
+	gun.draw_circle(base + Vector2(-28, -53), 5.0, dark)
+	gun.draw_circle(base + Vector2(-28, -53), 2.5, region_col.lightened(0.4))
+	gun.draw_line(base + Vector2(-6, 30), base + Vector2(22, 24), Color("#4d6266"), 3.0)
+
+
+func _draw_minimap() -> void:
+	var lv = sim.level
+	var px: float = 84.0 / lv.size
+	minimap.draw_rect(Rect2(0, 0, 84, 84), Color(0, 0, 0, 0.55))
+	for y in lv.size:
+		for x in lv.size:
+			if seen[y * lv.size + x] == 1:
+				minimap.draw_rect(Rect2(x * px, y * px, px, px), Color(region_col, 0.45))
+	var ex: Vector2 = sim.exit_pos() / lv.cell_size * px
+	minimap.draw_circle(ex, 2.5, UI.CHARGE)
+	for e in sim.enemies:
+		if e["awake"]:
+			minimap.draw_circle(e["pos"] / lv.cell_size * px, 1.2, UI.BAD)
+	var me: Vector2 = sim.pos / lv.cell_size * px
+	minimap.draw_line(me, me + sim.forward() * 5.0, UI.TEXT, 1.0)
+	minimap.draw_circle(me, 1.8, UI.TEXT)
+	minimap.draw_rect(Rect2(0, 0, 84, 84), UI.BORDER, false, 1.0)
+
+
+func _update_hud() -> void:
+	UI.set_text(hp_label, "HP %d" % ceili(sim.hp))
+	hp_label.add_theme_color_override("font_color", UI.BAD if sim.hp < 30 else UI.TEXT)
+	UI.set_text(cells_label, "CELLS %d" % sim.cells)
+	var dist: float = sim.pos.distance_to(sim.exit_pos())
+	if sim.extract_progress > 0.0:
+		UI.set_text(objective, "EXTRACTING... hold position")
+	else:
+		var rel := angle_difference(sim.yaw, (sim.exit_pos() - sim.pos).angle())
+		var arrow := "ahead" if absf(rel) < 0.4 else ("behind" if absf(rel) > 2.6 else ("right" if rel > 0.0 else "left"))
+		UI.set_text(objective, "%s  /  Beacon %dm %s  /  Reach it to keep your cells" % [Game.region(region).get("name", "Wilds"), roundi(dist), arrow])
+
+
+func _say(text: String, col := UI.CHARGE) -> void:
+	UI.set_text(toast, text)
+	toast.add_theme_color_override("font_color", col)
+	toast_time = 1.6
+
+
+# --- Frames and input -----------------------------------------------------------
+
+func _process(dt: float) -> void:
+	if sim.state == "playing" and started and not paused and overlay == null:
+		# The browser drops the pointer lock itself when Esc is pressed; treat losing it as pausing.
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			locked = true
+		if locked and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			_pause()
+		else:
+			_play(minf(dt, 0.05))
+	_sync_world(dt)
+	toast_time = maxf(0.0, toast_time - dt)
+	toast.modulate.a = clampf(toast_time / 0.4, 0.0, 1.0)
+	flash = maxf(0.0, flash - dt)
+	marker = maxf(0.0, marker - dt)
+	shake = maxf(0.0, shake - dt)
+	_update_hud()
+	gun.queue_redraw()
+	minimap.queue_redraw()
+	effects_layer.queue_redraw()
+
+
+func _play(dt: float) -> void:
+	var move := Vector2(float(_down(KEY_D)) - float(_down(KEY_A)), float(_down(KEY_W)) - float(_down(KEY_S)))
+	var turn := (float(_down(KEY_RIGHT)) - float(_down(KEY_LEFT)) + float(_down(KEY_E)) - float(_down(KEY_Q))) * float(Game.scavenge["player"]["turn_speed"]) * dt
+	if _down(KEY_SPACE) or _down(KEY_MOUSE_FIRE):
+		if sim.shoot():
+			flash = 0.08
+	var events: Array = sim.events.duplicate()
+	sim.step(dt, move, turn)
+	events.append_array(sim.events)
+	if move != Vector2.ZERO:
+		bob += dt * 9.0
+	for ev in events:
+		_react(ev)
+	if not guardian_seen and sim.enemies.any(func(e): return e["guardian"] and e["awake"]):
+		guardian_seen = true
+		_say("The beacon's guardian stirs!", UI.BAD)
+		sfx.play("spawn")
+	# Remember what the survivor has seen nearby for the minimap.
+	var here: Vector2i = sim.level.cell_at(sim.pos)
+	for y in range(here.y - 3, here.y + 4):
+		for x in range(here.x - 3, here.x + 4):
+			if sim.level.is_open(Vector2i(x, y)):
+				seen[y * sim.level.size + x] = 1
+	if sim.state != "playing":
+		if sim.state == "extracted":
+			sfx.play("extract")
+		_finish()
+
+
+## Sounds and effects for what just happened in the run.
+func _react(ev: Dictionary) -> void:
+	match ev["type"]:
+		"shot":
+			sfx.play("shot", 0.8)
+		"hit":
+			sfx.play("hit", 0.9)
+			marker = 0.12
+			marker_kill = false
+		"kill":
+			sfx.play("kill")
+			marker = 0.2
+			marker_kill = true
+			_dying(ev)
+			_burst(ev["pos"], 0.5, Game.type_color(sim.etype).lightened(0.2) if sim.etype != "" else UI.TEXT, 14, 0.08, 4.0)
+		"miss":
+			_burst(ev["at"] - sim.forward() * 0.1, EYE - 0.1, Color("#b9c7c3"), 5, 0.04, 2.0)
+		"hurt":
+			sfx.play("hurt")
+			shake = 0.25
+		"pickup":
+			if ev["kind"] == "medkit":
+				sfx.play("medkit")
+				_say("+%d HP" % int(ev["amount"]), UI.GOOD)
+			else:
+				sfx.play("pickup", 0.7)
+				_say("+%d cells" % int(ev["amount"]))
+		"windup":
+			sfx.play("windup", _volume_of(ev.get("id", -1)))
+		"spit":
+			sfx.play("spit", _volume_of(ev.get("id", -1)))
+		"splat":
+			sfx.play("splat", 0.4)
+		"spawn":
+			sfx.play("spawn")
+			_say("Something heard you...", UI.WARN)
+
+
+func _volume_of(id) -> float:
+	for e in sim.enemies:
+		if e["id"] == id:
+			return clampf(1.2 - sim.pos.distance_to(e["pos"]) / 14.0, 0.15, 1.0)
+	return 0.5
+
+
+## A killed creature's sprite flashes and shrinks away instead of vanishing.
+func _dying(ev: Dictionary) -> void:
+	if not sprites.has(ev["id"]):
+		return
+	var s: Sprite3D = sprites[ev["id"]]
+	sprites.erase(ev["id"])
+	s.modulate = Color(3, 3, 3)
+	effects.append({"node": s, "life": 0.22, "total": 0.22, "kind": "die"})
+
+
+func _down(code: int) -> bool:
+	return bool(keys.get(code, false))
+
+
+func _sync_world(dt: float) -> void:
+	var jolt := Vector2(randf_range(-1, 1), randf_range(-1, 1)) * shake * 0.12
+	camera.position = Vector3(sim.pos.x, EYE + sin(bob * 2.0) * 0.03, sim.pos.y)
+	camera.rotation = Vector3(jolt.y * 0.5, -sim.yaw - PI / 2.0 + jolt.x * 0.3, 0)
+	var alive := {}
+	for e in sim.enemies:
+		alive[e["id"]] = true
+		if not sprites.has(e["id"]):
+			_enemy_sprite(e)
+		var s: Sprite3D = sprites[e["id"]]
+		var size: float = e["height"] * 1.35
+		var wobble := sin(sim.time * e["speed"] * 3.0 + e["id"]) * 0.04 if e["awake"] else 0.0
+		var rear := 1.0
+		var col := _tint()
+		if e["flash"] > 0.0:
+			col = Color(2.5, 2.5, 2.5)
+		elif e["windup"] > 0.0:
+			# Rearing up, glowing hot, just before a blow lands.
+			rear = 1.12
+			col = Color(1.8, 0.7, 0.6)
+		s.modulate = col
+		s.scale = Vector3.ONE * rear
+		s.position = Vector3(e["pos"].x, size * rear * 0.5 + wobble - 0.08, e["pos"].y)
+	for id in sprites.keys():
+		if not alive.has(id):
+			sprites[id].queue_free()
+			sprites.erase(id)
+	var present := {}
+	for p in sim.pickups:
+		present[p["id"]] = true
+		if not pickup_nodes.has(p["id"]):
+			_pickup_node(p)
+		if p["kind"] == "cell":
+			var n: Node3D = pickup_nodes[p["id"]]
+			n.rotation.y = sim.time * 2.5
+			n.position.y = 0.45 + sin(sim.time * 3.0 + p["id"]) * 0.08
+	for id in pickup_nodes.keys():
+		if not present.has(id):
+			pickup_nodes[id].queue_free()
+			pickup_nodes.erase(id)
+	var flying := {}
+	for g in sim.projectiles:
+		flying[g["id"]] = true
+		if not glob_nodes.has(g["id"]):
+			var mi := MeshInstance3D.new()
+			var ball := SphereMesh.new()
+			ball.radius = 0.13
+			ball.height = 0.26
+			ball.material = _unshaded(Game.type_color(sim.etype).lightened(0.35) if sim.etype != "" else UI.GOOD)
+			mi.mesh = ball
+			world.add_child(mi)
+			glob_nodes[g["id"]] = mi
+		glob_nodes[g["id"]].position = Vector3(g["pos"].x, 0.75, g["pos"].y)
+	for id in glob_nodes.keys():
+		if not flying.has(id):
+			glob_nodes[id].queue_free()
+			glob_nodes.erase(id)
+	for fx in effects.duplicate():
+		fx["life"] -= dt
+		if fx["kind"] == "die":
+			var k: float = maxf(0.0, fx["life"] / fx["total"])
+			fx["node"].scale = Vector3(1.0 + (1.0 - k) * 0.4, k, 1.0)
+		if fx["life"] <= 0.0:
+			fx["node"].queue_free()
+			effects.erase(fx)
+
+
+## All run input is read before the GUI: the game's root control would otherwise swallow mouse
+## motion and clicks, and a focused button would take Space.
+func _input(event: InputEvent) -> void:
+	if not started or sim.state != "playing":
+		return
+	if event is InputEventKey:
+		if event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			if overlay == null:
+				_pause()
+			else:
+				_resume()
+			get_viewport().set_input_as_handled()
+		elif overlay == null:
+			keys[event.physical_keycode if event.physical_keycode != 0 else event.keycode] = event.pressed
+			get_viewport().set_input_as_handled()
+	elif overlay != null:
+		return
+	elif event is InputEventMouseMotion:
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			sim.yaw = wrapf(sim.yaw + event.relative.x * MOUSE_TURN, -PI, PI)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not paused:
+		if event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		keys[KEY_MOUSE_FIRE] = event.pressed
+		get_viewport().set_input_as_handled()
+
+
+func _exit_tree() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+# --- Overlays ---------------------------------------------------------------------
+
+func _panel(title: String, color: Color) -> Control:
+	if overlay != null:
+		overlay.queue_free()
+	keys.clear()
+	locked = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	overlay = Control.new()
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(UI.place(overlay, 0, 0, 640, 360))
+	overlay.add_child(UI.place(UI.rect(Color(0.01, 0.025, 0.04, 0.72)), 0, 0, 640, 360))
+	overlay.add_child(UI.place(UI.panel(), 156, 84, 328, 192))
+	overlay.add_child(UI.place(UI.label(title, 14, UI.TEXT), 172, 96, 296, 20))
+	UI.rule(overlay, 172, 122, 296, color)
+	return overlay
+
+
+func _intro() -> void:
+	var box := _panel("SCAVENGE RUN", region_col)
+	var reg := Game.region(region)
+	box.add_child(UI.place(UI.label(String(reg.get("name", "The wilds")).to_upper(), 8, region_col.lightened(0.3)), 172, 130, 296, 12))
+	box.add_child(UI.place(UI.wrap_label("Set out on foot for reactor cells. Creatures drop them and supply crates hold more. Reach the beacon, past its guardian, to keep everything; if you fall or turn back, you keep a quarter.", 296, 8, UI.DIM), 172, 148, 296, 44))
+	box.add_child(UI.place(UI.wrap_label("WASD move   /   mouse, arrows or Q E turn   /   click or Space fire   /   Esc pause. Creatures rear up before they strike: step back.", 296, 7, UI.FAINT), 172, 198, 296, 30))
+	box.add_child(UI.place(UI.button("Back", _leave, 9), 172, 242, 100, 22))
+	box.add_child(UI.place(UI.primary(UI.button("SET OUT", _begin, 10), region_col), 348, 240, 120, 24))
+
+
+func _begin() -> void:
+	started = true
+	_close_overlay()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _close_overlay() -> void:
+	if overlay != null:
+		overlay.queue_free()
+	overlay = null
+
+
+func _pause() -> void:
+	var box := _panel("PAUSED", UI.ACCENT)
+	box.add_child(UI.place(UI.wrap_label("Cells collected: %d. Turning back keeps %d of them." % [sim.cells, floori(sim.cells * float(Game.scavenge["death_keep"]))], 296, 8, UI.DIM), 172, 134, 296, 30))
+	box.add_child(UI.place(UI.button("Turn back", _abandon, 9), 172, 242, 120, 22))
+	box.add_child(UI.place(UI.primary(UI.button("RESUME", _resume, 10)), 348, 240, 120, 24))
+
+
+func _resume() -> void:
+	_close_overlay()
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _abandon() -> void:
+	sim.abandon()
+	_finish()
+
+
+func _finish() -> void:
+	var res: Dictionary = sim.result()
+	if not banked:
+		banked = true
+		Game.bank_scavenge(res)
+	var titles := {"extracted": "EXTRACTED", "dead": "OVERRUN", "abandoned": "TURNED BACK"}
+	var box := _panel(String(titles.get(res["state"], "RUN OVER")), UI.GOOD if res["state"] == "extracted" else UI.BAD)
+	var lines := "Cells collected: %d\nCells kept: %d\nCreatures defeated: %d\nTime: %d:%02d" % [res["cells"], res["kept"], res["kills"], int(res["time"]) / 60, int(res["time"]) % 60]
+	box.add_child(UI.place(UI.wrap_label(lines, 296, 9, UI.TEXT), 172, 134, 296, 64))
+	box.add_child(UI.place(UI.label("Reactor cells banked: %d" % Game.cells(), 9, UI.CHARGE), 172, 206, 296, 14))
+	box.add_child(UI.place(UI.primary(UI.button("BACK TO CAMP", _leave, 10)), 348, 240, 120, 24))
+
+
+func _leave() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	main.goto("hub")

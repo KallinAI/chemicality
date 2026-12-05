@@ -1,0 +1,122 @@
+extends RefCounted
+## Plays a scavenge run (scripts/scavenge/sim.gd) about as well as a decent player, for balance
+## numbers: it reacts a beat after a creature appears, aims with a little error, turns no faster
+## than a mouse would, strafes while it fights, steps back from wind-ups, picks up what's around,
+## then heads for the beacon.
+
+const TURN_RATE := 6.0
+const REACTION := 0.3
+const AIM_ERROR := 0.05
+
+var sim
+var greedy := true
+var rng := RandomNumberGenerator.new()
+var _paths := {}
+var _noticed := {}
+var _aim_offset := 0.0
+var _aim_timer := 0.0
+var _strafe := 1.0
+var _strafe_timer := 0.0
+
+
+func _init(run, collect_everything := true) -> void:
+	sim = run
+	greedy = collect_everything
+	rng.seed = 77
+
+
+## Steers for one step and returns the input it chose: {"move": Vector2, "turn": float, "fire": bool}.
+func think(dt: float) -> Dictionary:
+	_aim_timer -= dt
+	if _aim_timer <= 0.0:
+		_aim_timer = 0.4
+		_aim_offset = rng.randf_range(-AIM_ERROR, AIM_ERROR)
+	_strafe_timer -= dt
+	if _strafe_timer <= 0.0:
+		_strafe_timer = rng.randf_range(0.8, 1.6)
+		_strafe = -_strafe
+	var target = _threat(dt)
+	if target != null:
+		var to: Vector2 = target["pos"] - sim.pos
+		var aim := to.angle() + _aim_offset
+		var turn := _turn_toward(aim, dt)
+		var off := absf(angle_difference(sim.yaw + turn, to.angle()))
+		var on_target := absf(to.cross(Vector2.from_angle(sim.yaw + turn))) < float(target["radius"]) + 0.1 and off < 0.5
+		var move := Vector2(_strafe * 0.7, 0)
+		if target["windup"] > 0.0 or to.length() < float(target["reach"]) + 0.9:
+			move.y = -1.0
+		return {"move": move, "turn": turn, "fire": on_target}
+	var goal := _goal()
+	var waypoint := _next_waypoint(goal)
+	var turn := _turn_toward((waypoint - sim.pos).angle(), dt)
+	var facing := absf(angle_difference(sim.yaw + turn, (waypoint - sim.pos).angle()))
+	return {"move": Vector2(0, 1.0 if facing < 0.8 else 0.3), "turn": turn, "fire": false}
+
+
+func step(dt: float) -> void:
+	var input := think(dt)
+	if input["fire"]:
+		sim.shoot()
+	sim.step(dt, input["move"], input["turn"])
+
+
+func _turn_toward(angle: float, dt: float) -> float:
+	return clampf(angle_difference(sim.yaw, angle), -TURN_RATE * dt, TURN_RATE * dt)
+
+
+## The closest awake creature that has been in sight long enough to react to.
+func _threat(dt: float):
+	var best = null
+	var best_d := float(sim.cfg["sight"])
+	for e in sim.enemies:
+		var d: float = sim.pos.distance_to(e["pos"])
+		if e["awake"] and d < best_d and sim.level.line_of_sight(sim.pos, e["pos"]):
+			_noticed[e["id"]] = float(_noticed.get(e["id"], 0.0)) + dt
+			if _noticed[e["id"]] >= REACTION:
+				best = e
+				best_d = d
+	return best
+
+
+func _goal() -> Vector2:
+	var best: Vector2 = sim.exit_pos()
+	var best_d := INF
+	for p in sim.pickups:
+		if p["kind"] == "medkit" and sim.hp > sim.max_hp * 0.7:
+			continue
+		var d: float = _path_length(p["pos"])
+		# Without greed, only grab things close to hand.
+		if d >= 0 and d < best_d and (greedy or d < 6):
+			best = p["pos"]
+			best_d = d
+	return best
+
+
+func _field(goal: Vector2) -> PackedInt32Array:
+	var c: Vector2i = sim.level.cell_at(goal)
+	if not _paths.has(c):
+		_paths[c] = sim.level.distances(c)
+	return _paths[c]
+
+
+func _path_length(goal: Vector2) -> int:
+	var here: Vector2i = sim.level.cell_at(sim.pos)
+	return _field(goal)[here.y * sim.level.size + here.x]
+
+
+## Where to walk next: straight at the goal when it's in sight, else the next cell along the path.
+func _next_waypoint(goal: Vector2) -> Vector2:
+	if sim.level.line_of_sight(sim.pos, goal):
+		return goal
+	var field := _field(goal)
+	var c: Vector2i = sim.level.cell_at(sim.pos)
+	var best := c
+	var best_d: int = field[c.y * sim.level.size + c.x]
+	for d in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+		var n: Vector2i = c + d
+		if sim.level.is_open(n):
+			var nd: int = field[n.y * sim.level.size + n.x]
+			if nd >= 0 and nd < best_d:
+				best = n
+				best_d = nd
+	return sim.level.center_of(best)

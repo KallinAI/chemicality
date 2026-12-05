@@ -40,7 +40,8 @@ func _build() -> void:
 	elif res.get("ending", false):
 		add_child(UI.place(UI.rich("{beacon}  The beacon is transmitting. Someone is going to hear it.", 9, UI.WARN, HORIZONTAL_ALIGNMENT_CENTER), 0, 48, 640, 14))
 	if not victory:
-		var fl := UI.label("No creature is ever lost. Everyone keeps the XP they earned.", 8, UI.DIM)
+		var refund := int(res.get("refund", 0))
+		var fl := UI.label("No creature is ever lost. Everyone keeps the XP they earned.%s" % ("   %d reactor cells recovered (%d banked)." % [refund, Game.cells()] if refund > 0 else ""), 8, UI.DIM)
 		fl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		add_child(UI.place(fl, 0, 48, 640, 12))
 

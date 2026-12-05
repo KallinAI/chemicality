@@ -24,6 +24,8 @@ const Replay = preload("res://scripts/dev/replay.gd")
 const Schema = preload("res://scripts/creature_schema.gd")
 const Evolution = preload("res://scripts/evolution.gd")
 const Motion = preload("res://scripts/creature_motion.gd")
+const ScavengeSim = preload("res://scripts/scavenge/sim.gd")
+const ScavengeBot = preload("res://scripts/dev/scavenge_bot.gd")
 const DrawnAnimation = preload("res://scripts/creature_animation.gd")
 
 const DEFAULT_SUITES := ["unit", "creatures"]
@@ -60,6 +62,8 @@ func _ready() -> void:
 				_suite_balance()
 			"campaign":
 				_suite_campaign()
+			"scavenge":
+				_suite_scavenge()
 			_:
 				_check(false, "unknown suite '%s'" % suite)
 		print("--- %s took %.1fs" % [suite, (Time.get_ticks_msec() - t0) / 1000.0])
@@ -88,6 +92,7 @@ func _suite_unit() -> void:
 	_check_migration()
 	_check_discovery_migration()
 	_check_defeat()
+	_check_scavenge()
 
 
 ## Every creature file in data/creatures parses and validates, and the validator catches mistakes.
@@ -1209,6 +1214,177 @@ func _play(stage: Dictionary, bench: Array, tier: int = -1):
 	if not b.over:
 		push_error("Stage %s did not finish in time" % stage["id"])
 	return b
+
+
+## Balance numbers for scavenge runs: a bot plays many maps and regions taken on later.
+## Options: --runs=N (per tier), --tiers=0,3, --lazy (only grabs pickups near its path).
+func _suite_scavenge() -> void:
+	var runs := 20
+	var tiers := [0, 2, 4]
+	var greedy := true
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--runs="):
+			runs = int(a.get_slice("=", 1))
+		elif a.begins_with("--tiers="):
+			tiers = Array(a.get_slice("=", 1).split(",")).map(func(t): return int(t))
+		elif a == "--lazy":
+			greedy = false
+	for tier in tiers:
+		var outcomes := {}
+		var kept := 0
+		var cells := 0
+		var time := 0.0
+		var hp_left := 0.0
+		var kills := 0
+		for i in runs:
+			var s = ScavengeSim.new(Game.scavenge, 1000 + i, "alkali", tier)
+			var bot = ScavengeBot.new(s, greedy)
+			while s.state == "playing" and s.time < 400.0:
+				bot.step(1.0 / 30.0)
+			var r: Dictionary = s.result()
+			outcomes[r["state"]] = int(outcomes.get(r["state"], 0)) + 1
+			kept += int(r["kept"])
+			cells += int(r["cells"])
+			time += float(r["time"])
+			kills += int(r["kills"])
+			hp_left += s.hp
+		print("tier %d: %s / avg %.0f cells found, %.0f kept / %.0f kills / %.0fs / %.0f hp left" % [tier, outcomes,
+			float(cells) / runs, float(kept) / runs, float(kills) / runs, time / runs, hp_left / runs])
+
+
+## Scavenge runs (scripts/scavenge): generated maps are connected, shots stop at walls, kills drop
+## cells, creatures fight back, and only extraction keeps the whole haul.
+func _check_scavenge() -> void:
+	var cfg: Dictionary = Game.scavenge
+	var maps_ok := true
+	for seed_value in range(1, 41):
+		var s = ScavengeSim.new(cfg, seed_value, "alkali", 0)
+		var lv = s.level
+		var dist: PackedInt32Array = lv.distances(lv.start)
+		var reachable: bool = lv.rooms.all(func(r: Rect2i): return dist[r.get_center().y * lv.size + r.get_center().x] >= 0)
+		var spread: int = dist[lv.exit.y * lv.size + lv.exit.x]
+		var placed: bool = s.pickups.all(func(p): return lv.is_open(lv.cell_at(p["pos"]))) and s.enemies.all(func(e): return lv.is_open(lv.cell_at(e["pos"])))
+		if lv.rooms.size() < 5 or not reachable or spread < 12 or not placed or s.enemies.is_empty():
+			print("    seed %d: %d rooms, reachable %s, exit %d steps away, placed %s" % [seed_value, lv.rooms.size(), reachable, spread, placed])
+			maps_ok = false
+	_check(maps_ok, "40 scavenge maps: 5+ rooms all connected, the exit well away from the start, everything placed on open ground")
+
+	var s = ScavengeSim.new(cfg, 7, "alkali", 0)
+	s.enemies.clear()
+	var f: Vector2 = s.forward()
+	var wall: float = s.level.ray_to_wall(s.pos, f, 40.0)
+	var near: Dictionary = s._spawn("crawler", s.pos + f * minf(2.5, wall - 0.5), true)
+	var far: Dictionary = s._spawn("crawler", s.pos + f * (wall + 1.5), true)
+	s.shoot()
+	_check(near["hp"] < near["max_hp"] and far["hp"] == far["max_hp"], "a shot hits the creature in front and not one behind a wall")
+	_check(not s.shoot(), "the weapon has to cool down between shots")
+	s.enemies.erase(far)
+	for i in 20:
+		s.shot_cooldown = 0.0
+		s.shoot()
+	_check(s.kills == 1 and s.enemies.is_empty() and s.pickups.any(func(p): return p["kind"] == "cell"), "a defeated creature drops reactor cells")
+	var drop: Dictionary = s.pickups.filter(func(p): return p["kind"] == "cell")[0]
+	s.pos = drop["pos"]
+	s.step(0.05, Vector2.ZERO)
+	_check(s.cells == int(cfg["kinds"]["crawler"]["cells"]), "walking over dropped cells collects them")
+
+	var start: Vector2 = s.pos
+	for i in 200:
+		s.step(0.05, Vector2(0, 1))
+	_check(s.level.is_open(s.level.cell_at(s.pos)) and s.pos != start, "walking into a wall stops at it")
+
+	var biter: Dictionary = s._spawn("brute", s.pos + Vector2(0.6, 0), true)
+	biter["cooldown"] = 0.0
+	var hp_before: float = s.hp
+	s.step(0.05, Vector2.ZERO)
+	_check(s.hp == hp_before and biter["windup"] > 0.0, "a creature winds up before it strikes")
+	for i in 10:
+		s.step(0.05, Vector2.ZERO)
+	_check(s.hp < hp_before, "a creature in reach hurts the survivor")
+	var dodger = ScavengeSim.new(cfg, 7, "alkali", 0)
+	dodger.enemies.clear()
+	var lunge: Dictionary = dodger._spawn("brute", dodger.pos + dodger.forward() * 1.2, true)
+	lunge["cooldown"] = 0.0
+	dodger.step(0.05, Vector2.ZERO)
+	for i in 10:
+		dodger.step(0.05, Vector2(0, -1))
+	_check(dodger.hp == dodger.max_hp, "stepping back during a wind-up dodges the blow")
+	var spitter = ScavengeSim.new(cfg, 7, "alkali", 0)
+	spitter.enemies.clear()
+	var wall_s: float = spitter.level.ray_to_wall(spitter.pos, spitter.forward(), 40.0)
+	var gob: Dictionary = spitter._spawn("crawler", spitter.pos + spitter.forward() * minf(6.0, wall_s - 0.5), true)
+	gob["spit_timer"] = 0.0
+	for i in 40:
+		spitter.step(0.05, Vector2.ZERO)
+	_check(spitter.hp < spitter.max_hp, "crawlers spit at the survivor from a distance")
+	s.hp = 1.0
+	biter["cooldown"] = 0.0
+	for i in 20:
+		s.step(0.05, Vector2.ZERO)
+	s.cells = 10
+	_check(s.state == "dead" and s.result()["kept"] == floori(10 * float(cfg["death_keep"])), "falling ends the run and keeps only a share of the cells")
+
+	var guarded = ScavengeSim.new(cfg, 7, "alkali", 0)
+	_check(guarded.enemies.any(func(e): return e["guardian"] and e["pos"].distance_to(guarded.exit_pos()) < 2.0), "a guardian waits at the beacon")
+	var x = ScavengeSim.new(cfg, 7, "alkali", 0)
+	x.enemies.clear()
+	x.cells = 10
+	x.pos = x.exit_pos()
+	for i in ceili(float(cfg["extract_seconds"]) / 0.05) + 1:
+		x.step(0.05, Vector2.ZERO)
+	_check(x.state == "extracted" and x.result()["kept"] == 10, "standing at the beacon extracts with every cell")
+
+	var tough = ScavengeSim.new(cfg, 7, "alkali", 3)
+	_check(tough.enemies[0]["max_hp"] > ScavengeSim.new(cfg, 7, "alkali", 0).enemies[0]["max_hp"], "regions taken on later have tougher creatures")
+
+	Game.new_game(["A", "B", "C"])
+	var stake := int(cfg["stage_cost"]["start_cells"])
+	_check(Game.cells() == stake, "a new game starts with a stake of reactor cells")
+	Game.bank_scavenge(x.result())
+	Game.bank_scavenge({"kept": 2})
+	var copy = JSON.parse_string(Game.save_text())
+	Game.save = copy
+	Game._normalize()
+	_check(Game.cells() == stake + 12 and typeof(Game.save["cells"]) == TYPE_INT and int(Game.save["scavenges"]) == 2, "banked cells add up and survive a save round trip")
+	_check_stage_costs(stake)
+
+
+## Stages cost cells to launch; a loss hands some back, a win doesn't, and old saves get a stake.
+func _check_stage_costs(stake: int) -> void:
+	var first := Game.stage_by_id("nw1")
+	var core_stage: Dictionary = Game.stages.filter(func(st): return st.get("boss_stage", false))[0]
+	var finale: Dictionary = Game.stages.filter(func(st): return st.get("finale", false))[0]
+	var rings: Array = Game.scavenge["stage_cost"]["ring"]
+	_check(rings[0] < rings[1] and rings[1] < rings[2] and Game.stage_cost(first) < Game.stage_cost(core_stage) and Game.stage_cost(core_stage) < Game.stage_cost(finale), "later rings, core stages and the finale cost more cells")
+	_check(stake >= 2 * Game.stage_cost(first) and stake < 3 * Game.stage_cost(first), "the starting stake covers a couple of first stages, not more")
+	Game.new_game(["A", "B", "C"])
+	var cost := Game.stage_cost(first)
+	_check(Game.pay_stage(first) and Game.cells() == stake - cost, "launching a stage spends its cost")
+	var res := Game.apply_results({"stage": first, "victory": false, "rows": [], "leftover": 0,
+		"points": {}, "core_hp": 0, "core_max": 20, "waves_cleared": 0, "waves_total": 10})
+	var low := int(res["refund"])
+	Game.pay_stage(first)
+	res = Game.apply_results({"stage": first, "victory": false, "rows": [], "leftover": 0,
+		"points": {}, "core_hp": 0, "core_max": 20, "waves_cleared": 9, "waves_total": 10})
+	var high := int(res["refund"])
+	_check(low > 0 and high > low and high < cost and Game.cells() == stake - 2 * cost + low + high, "a lost stage hands back part of its cost, more the longer the reactor held")
+	var before := Game.cells()
+	Game.pay_stage(first)
+	res = _win("nw1")
+	_check(int(res["refund"]) == 0 and Game.cells() == before - cost and not Game.save.has("paid"), "a won stage keeps its cost spent")
+	res = Game.apply_results({"stage": first, "victory": false, "rows": [], "leftover": 0,
+		"points": {}, "core_hp": 0, "core_max": 20, "waves_cleared": 5, "waves_total": 10})
+	_check(int(res["refund"]) == 0, "nothing comes back for a stage that was never paid for")
+	Game.save["cells"] = cost - 1
+	_check(not Game.can_afford(first) and not Game.pay_stage(first) and Game.cells() == cost - 1, "a stage can't launch without enough cells")
+	var old: Dictionary = JSON.parse_string(Game.save_text())
+	old.erase("cell_grant")
+	old["cells"] = 7
+	Game.save = old
+	Game._normalize()
+	var granted := Game.cells()
+	Game._normalize()
+	_check(granted == 7 + stake and Game.cells() == granted, "saves from before stage costs get the starting stake once")
 
 
 func _check(ok: bool, what: String) -> void:

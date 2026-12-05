@@ -1,0 +1,130 @@
+{
+  "_doc": "Scavenge runs: the first-person expeditions that earn reactor cells. Distances are in meters; one map cell is cell_size meters across. Enemy kinds reuse enemies.json names and sprites.",
+  "map_size": 33,
+  "cell_size": 2.0,
+  "wall_height": 2.6,
+  "rooms": 9,
+  "room_min": 3,
+  "room_max": 6,
+  "player": {
+    "hp": 100,
+    "speed": 4.6,
+    "radius": 0.3,
+    "turn_speed": 2.6
+  },
+  "weapon": {
+    "name": "Arc pistol",
+    "damage": 14,
+    "cooldown": 0.28,
+    "range": 40,
+    "knockback": 0.3,
+    "stagger": 0.15
+  },
+  "kinds": {
+    "crawler": {
+      "hp": 30,
+      "speed": 2.4,
+      "damage": 8,
+      "attack_every": 0.9,
+      "reach": 0.9,
+      "cells": 2,
+      "height": 0.9,
+      "radius": 0.35,
+      "spit": {
+        "range": [
+          3,
+          10
+        ],
+        "every": 2.4,
+        "speed": 7.0,
+        "damage": 7
+      }
+    },
+    "skitter": {
+      "hp": 16,
+      "speed": 4.2,
+      "damage": 5,
+      "attack_every": 0.6,
+      "reach": 0.8,
+      "cells": 2,
+      "height": 0.7,
+      "radius": 0.3
+    },
+    "brute": {
+      "hp": 110,
+      "speed": 1.6,
+      "damage": 20,
+      "attack_every": 1.4,
+      "reach": 1.1,
+      "cells": 6,
+      "height": 1.5,
+      "radius": 0.5
+    },
+    "titan": {
+      "hp": 420,
+      "speed": 1.4,
+      "damage": 26,
+      "attack_every": 1.6,
+      "reach": 1.5,
+      "cells": 25,
+      "height": 2.6,
+      "radius": 0.8
+    }
+  },
+  "room_packs": [
+    [
+      "crawler",
+      "crawler"
+    ],
+    [
+      "skitter",
+      "skitter",
+      "skitter"
+    ],
+    [
+      "crawler",
+      "skitter"
+    ],
+    [
+      "brute"
+    ],
+    [
+      "brute",
+      "crawler"
+    ]
+  ],
+  "sight": 14,
+  "windup": 0.3,
+  "guardian": "titan",
+  "guardian_wake": 8,
+  "reinforce_every": 30,
+  "reinforce_pack": [
+    "skitter",
+    "crawler",
+    "crawler"
+  ],
+  "tier_hp_step": 0.25,
+  "tier_damage_step": 0.1,
+  "caches": 5,
+  "cache_cells": [
+    4,
+    9
+  ],
+  "medkits": 3,
+  "medkit_hp": 35,
+  "extract_radius": 1.6,
+  "extract_seconds": 2.0,
+  "death_keep": 0.25,
+  "stage_cost": {
+    "ring": [
+      40,
+      60,
+      80
+    ],
+    "boss_mult": 1.25,
+    "finale": 120,
+    "start_cells": 100,
+    "refund_min": 0.25,
+    "refund_max": 0.5
+  }
+}

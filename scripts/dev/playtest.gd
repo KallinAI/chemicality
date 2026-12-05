@@ -399,8 +399,20 @@ func _run() -> void:
 	check(b.over and not b.victory, "Retreat ends the stage as a loss")
 	await wait_for_screen("results", 240)
 	await shot("results_retreat")
+	check(int(main.current.res.get("refund", 0)) > 0, "a lost stage hands back some reactor cells")
 	await click(Vector2(575, 342))
 	check(_screen() == "hub", "back to hub after retreat")
+
+	# Short of cells, the squad picker sends the survivor out to scavenge instead of launching.
+	Game.save["cells"] = Game.stage_cost(Game.stage_by_id("nw1")) - 1
+	await click(_stage_node("nw1"))
+	var launch_ctl := _control_at(main.current, Vector2(586, 343))
+	check(launch_ctl is Button and (launch_ctl as Button).text == "SCAVENGE", "without enough cells the launch button becomes SCAVENGE")
+	await click(Vector2(586, 343))
+	check(_screen() == "scavenge", "SCAVENGE opens a scavenge run")
+	main.goto("hub")
+	await frames(2)
+	Game.save["cells"] = Game.stage_cost(Game.stage_by_id("nw1"))
 
 	# A full squad: fill the roster to the squad size, then check the compact layouts and the last hotkey.
 	var slots := Game.bench_size()
@@ -416,6 +428,7 @@ func _run() -> void:
 	check(_screen() == "bench" and main.current.bench.size() == slots, "squad picker holds a full squad of %d" % slots)
 	await shot("bench_full")
 	await click(Vector2(586, 343))
+	check(Game.cells() == 0, "launching spends the stage's cells")
 	st = main.current
 	b = st.battle
 	check(b.units.size() == slots and st.squad.size() == slots, "all %d creatures are in the stage sidebar" % slots)
@@ -448,6 +461,8 @@ func _run() -> void:
 	check(_screen() == "bench" and main.current.stage["id"] == "beacon", "the finale mission card opens beacon squad preparation")
 	Game.save = campaign_before
 	main.goto("hub")
+	await frames(3)
+	await _scavenge_run()
 
 	# The UI-driven run must replay exactly from its log (variable frame timing, speed changes and all).
 	var log_path := RunLog.find(first_run)
@@ -490,6 +505,45 @@ func _has_boss(b) -> bool:
 		if e.boss:
 			return true
 	return false
+
+
+## A scavenge run from the command center: set out, walk, fire, pause, turn back, bank the share.
+func _scavenge_run() -> void:
+	var cells_before := Game.cells()
+	var button: Button = main.current.scavenge_button
+	await click(button.global_position + button.size / 2.0)
+	check(_screen() == "scavenge" and main.current.overlay != null, "SCAVENGE opens a run with its briefing")
+	await shot("scavenge_intro")
+	await click(Vector2(408, 252)) # SET OUT
+	var run = main.current
+	check(run.started and run.overlay == null, "SET OUT starts the run")
+	var sim = run.sim
+	var start: Vector2 = sim.pos
+	var down := InputEventKey.new()
+	down.physical_keycode = KEY_W
+	down.keycode = KEY_W
+	down.pressed = true
+	get_viewport().push_input(down, true)
+	await frames(20)
+	var up := down.duplicate() as InputEventKey
+	up.pressed = false
+	get_viewport().push_input(up, true)
+	await frames(2)
+	check(sim.pos.distance_to(start) > 0.5, "holding W walks forward")
+	await click(Vector2(320, 180))
+	check(sim.shot_cooldown > 0.0, "clicking fires the weapon")
+	await shot("scavenge_play")
+	sim.cells = 9
+	await key(KEY_ESCAPE)
+	check(run.overlay != null, "Esc pauses the run")
+	var held: float = sim.time
+	await frames(5)
+	check(sim.time == held, "the run holds still while paused")
+	await click(Vector2(232, 253)) # Turn back
+	check(sim.state == "abandoned" and Game.cells() == cells_before + floori(9 * float(Game.scavenge["death_keep"])), "turning back banks a share of the cells")
+	await shot("scavenge_done")
+	await click(Vector2(408, 252)) # BACK TO CAMP
+	check(_screen() == "hub", "the run returns to the command center")
 
 
 func _screen() -> String:
