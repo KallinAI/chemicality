@@ -146,6 +146,17 @@ static func motif(c: CanvasItem, signature: String, pos: Vector2, angle: float, 
 		"wither_dust":
 			for i in 3:
 				c.draw_arc(Vector2(i * r * 0.5, (i - 1) * r * 0.6), r * 0.5, 0.3, 4.7, 10, bright if i == 1 else col, 1)
+		"foil_ricochet":
+			_poly(c, [Vector2(-r, -r), Vector2(r * 1.5, 0), Vector2(-r, r), Vector2(-r * 0.3, 0)], col)
+			c.draw_line(Vector2(-r * 0.3, 0), Vector2(r * 1.5, 0), bright, 1)
+		"tracer_signal":
+			c.draw_arc(Vector2.ZERO, r, t * 4.0, t * 4.0 + PI * 1.55, 16, col, 1)
+			c.draw_circle(Vector2.ZERO, r * 0.35, bright)
+		"void_discharge":
+			c.draw_circle(Vector2.ZERO, r * 0.55, col.darkened(0.5))
+			for i in 3:
+				var angle_start := i * TAU / 3.0 - t * 3.0
+				c.draw_arc(Vector2.ZERO, r, angle_start, angle_start + 1.4, 12, bright, 1)
 		_:
 			_star(c, r, col, 4)
 	c.draw_set_transform(Vector2.ZERO)
@@ -157,7 +168,7 @@ static func projectile(c: CanvasItem, s, t: float) -> void:
 	var dir: Vector2 = s.dir if s.kind == "shard" else (s.target_pos - s.pos).normalized()
 	var p: Vector2 = s.pos
 	var zoom: float = s.src.visual_scale / 1.35
-	var r := (2.5 + Evolution.tier(s.src.level) * 0.3) * zoom
+	var r := (2.5 + Evolution.tier(s.src.cd, s.src.level) * 0.3) * zoom
 	if s.kind == "lob":
 		var total: float = s.origin.distance_to(s.target_pos)
 		var progress := clampf(s.origin.distance_to(s.pos) / maxf(1, total), 0, 1)

@@ -7,11 +7,10 @@
 // Squad: each creature species owned, by rarity and level. Rare creatures are worth more to begin
 // with and more per level. Only the highest level of a species counts, so duplicates add nothing.
 import stageData from "../data/stages.json" with {type: "json"};
-// Generated from data/creatures; score.test.mjs checks it still matches.
-import rarities from "./creature-rarity.json" with {type: "json"};
+import elements from "../data/elements.json" with {type: "json"};
 
 // Bump when the rules change: stored scores from older rules are worked out again (leaderboard.mjs).
-export const SCORE_VERSION = 1;
+export const SCORE_VERSION = 2;
 export const LEVEL_CAP = 100;
 const TIER_STEP = 0.25;
 const MAX_TIER = 7;
@@ -19,6 +18,7 @@ export const CREATURE_POINTS = {
   common: {base: 50, level: 5},
   uncommon: {base: 100, level: 7},
   rare: {base: 200, level: 10},
+  legendary: {base: 300, level: 13},
 };
 
 export function stagePoints(stage) {
@@ -29,6 +29,7 @@ export function stagePoints(stage) {
 }
 
 const STAGES = new Map(stageData.stages.map(stage => [stage.id, {points: stagePoints(stage), region: stage.region ?? ""}]));
+const ELEMENT_NUMBER_BY_MODEL = new Map(elements.flatMap(element => (element.models ?? []).map(id => [id, element.number])));
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 
 export function creaturePoints(rarity, level) {
@@ -49,10 +50,11 @@ export function scoreSave(save) {
   }
   const levels = new Map();
   for (const creature of Array.isArray(save?.machines) ? save.machines : []) {
-    const id = String(creature?.model ?? "");
-    if (rarities[id]) levels.set(id, Math.max(levels.get(id) ?? 0, Number(creature.level) || 1));
+    const number = ELEMENT_NUMBER_BY_MODEL.get(creature?.model);
+    if (number === undefined) continue;
+    levels.set(number, Math.max(levels.get(number) ?? 0, Number(creature.level) || 1));
   }
   let squad = 0;
-  for (const [id, level] of levels) squad += creaturePoints(rarities[id], level);
+  for (const [number, level] of levels) squad += creaturePoints(elements[number - 1].rarity, level);
   return {score: stages + squad, stages: cleared.length, creatures: levels.size, stagePoints: stages, squadPoints: squad};
 }

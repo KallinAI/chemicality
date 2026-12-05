@@ -76,6 +76,7 @@ func _ready() -> void:
 func _suite_unit() -> void:
 	_check_creature_data()
 	_check_creature_presentation()
+	_check_element_roster()
 	_check_drawn_animation()
 	_check_building_blocks()
 	_check_reactions()
@@ -133,23 +134,32 @@ func _check_creature_data() -> void:
 
 func _check_creature_presentation() -> void:
 	var styles := {}
+	var painted_cells := {}
 	var valid_forms := true
 	for id in Game.models:
 		var cd := Game.model(id)
-		styles[String(cd["look"].get("attack_style", ""))] = true
+		if id in DrawnAnimation.ROSTER:
+			styles[String(cd["look"].get("attack_style", ""))] = true
 		var seen := {}
-		for level in Evolution.LEVELS:
-			var f := Evolution.form(cd, level)
-			var look := Evolution.appearance(cd, level)
-			seen["%s:%s" % [look.get("atlas", ""), look.get("sprite", 0)]] = true
-			valid_forms = valid_forms and int(f.get("level", 0)) == level and ResourceLoader.exists("res://assets/art/" + String(look.get("atlas", "")))
-		valid_forms = valid_forms and seen.size() == 4
-	_check(valid_forms, "all 32 creatures have four distinct, available painted forms")
-	_check(styles.size() == 32, "all 32 creatures have individual attack signatures")
+		var forms := Evolution.forms(cd)
+		var fixed: bool = cd["rarity"] in ["rare", "legendary"]
+		valid_forms = valid_forms and forms.size() == (1 if fixed else 4)
+		for f in forms:
+			var look := Evolution.appearance(cd, int(f["level"]))
+			seen[look] = true
+			var atlas := String(look.get("atlas", ""))
+			var slot := "%s:%d" % [atlas, int(look.get("sprite", 0))]
+			valid_forms = valid_forms and not atlas.is_empty() and ResourceLoader.exists("res://assets/art/" + atlas)
+			valid_forms = valid_forms and not painted_cells.has(slot)
+			painted_cells[slot] = true
+		valid_forms = valid_forms and seen.size() == forms.size()
+	_check(valid_forms, "every creature form has its own available painted atlas cell")
+	_check(styles.size() == DrawnAnimation.ROSTER.size(), "the original creatures retain their individual attack signatures")
 	var boundaries := true
+	var evolving := Game.model("Fe")
 	for pair in [[1, 0], [24, 0], [25, 1], [49, 1], [50, 2], [74, 2], [75, 3], [99, 3], [100, 3]]:
-		boundaries = boundaries and Evolution.tier(pair[0]) == pair[1]
-	_check(boundaries and Evolution.next_level(74) == 75 and Evolution.next_level(75) == 0 and Evolution.next_level(100) == 0, "evolution thresholds are exactly 25, 50 and 75")
+		boundaries = boundaries and Evolution.tier(evolving, pair[0]) == pair[1]
+	_check(boundaries and Evolution.next_level(evolving, 74) == 75 and Evolution.next_level(evolving, 75) == 0 and Evolution.next_level(evolving, 100) == 0, "evolution thresholds are exactly 25, 50 and 75")
 	var moving := true
 	for motion in Schema.MOTIONS:
 		var look := {"motion": motion}
@@ -186,6 +196,105 @@ func _check_creature_presentation() -> void:
 	_check(errors.contains("evolutions[1].level") and errors.contains("evolutions[2].look.sprite"), "validation catches incorrect evolution thresholds and atlas cells")
 
 
+func _check_element_roster() -> void:
+	_check(Game.elements.size() == 118 and Game.elements[1]["symbol"] == "H" and Game.elements[118]["symbol"] == "Og"
+		and Game.elements_by_model.size() == Game.models.size()
+		and Game.elements.values().all(func(entry): return not entry.get("models", []).is_empty()),
+		"all 118 elements have a playable species and every build belongs to one element")
+	Game.new_game(["Graphite", "Fullerene", "Nanotube", "Diamond"], ["Gr", "Fu", "Nt", "Dm"])
+	for m in Game.save["machines"]:
+		m["element"] = m["model"]
+		m["level"] = 42
+		m["xp"] = 3.0
+	Game._normalize()
+	_check(Game.elements[6]["models"] == ["Gr", "Fu", "Nt", "Dm"]
+		and Game.save["machines"].all(func(m):
+			return m["element"] == "C" and m["level"] == 42 and m["xp"] == 3.0)
+		and Game.bench_machines().map(func(m): return m["model"]) == ["Gr", "Fu", "Nt", "Dm"]
+		and Game.bench_machines()[3]["name"] == "Diamond",
+		"legacy Carbon companions share element C and retain their builds, names, squad slots and progress")
+	var retiered := ["Cs", "Ba", "Au", "Sb", "Dm", "F", "Xe", "Po"]
+	_check(retiered.all(func(id): return Game.model(id)["rarity"] == "uncommon" and Evolution.forms(Game.model(id)).size() == 4),
+		"the eight former rares are uncommon and retain their four forms")
+
+	for id in ["Tc", "Og"]:
+		var b = _solo_battle(id)
+		var u = b.units[0]
+		u.level = 24
+		u.m["level"] = 24
+		var before: float = b.stat_damage(u)
+		b._gain_xp(u, Game.xp_to_next(24))
+		b.charge = 0
+		var result := Game.apply_results(b.summary())
+		_check(u.level == 25 and u.level_flash > 0 and u.evolution_flash == 0 and b.stat_damage(u) > before
+			and u.m["level"] == 25 and result["rows"][0]["levels_gained"] == 1
+			and Evolution.form(u.cd, 25) == Evolution.form(u.cd, 1),
+			"%s gains power and banks XP across level 25 with a single form" % id)
+	_check(Game.model("Tc")["upgrades"].size() == 2 and Game.model("Og")["upgrades"].is_empty(),
+		"rare creatures keep upgrade paths and legendary creatures have a fixed kit")
+
+	var scan = _solo_battle("Tc")
+	var scout = scan.units[0]
+	var ally = Battle.Unit.new()
+	ally.uid = 1
+	ally.cd = Game.model("Fe")
+	ally.cls = "transition"
+	var traced := Battle.Enemy.new()
+	traced.hp = 1000
+	traced.etype = "noble"
+	scan._apply_effect(scout, traced, scan._effect(scout, "tracer"))
+	traced.tracer["left"] = 0.2
+	scan.deal(ally, traced, 10.0, true)
+	var dot_did_not_refresh: bool = is_equal_approx(float(traced.tracer["left"]), 0.2)
+	var hit: float = scan.deal(ally, traced, 10.0)
+	_check(dot_did_not_refresh and is_equal_approx(hit, 11.8) and traced.tracer["left"] == 2.0,
+		"Technetium's tracer amplifies damage and only direct allied hits refresh it")
+
+	var beam = _solo_battle("Og")
+	var legend = beam.units[0]
+	var focus := Battle.Enemy.new()
+	focus.hp = 1.0
+	focus.etype = "noble"
+	focus.pos = legend.pos + Vector2(25, 0)
+	beam.enemies.append(focus)
+	legend.beam_targets = [focus]
+	legend.beam_target = focus
+	legend.ramp = 3.0
+	beam._update_beam(legend, 0.1)
+	_check(not focus.alive and beam._burst_queue.size() == 1
+		and is_equal_approx(float(beam._burst_queue[0]["dmg"]), beam.stat_damage(legend) * 0.85 * 3.0)
+		and not beam.buy_upgrade(legend, 0),
+		"Oganesson releases stored beam power on the focus kill and rejects upgrade purchases")
+
+	var reaches := []
+	for armor in [0.0, 2.0]:
+		var arc = _solo_battle("Ts")
+		var weaver = arc.units[0]
+		weaver.cooldown = 0.0
+		var first := Battle.Enemy.new()
+		first.pos = weaver.pos + Vector2(40, 0)
+		first.etype = "halogen"
+		first.hp = 1000
+		first.armor = armor
+		var across := Battle.Enemy.new()
+		across.pos = first.pos + Vector2(50, 0)
+		across.etype = "halogen"
+		across.hp = 1000
+		var far := Battle.Enemy.new()
+		far.pos = across.pos + Vector2(50, 0)
+		far.etype = "halogen"
+		far.hp = 1000
+		arc.enemies.append(first)
+		arc.enemies.append(across)
+		arc.enemies.append(far)
+		arc._fire_chain(weaver)
+		reaches.append([across.hp < 1000, far.hp < 1000])
+		first.dots.clear()
+		across.dots.clear()
+		far.dots.clear()
+	_check(reaches == [[false, false], [true, false]], "Tennessine extends only the jump after a hit that stripped armor")
+
+
 func _check_drawn_animation() -> void:
 	var classes := {}
 	var usable := true
@@ -200,7 +309,7 @@ func _check_drawn_animation() -> void:
 			var right := DrawnAnimation.emitter(cd, level, Vector2.RIGHT)
 			var left := DrawnAnimation.emitter(cd, level, Vector2.LEFT)
 			usable = usable and not right.is_zero_approx() and is_equal_approx(right.x, -left.x) and is_equal_approx(right.y, left.y)
-	_check(usable and classes.size() == 8 and DrawnAnimation.ROSTER.size() == Game.models.size(), "all 32 creatures have drawn attacks in four forms, with mirrored anatomical emitters")
+	_check(usable and classes.size() == 8 and DrawnAnimation.ROSTER.size() == 32, "all 32 creatures have drawn attacks in four forms, with mirrored anatomical emitters")
 	var bad := Game.model("Na").duplicate(true)
 	bad["animation"]["anchors"] = [0.8]
 	bad["animation"]["emitters"][3] = ["mouth", 0.5]
@@ -231,7 +340,7 @@ func _check_drawn_animation() -> void:
 		u.live_xp = 0
 		u.evolution_flash = 0
 		b._gain_xp(u, Game.xp_to_next(99))
-		_check(u.level == 100 and u.evolution_flash == 0 and Evolution.tier(u.level) == 3, "%s keeps its fourth form at level 100" % id)
+		_check(u.level == 100 and u.evolution_flash == 0 and Evolution.tier(u.cd, u.level) == 3, "%s keeps its fourth form at level 100" % id)
 		u.beam_targets.clear()
 		u.beam_target = null
 		for e in b.enemies:
@@ -610,11 +719,11 @@ func _check_discoveries() -> void:
 			var id := Game.stage_creature(st)
 			valid = valid and id != "" and Game.model(id)["class"] == reg["type"]
 			if id != "":
-				valid = valid and (String(Game.model(id)["rarity"]) == "rare") == (suffix == "3b")
+				valid = valid and (suffix != "3b" or Game.model(id)["rarity"] == "uncommon")
 				assigned.append(id)
 		valid = valid and Game.stage_creature(Game.stage_by_id(rid + "2")) == "" and Game.stage_creature(Game.stage_by_id(rid + "3")) == ""
-	_check(valid and assigned.size() == Game.models.size() and Game.models.keys().all(func(id): return assigned.count(id) == 1),
-		"all 32 species have one guaranteed home stage: commons at 1A/1B, uncommon at 2B, rare after the final Behemoth")
+	_check(valid and assigned.size() == DrawnAnimation.ROSTER.size() and DrawnAnimation.ROSTER.all(func(id): return assigned.count(id) == 1),
+		"all original builds retain their guaranteed home stage")
 	var res := _win("nw1")
 	var find := Game.pending_find().duplicate(true)
 	_check(res["discovery"] == find and find.get("model") == "Cu" and find.get("stage") == "nw1" and bool(find.get("new", false)) and Game.has_met("Cu"),
@@ -639,7 +748,7 @@ func _check_discoveries() -> void:
 	_check(Game.pending_find().is_empty() and Game.owned_count("Cu") == 1, "replaying an owned creature's stage gives no duplicate")
 	res = Game.apply_results({"stage": Game.stage_by_id("nw3b"), "victory": false, "rows": [], "leftover": 0,
 		"points": {}, "core_hp": 0, "core_max": 20, "waves_cleared": 2, "waves_total": 15})
-	_check(Game.pending_find().is_empty() and not Game.has_met("Au") and (res["discovery"] as Dictionary).is_empty(), "a defeat cannot reveal the rare creature")
+	_check(Game.pending_find().is_empty() and not Game.has_met("Au") and (res["discovery"] as Dictionary).is_empty(), "a defeat cannot reveal the final-stage companion")
 	while (Game.save["bench"] as Array).size() < Game.bench_size():
 		var extra := Game.make_machine("Li", "Bench")
 		Game.save["machines"].append(extra)
@@ -655,8 +764,8 @@ func _check_discoveries() -> void:
 			_win(String(st["id"]))
 			while not Game.pending_find().is_empty():
 				Game.befriend("Companion")
-	_check(Game.models.keys().all(func(id): return Game.owned_count(String(id)) == 1) and (Game.save["machines"] as Array).size() == 32,
-		"clearing all eight regions guarantees the entire roster exactly once, including starter species")
+	_check(DrawnAnimation.ROSTER.all(func(id): return Game.owned_count(String(id)) == 1) and (Game.save["machines"] as Array).size() == 32,
+		"clearing all eight regions still guarantees all 32 original builds, including starters")
 
 
 ## Clears a stage the way a won battle does (Game.apply_results), without playing it.
@@ -901,13 +1010,15 @@ func _suite_creatures() -> void:
 	for id in Game.models:
 		if only != "" and id != only:
 			continue
-		for p in 2:
+		var paths: Array = Game.model(String(id))["upgrades"]
+		for p in range(-1, 0) if paths.is_empty() else range(paths.size()):
 			var r := _machine_scenario(String(id), p)
-			var ok: bool = r["damage"] > 0.0 and r["tiers"][p] == 4 and r["active"]
+			var upgraded: bool = r["tiers"] == [0, 0] if p < 0 else r["tiers"][p] == 4
+			var ok: bool = r["damage"] > 0.0 and upgraded and r["active"]
 			# An aura must reach and buff the ally deployed beside it (support damage needs the ally to land hits).
 			if r["aura"]:
 				ok = ok and r["ally_buffed"]
-			_check(ok, "%-3s %-11s capstone %s: %d dmg, %d kills%s%s" % [id, Game.model_name(String(id)), r["capstone"], roundi(r["damage"]), r["kills"],
+			_check(ok, "%-3s %-11s %s: %d dmg, %d kills%s%s" % [id, Game.model_name(String(id)), r["capstone"], roundi(r["damage"]), r["kills"],
 				(", %d support" % roundi(r["support"]) if r["support"] > 0.0 else (", aura buffs ally" if r["ally_buffed"] else (", AURA NEVER REACHED ALLY" if r["aura"] else ""))), "" if r["active"] else ", ACTIVE NEVER FIRED"])
 
 
@@ -927,11 +1038,13 @@ func _machine_scenario(model_id: String, path: int) -> Dictionary:
 	var u = b.units[0]
 	b.act("deploy", {"unit": 0, "cell": _cell_args(Bot.best_cell(b, u))})
 	b.act("deploy", {"unit": 1, "cell": _cell_args(_cell_near(b, u.pos))})
-	var capstone: String = b.upgrade_paths(u)[path]["tiers"][3]["name"]
-	for i in 4:
-		b.act("upgrade", {"unit": 0, "path": path})
-	for i in 2:
-		b.act("upgrade", {"unit": 0, "path": 1 - path})
+	var capstone := "fixed kit"
+	if path >= 0:
+		capstone = "capstone " + String(b.upgrade_paths(u)[path]["tiers"][3]["name"])
+		for i in 4:
+			b.act("upgrade", {"unit": 0, "path": path})
+		for i in 2:
+			b.act("upgrade", {"unit": 0, "path": 1 - path})
 	var used_active := false
 	var ally_buffed := false
 	var buddy = b.units[1]

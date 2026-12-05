@@ -4,30 +4,41 @@ Every creature is one JSON file in `data/creatures/`. The file name is the creat
 (`data/creatures/K.json` has `"id": "K"`). Files starting with `_` are ignored, so
 `_TEMPLATE.json` is a safe starting point.
 
-The 32 shipped creatures are fully authored companions. Each has its own attack, active, two
-upgrade paths, and painted portrait/battlefield art. See the [bestiary](BESTIARY.md) for the roster
-and [creature artwork notes](../assets/art/CREATURES.md) for atlas layouts and generation prompts.
-Existing element IDs are retained so old saves keep their companions.
+[The element roster](../data/elements.json) lists all 118 species in atomic-number order with
+their symbol, board class, rarity, and combat role. Each entry's `models` list points to its
+playable builds. The first build supplies the element's default presentation in the field guide.
+Carbon has four builds: Sootling, Buckyorb, Needletail, and Crownfang. Each keeps its original
+model ID and progress. The save's `element` field stores the actual element symbol.
+
+All 121 builds have painted sprites for every form. The original 32 builds use drawn attack cels.
+The 89 expansion builds animate their painted sprites with the game's deforming mesh. Use the development squad to try any build in combat:
+
+```sh
+godot --path . -- --screen=stage --squad=Al,Tc,Og
+```
+
+See the [bestiary](BESTIARY.md) for creature kits and the [artwork notes](../assets/art/CREATURES.md)
+for atlas layouts. Element names and atomic numbers follow the [IUPAC periodic table](https://iupac.org/what-we-do/periodic-table-of-elements/).
 
 ## Workflow
 
 1. Copy `data/creatures/_TEMPLATE.json` to `data/creatures/<ID>.json` and set `"id"` to `<ID>`.
-2. Edit it (every block is described below).
+2. Author the kit and link its ID in the element's `models` list in `data/elements.json`. Use the
+   entry's board class and, for the primary build, its rarity.
 3. Check it: `python3 tools/test.py creatures --creature=<ID>`. This validates the file, then fights
-   with it at level 5 with each upgrade path maxed and fires its active. Problems print as
+   with it at level 5 with each available capstone and fires its active. Problems print as
    `file: path: message`, for example
    `res://data/creatures/K.json: attack.effects[0].radius: must be a number`.
-4. Assign it as a guaranteed stage reward: set `"creature": "<ID>"` on a stage in `data/stages.json`.
-   The shipped roster uses stages 1A / 1B for commons, 2B for the uncommon, and 3B for the rare.
-   Winning that stage reveals it at camp; replaying can recover a declined creature. Owned species are skipped.
-   New games roll their starting trio using `data/machines.json` → `random_starters` (or `starters` without rules).
+4. For combat development, use `--screen=stage --squad=<ID>` or provide up to a full squad of
+   comma-separated IDs. Campaign placement is configured independently. Existing stage rewards
+   come from `data/stages.json` and starters come from `data/machines.json`.
 
 The game also prints validation problems when it starts (in the Godot output). An invalid file is
 skipped, and a save that owns it falls back to its class's first creature.
 
 ## What the class decides, and what the creature decides
 
-The **class** (`"class"`) sets the element and everything elemental:
+The **class** (`"class"`) sets the creature's board interactions:
 
 - its color
 - the type chart (who it is strong or weak against)
@@ -58,18 +69,18 @@ paths and look.
 
 | key | required | meaning |
 | --- | --- | --- |
-| `id` | yes | Matches the file name. Shown as the element symbol on its tile. |
+| `id` | yes | Matches the file name and the element's model reference. The registry supplies the actual symbol. |
 | `class` | yes | One of the 8 classes above. |
 | `name` | yes | Display name. |
-| `rarity` | yes | `common`, `uncommon` or `rare`. Display tier and starter eligibility. Discovery is guaranteed by the assigned stage; rarity does not roll a chance. |
+| `rarity` | yes | `common`, `uncommon`, `rare`, or `legendary`. All gain XP and level up. Rare and Legendary have one form. |
 | `desc` | yes | Player-facing description. |
 | `look` | no | Painted atlas and procedural fallback parameters (see Look). |
 | `stats` | yes | Base numbers (see Stats). |
 | `attack` | yes | How it attacks (see Attack). |
 | `active` | yes | The ability on its button and the Q key (see Active). |
 | `passives` | no | Always-on traits (see Passives). |
-| `upgrades` | yes | Exactly 2 paths of exactly 4 tiers (see Upgrades). |
-| `evolutions` | no | Four named forms at levels 1, 25, 50 and 75 (see Evolution). |
+| `upgrades` | yes | Two four-tier paths. Use an empty array for a Legendary kit. |
+| `evolutions` | no | Four named forms at levels 1, 25, 50 and 75 for Common and Uncommon creatures. |
 | `placeholder` | no | `true` marks a stand-in that isn't a finished design. |
 
 Any parameter you leave out uses its default, listed in the tables below.
@@ -118,7 +129,7 @@ change).
 | --- | --- | --- |
 | `bolt` | `speed` 180 | A homing projectile. It always lands. |
 | `lob` | `speed` 150 | Thrown where the target will be. It can miss fast or knocked-back enemies, but its splash still lands. |
-| `chain` | `jumps` 3, `jump_range` 46, `falloff` 0.75 | An instant arc that jumps to the nearest unhit enemy. Each jump deals `falloff` x the previous damage. |
+| `chain` | `jumps` 3, `jump_range` 46, `jump_range_on_shred` 0, `falloff` 0.75 | An instant arc that jumps to the nearest unhit enemy. Each jump deals `falloff` times the previous damage. If a hit removes armor, only its outgoing jump gains `jump_range_on_shred` reach. |
 | `beam` | `ramp_rate` 0, `ramp_max` 1, `keep_ramp` 0 | Continuous damage per second. The multiplier climbs by `ramp_rate` per second up to `ramp_max`. With `keep_ramp` 1, switching targets halves the ramp instead of resetting it. |
 | `pulse` | none | Hits every enemy in range at once. |
 | `line` | `speed` 280, `pierce` 1, `spread` 10, `reach` 1.25 | Straight shards that pass through up to `pierce` enemies. `targets` shards fan out `spread` degrees apart and fly `reach` x range. |
@@ -141,12 +152,13 @@ Effects ride on the attack. List as many as you like. Each kind acts at one of t
 | `stun` | `time` 0.5 | Stops the enemy. Bosses are stunned for 40% as long. |
 | `shred` | `armor` 1 | Permanently removes armor. |
 | `mark` | `amount` 0.15, `time` 3, `spread` 0 | The enemy takes +`amount` damage from everyone. `spread` also marks that many neighbors. |
+| `tracer` | `amount` 0.15, `time` 2 | Marks a target for increased damage taken. Direct hits from allied creatures refresh the duration. The strongest active mark applies. |
 | `knockback` | `distance` 20 | Pushes the enemy back along the path. Elites move half as far; bosses don't move. |
 | `execute` | `threshold` 0.1 | Kills non-boss enemies at or below that fraction of max HP. |
 | `bonus` | `vs` "elite", `mult` 1.5 | x`mult` hit damage against: elite, boss, armored, shielded, slowed, stunned, marked, burning (has a DoT or stands in a field) or full_hp. |
 | `field` | `dps` 5, `time` 3, `radius` 20, `kind` "rad" | Leaves a damaging area at the impact point. |
 | `fallout` | `damage` 10, `radius` 26, `field_dps` 0 | Enemies that die inside this creature's fields burst for `damage`, and optionally leave a small field. |
-| `burst_on_kill` | `mult` 0.5, `radius` 24 | Enemies it kills explode for `mult` x its damage. |
+| `burst_on_kill` | `mult` 0.5, `radius` 24, `scale_with_ramp` false | Enemies it kills explode for `mult` times its damage. Enable `scale_with_ramp` to burst only on a kill of its beam focus and multiply damage by the stored ramp. |
 | `charge_on_kill` | `amount` 1 | Extra Charge per kill. |
 | `contagion` | `range` 40 | When an enemy carrying its DoT dies, the DoT jumps to the nearest enemy. |
 | `cluster` | `count` 4, `mult` 0.5, `radius` 18 | Bomblets scatter around the impact, each hitting for `mult` x the hit. |
@@ -218,7 +230,7 @@ Example: a self-buff that doubles its rate and widens its arcs for 6 seconds.
 
 ## Upgrades
 
-Exactly 2 paths of exactly 4 tiers. During a stage the player can take one path to tier 4 and the
+Author two four-tier paths for Common, Uncommon, and Rare creatures. Legendary creatures use an empty array. During a stage the player can take one path to tier 4 and the
 other to tier 2. Each path can set its own tier costs with `"costs": [t1, t2, t3, t4]` next to its
 `"name"`; without it, costs come from `data/upgrades.json` (20 / 45 / 90 / 160 Charge). Either way
 they scale with stage difficulty.
@@ -293,8 +305,7 @@ painted renderer; eyes, legs, horns, tail, pattern, and hue define the procedura
 
 ## Evolution
 
-The current level cap is 100. Every shipped species has four named bodies: base at 1, then
-new forms at 25, 50 and 75. Level 100 retains the final form. Form selection uses the saved or live level; do not store a
+The current level cap is 100 for every rarity. Evolving creatures have four named bodies at levels 1, 25, 50, and 75. Level 100 retains the final form. Form selection uses the saved or live level; do not store a
 second evolution counter. The renderer merges a form's `look` into the base `look`.
 
 ```json
@@ -311,8 +322,8 @@ used; the old fifth column is unused. The first row uses indices 0–3, the seco
 linear texture sampling cannot show a neighboring creature. Forms change anatomy, not just
 color. Existing stats already scale with level; appearance changes do not add another multiplier.
 
-A creature without `evolutions` continues to use its base appearance, which is useful while
-prototyping. The complete roster check requires all 32 shipped species to have four forms.
+Rare and Legendary creatures use their base appearance at every level. The same XP curve and
+level-based battle stats apply, and their level milestones show the usual level-up feedback.
 
 ## Drawn attack animation
 
@@ -330,12 +341,12 @@ whole-image mesh rig and select distinct drawn anatomical poses in combat and po
 }
 ```
 
-The atlas has **8 columns × 4 rows**. Rows are the four forms. Columns are rest, early
+The atlas has **eight columns and one row per form**. Columns are rest, early
 windup, full windup, release, follow-through, recovery, settling and rest. Keep planted feet
 registered across poses. Wings, tails, legs and jaws are drawn in different positions; do not
 substitute a whole-sprite translation or rotation. Each row's `anchors` value is the vertical
 pivot; each cel's `emitters` pair is a normalized point at its mouth, paw, tail or lure. The
-optional `emitter_offsets` field supplies four [x,y] registration offsets, one for each form. The
+optional `emitter_offsets` field supplies one [x,y] registration offset per form. The
 renderer mirrors both sprite and emitter when aiming left. Beams follow the current cel's
 emitter through the channel loop; projectiles leave the release cel's emitter. Beam creatures
 also perform a windup before channeling. Grounded and flying poses share simulation timing.
