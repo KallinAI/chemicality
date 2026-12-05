@@ -39,6 +39,12 @@ var time := 0.0
 var state := "playing"
 var extract_progress := 0.0
 var shot_cooldown := 0.0
+## The arc pistol heats with every shot and cools when it rests; at 1.0 it overheats and vents,
+## firing nothing until it has cooled all the way.
+var heat := 0.0
+var overheated := false
+## Extra spread, in radians, that builds while firing nonstop.
+var _since_shot := 99.0
 var hurt_time := 0.0
 ## Where the last hit came from, for the HUD's damage direction.
 var hurt_from := Vector2.ZERO
@@ -159,7 +165,13 @@ func _spawn(kind: String, at: Vector2, awake: bool) -> Dictionary:
 		"awake": awake, "cooldown": rng.randf_range(0.0, 0.6), "windup": 0.0, "stagger": 0.0, "flash": 0.0,
 		"speed": float(k["speed"]), "damage": float(k["damage"]) * damage_mult, "attack_every": float(k["attack_every"]),
 		"reach": float(k["reach"]), "cells": int(k["cells"]), "height": float(k["height"]), "radius": float(k["radius"]),
-		"spit": k.get("spit", {}), "spit_timer": rng.randf_range(0.5, 1.5), "guardian": false}
+		"spit": k.get("spit", {}), "spit_timer": rng.randf_range(0.5, 1.5), "guardian": false,
+		# Heavy creatures shrug off shots: no stagger, and a hit doesn't spoil their wind-up.
+		"poise": bool(k.get("poise", false)), "slam": k.get("slam", {}), "slamming": false,
+		"flank": float(k.get("flank", 0.0)) * (1.0 if rng.randf() < 0.5 else -1.0),
+		"rush": k.get("rush", {}), "hits": 0, "rush_time": 0.0, "rush_ready": 0.0,
+		"charge": k.get("charge", {}), "charge_state": "", "charge_time": 0.0, "charge_ready": rng.randf_range(1.0, 2.5),
+		"charge_dir": Vector2.ZERO, "charge_left": 0.0}
 	enemies.append(e)
 	return e
 
@@ -177,6 +189,7 @@ func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false) -> 
 	time += dt
 	look(turn, lift)
 	shot_cooldown = maxf(0.0, shot_cooldown - dt)
+	_cool(dt)
 	hurt_time = maxf(0.0, hurt_time - dt)
 	if move.length() > 1.0:
 		move = move.normalized()
@@ -218,6 +231,25 @@ func _blocked(p: Vector2, radius: float) -> bool:
 		if not level.is_open(level.cell_at(p + corner)):
 			return true
 	return false
+
+
+## Heat bleeds off once the weapon has rested a moment; an overheated weapon vents faster but stays
+## locked until it is cold.
+func _cool(dt: float) -> void:
+	var w: Dictionary = cfg["weapon"]
+	_since_shot += dt
+	if overheated:
+		heat = maxf(0.0, heat - float(w.get("vent_rate", 0.6)) * dt)
+		if heat <= 0.0:
+			overheated = false
+			events.append({"type": "vented"})
+	elif _since_shot >= float(w.get("cool_delay", 0.3)):
+		heat = maxf(0.0, heat - float(w.get("cool_rate", 0.34)) * dt)
+
+
+## Whether pulling the trigger now would fire.
+func can_fire() -> bool:
+	return state == "playing" and shot_cooldown <= 0.0 and not overheated
 
 
 ## The first visible surface or hostile along the same ray the camera uses.
@@ -275,13 +307,19 @@ func _body_entry(enemy: Dictionary, forward_dir: Vector2, planar_scale: float, r
 
 
 func shoot() -> bool:
-	if state != "playing" or shot_cooldown > 0.0:
+	if not can_fire():
 		return false
 	var w: Dictionary = cfg["weapon"]
 	shot_cooldown = float(w["cooldown"])
+	heat = minf(1.0, heat + float(w.get("heat_per_shot", 0.0)))
+	_since_shot = 0.0
 	var trace := trace_shot()
 	var target: Dictionary = trace["target"]
 	events.append({"type": "shot", "at": trace["at"]})
+	if heat >= 0.999:
+		heat = 1.0
+		overheated = true
+		events.append({"type": "overheat"})
 	# Gunfire wakes creatures that can see the survivor.
 	for e in enemies:
 		if not e["awake"] and pos.distance_to(e["pos"]) < float(cfg["sight"]) * 0.6 and level.line_of_sight(pos, e["pos"]):
@@ -290,14 +328,30 @@ func shoot() -> bool:
 		if trace["surface"] != "":
 			events.append({"type": "miss", "at": trace["at"] - sight_direction() * 0.035})
 		return true
-	target["hp"] -= float(w["damage"])
+	var center: Vector2 = target["pos"]
+	var height := hit_height(target)
+	var vital := Vector3(center.x, height * 0.70, center.y)
+	var ray := sight_direction()
+	var offset := vital - eye_position()
+	var aim_error := (offset - ray * maxf(0.0, offset.dot(ray))).length()
+	var crit := aim_error <= minf(hit_radius(target), height * 0.65) * float(w.get("weak_spot", 0.0))
+	var dealt := float(w["damage"]) * (float(w.get("weak_mult", 1.0)) if crit else 1.0)
+	target["hp"] -= dealt
 	target["flash"] = 0.1
 	target["awake"] = true
-	# A hit staggers the creature and spoils its wind-up.
-	target["stagger"] = float(w.get("stagger", 0.15)) / (2.0 if target["guardian"] else 1.0)
-	target["windup"] = 0.0
-	target["pos"] = _slide(target["pos"], forward() * float(w.get("knockback", 0.3)) / (target["radius"] / 0.35), target["radius"] * 0.8)
-	events.append({"type": "hit", "id": target["id"], "at": trace["at"]})
+	target["hits"] += 1
+	# A hit staggers light creatures: knocked back, their wind-up spoiled. Heavy ones barely flinch.
+	if not target["poise"]:
+		target["stagger"] = float(w.get("stagger", 0.15))
+		target["windup"] = 0.0
+		target["pos"] = _slide(target["pos"], forward() * float(w.get("knockback", 0.3)) / (target["radius"] / 0.35), target["radius"] * 0.8)
+	var rush: Dictionary = target["rush"]
+	if not rush.is_empty() and target["hits"] >= int(rush["after_hits"]) and target["rush_ready"] <= 0.0 and target["windup"] <= 0.0:
+		target["rush_time"] = float(rush["seconds"])
+		target["rush_ready"] = float(rush["every"])
+		target["hits"] = 0
+		events.append({"type": "rush", "id": target["id"]})
+	events.append({"type": "hit", "id": target["id"], "at": trace["at"], "crit": crit})
 	if target["hp"] <= 0.0:
 		_kill(target)
 	return true
@@ -334,6 +388,9 @@ func _update_enemies(dt: float) -> void:
 		e["flash"] = maxf(0.0, e["flash"] - dt)
 		e["spit_windup"] = false
 		e["cooldown"] = maxf(0.0, e["cooldown"] - dt)
+		e["rush_time"] = maxf(0.0, e["rush_time"] - dt)
+		e["rush_ready"] = maxf(0.0, e["rush_ready"] - dt)
+		e["charge_ready"] = maxf(0.0, e["charge_ready"] - dt)
 		var to: Vector2 = pos - e["pos"]
 		var dist := to.length()
 		if not e["awake"]:
@@ -344,7 +401,11 @@ func _update_enemies(dt: float) -> void:
 		if e["stagger"] > 0.0:
 			e["stagger"] = maxf(0.0, e["stagger"] - dt)
 			continue
+		if e["charge_state"] != "":
+			_charging(e, dt)
+			continue
 		var reach: float = e["reach"] + float(cfg["player"]["radius"])
+		var slam: Dictionary = e["slam"]
 		# A blow lands after its wind-up only if the survivor is still in reach.
 		if e["windup"] > 0.0:
 			e["windup"] -= dt
@@ -352,17 +413,39 @@ func _update_enemies(dt: float) -> void:
 				e["windup"] = 0.0
 				e["cooldown"] = e["attack_every"]
 				events.append({"type": "strike", "id": e["id"]})
-				if dist <= reach + 0.25:
+				if e["slamming"]:
+					e["cooldown"] = float(slam.get("every", e["attack_every"]))
+					# A slam shakes the whole area around the creature: only getting clear avoids it.
+					e["slamming"] = false
+					events.append({"type": "slam", "id": e["id"], "at": e["pos"], "radius": float(slam["radius"])})
+					if dist <= float(slam["radius"]) + float(cfg["player"]["radius"]) and level.line_of_sight(e["pos"], pos):
+						_hurt(float(slam["damage"]) * damage_mult, e["pos"])
+				elif dist <= reach + 0.25 and level.line_of_sight(e["pos"], pos):
 					_hurt(e["damage"], e["pos"])
 				else:
 					events.append({"type": "whiff", "id": e["id"]})
 			continue
-		if dist <= reach:
+		if not slam.is_empty() and dist <= float(slam["radius"]) * 0.8 and level.line_of_sight(e["pos"], pos):
+			if e["cooldown"] <= 0.0:
+				e["windup"] = float(slam["windup"])
+				e["slamming"] = true
+				events.append({"type": "slam_windup", "id": e["id"]})
+				continue
+		elif dist <= reach and level.line_of_sight(e["pos"], pos):
 			if e["cooldown"] <= 0.0:
 				e["windup"] = float(cfg.get("windup", 0.3))
 				events.append({"type": "windup", "id": e["id"], "kind": e["kind"]})
 			continue
 		var sees: bool = level.line_of_sight(e["pos"], pos)
+		var clear := sees and _clear_path(e["pos"], pos, e["radius"] * 0.8)
+		var charge: Dictionary = e["charge"]
+		if not charge.is_empty() and clear and e["charge_ready"] <= 0.0 and dist >= float(charge["range"][0]) and dist <= float(charge["range"][1]):
+			e["charge_state"] = "aim"
+			e["charge_time"] = float(charge["windup"])
+			e["charge_dir"] = to / dist
+			e["charge_left"] = minf(dist + 2.5, float(charge["range"][1]) + 2.5)
+			events.append({"type": "charge_windup", "id": e["id"]})
+			continue
 		var spit: Dictionary = e["spit"]
 		if not spit.is_empty() and sees:
 			e["spit_timer"] -= dt
@@ -378,8 +461,16 @@ func _update_enemies(dt: float) -> void:
 				# Spitters keep their distance instead of closing in.
 				if dist < float(spit["range"][1]) * 0.75:
 					continue
-		var goal: Vector2 = pos if sees else _downhill(e["pos"])
+		# Straight at the survivor only when the whole body fits along the way; otherwise round the
+		# corners along the flow field, so wide creatures don't wedge themselves in a doorway.
+		var radius := float(e["radius"]) * 0.8
+		var goal: Vector2 = pos if clear else _downhill(e["pos"])
+		if not clear and not _clear_path(e["pos"], goal, radius):
+			goal = level.center_of(level.cell_at(e["pos"]))
 		var dir: Vector2 = (goal - e["pos"]).normalized()
+		# Flankers come in at an angle, closing straight only at the last moment.
+		if clear and e["flank"] != 0.0 and dist > 2.0:
+			dir = dir.rotated(e["flank"] * clampf((dist - 2.0) / 5.0, 0.0, 1.0))
 		# Keep a little space from other creatures so packs spread out.
 		for o in enemies:
 			if o != e:
@@ -387,7 +478,75 @@ func _update_enemies(dt: float) -> void:
 				var gap := away.length()
 				if gap > 0.001 and gap < e["radius"] + o["radius"]:
 					dir += away / gap * 0.6
-		e["pos"] = _slide(e["pos"], dir.normalized() * e["speed"] * dt, e["radius"] * 0.8)
+		var advance := dir.normalized()
+		var speed: float = e["speed"]
+		if e["rush_time"] > 0.0:
+			speed *= float(e["rush"]["speed_mult"])
+		var at: Vector2 = e["pos"]
+		var next := _slide(at, advance * speed * dt, radius)
+		if next.distance_to(at) < speed * dt * 0.32:
+			next = _slide(at, at.direction_to(goal) * speed * dt, radius)
+		e["pos"] = next
+
+
+## Sample the footprint used by movement along a straight segment.
+func _clear_path(a: Vector2, b: Vector2, radius: float) -> bool:
+	var steps := maxi(1, ceili(a.distance_to(b) / 0.20))
+	for i in range(1, steps + 1):
+		if _blocked(a.lerp(b, float(i) / steps), radius):
+			return false
+	return true
+
+
+## The visible attack stops where the charging creature's footprint meets a wall.
+func charge_distance(e: Dictionary) -> float:
+	var at: Vector2 = e["pos"]
+	var dir: Vector2 = e["charge_dir"]
+	var reach: float = e["charge_left"]
+	var radius := float(e["radius"]) * 0.8
+	var steps := maxi(1, ceili(reach / 0.20))
+	for i in range(1, steps + 1):
+		var d := reach * i / steps
+		if _blocked(at + dir * d, radius):
+			return reach * (i - 1) / steps
+	return reach
+
+
+func _charging(e: Dictionary, dt: float) -> void:
+	var c: Dictionary = e["charge"]
+	var to: Vector2 = pos - e["pos"]
+	if e["charge_state"] == "aim":
+		e["charge_time"] -= dt
+		if e["charge_time"] > float(c.get("lock", 0.4)) and to.length() > 0.01:
+			e["charge_dir"] = to.normalized()
+		if e["charge_time"] <= 0.0:
+			e["charge_state"] = "run"
+			events.append({"type": "charge", "id": e["id"]})
+		return
+	var step := minf(float(c["speed"]) * dt, float(e["charge_left"]))
+	var before: Vector2 = e["pos"]
+	var next: Vector2 = before + e["charge_dir"] * step
+	if not _clear_path(before, next, float(e["radius"]) * 0.8):
+		e["stagger"] = float(c["crash_stun"])
+		events.append({"type": "crash", "id": e["id"], "at": before})
+		_end_charge(e)
+		return
+	e["pos"] = next
+	e["charge_left"] -= step
+	var reach := float(e["radius"]) + float(cfg["player"]["radius"])
+	if pos.distance_to(Geometry2D.get_closest_point_to_segment(pos, before, next)) <= reach and level.line_of_sight(next, pos):
+		_hurt(float(c["damage"]) * damage_mult, next)
+		pos = _slide(pos, e["charge_dir"] * float(c["push"]), float(cfg["player"]["radius"]))
+		_end_charge(e)
+	elif e["charge_left"] <= 0.0:
+		_end_charge(e)
+
+
+func _end_charge(e: Dictionary) -> void:
+	e["charge_state"] = ""
+	e["charge_ready"] = float(e["charge"]["every"])
+	e["cooldown"] = maxf(e["cooldown"], 0.4)
+	e["stagger"] = maxf(e["stagger"], 0.65)
 
 
 func _update_projectiles(dt: float) -> void:
@@ -432,23 +591,47 @@ func _collect() -> void:
 		events.append({"type": "pickup", "kind": p["kind"], "amount": p["amount"]})
 
 
-## The longer a run goes, the more creatures home in on the survivor, from somewhere out of sight.
+## The longer a run goes, the more creatures home in on the survivor: out of sight, a short walk
+## away, and from behind when they can, so no corridor stays safe for long.
 func _reinforce(dt: float) -> void:
 	_reinforce_timer += dt
 	if _reinforce_timer < float(cfg["reinforce_every"]):
 		return
 	_reinforce_timer = 0.0
-	var far := []
+	var at = _reinforce_spot()
+	if at == null:
+		return
+	for kind in cfg["reinforce_pack"]:
+		_spawn(String(kind), at + Vector2(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5)), true)
+	events.append({"type": "spawn", "at": at})
+
+
+## Where reinforcements appear: an open cell out of sight and `reinforce_behind` steps away on foot,
+## preferring ones behind the survivor; failing that, any far room out of sight.
+func _reinforce_spot():
+	var flow := level.distances(level.cell_at(pos))
+	var band: Array = cfg.get("reinforce_behind", [6, 14])
+	var behind := []
+	var aside := []
+	for i in flow.size():
+		if flow[i] < int(band[0]) or flow[i] > int(band[1]):
+			continue
+		var c: Vector2 = level.center_of(Vector2i(i % level.size, i / level.size))
+		if level.line_of_sight(c, pos):
+			continue
+		if forward().dot((c - pos).normalized()) < -0.2:
+			behind.append(c)
+		else:
+			aside.append(c)
+	if not behind.is_empty():
+		return behind[rng.randi_range(0, behind.size() - 1)]
+	if not aside.is_empty():
+		return aside[rng.randi_range(0, aside.size() - 1)]
 	for r in level.rooms:
 		var c: Vector2 = level.center_of(r.get_center())
 		if c.distance_to(pos) > float(cfg["sight"]) and not level.line_of_sight(c, pos):
-			far.append(c)
-	if far.is_empty():
-		return
-	var at: Vector2 = far[rng.randi_range(0, far.size() - 1)]
-	for kind in cfg["reinforce_pack"]:
-		_spawn(String(kind), at + Vector2(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5)), true)
-	events.append({"type": "spawn"})
+			return c
+	return null
 
 
 ## Spotting, calming and then leading the wild creature.

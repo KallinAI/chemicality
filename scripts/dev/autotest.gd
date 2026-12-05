@@ -1407,11 +1407,13 @@ func _play(stage: Dictionary, bench: Array, tier: int = -1):
 
 
 ## Balance numbers for scavenge runs: a bot plays many maps and regions taken on later.
-## Options: --runs=N (per tier), --tiers=0,3, --lazy (only grabs pickups near its path).
+## Options: --runs=N (per tier), --tiers=0,3, --lazy (only grabs pickups near its path), --camp
+## (backs off and shoots instead of moving around fights).
 func _suite_scavenge() -> void:
 	var runs := 20
 	var tiers := [0, 2, 4]
 	var greedy := true
+	var camper := false
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--runs="):
 			runs = int(a.get_slice("=", 1))
@@ -1419,6 +1421,8 @@ func _suite_scavenge() -> void:
 			tiers = Array(a.get_slice("=", 1).split(",")).map(func(t): return int(t))
 		elif a == "--lazy":
 			greedy = false
+		elif a == "--camp":
+			camper = true
 	for tier in tiers:
 		var outcomes := {}
 		var kept := 0
@@ -1428,7 +1432,7 @@ func _suite_scavenge() -> void:
 		var kills := 0
 		for i in runs:
 			var s = ScavengeSim.new(Game.scavenge, 1000 + i, "alkali", tier)
-			var bot = ScavengeBot.new(s, greedy)
+			var bot = ScavengeBot.new(s, greedy, camper)
 			while s.state == "playing" and s.time < 400.0:
 				bot.step(1.0 / 30.0)
 			var r: Dictionary = s.result()
@@ -1526,6 +1530,8 @@ func _check_scavenge() -> void:
 		x.step(0.05, Vector2.ZERO)
 	_check(x.state == "extracted" and x.result()["kept"] == 10, "standing at the beacon extracts with every cell")
 
+	_check_scavenge_combat(cfg)
+
 	var tough = ScavengeSim.new(cfg, 7, "alkali", 3)
 	_check(tough.enemies[0]["max_hp"] > ScavengeSim.new(cfg, 7, "alkali", 0).enemies[0]["max_hp"], "regions taken on later have tougher creatures")
 
@@ -1539,6 +1545,134 @@ func _check_scavenge() -> void:
 	Game._normalize()
 	_check(Game.cells() == stake + 12 and typeof(Game.save["cells"]) == TYPE_INT and int(Game.save["scavenges"]) == 2, "banked cells add up and survive a save round trip")
 	_check_stage_costs(stake)
+
+
+## The fight itself: the pistol heats and overheats, dead-center hits strike weak spots, heavy
+## creatures shrug off stagger, the guardian slams and charges, wide creatures round corridor corners,
+## and reinforcements turn up out of sight.
+func _check_scavenge_combat(cfg: Dictionary) -> void:
+	var w: Dictionary = cfg["weapon"]
+	var g = ScavengeSim.new(cfg, 7, "alkali", 0)
+	g.enemies.clear()
+	var shots := 0
+	while g.can_fire() and shots < 50:
+		g.shoot()
+		g.shot_cooldown = 0.0
+		shots += 1
+	_check(g.overheated and not g.shoot() and shots == ceili(1.0 / float(w["heat_per_shot"])), "nonstop fire overheats the pistol, which then won't fire")
+	for i in 120:
+		g.step(0.05, Vector2.ZERO)
+	_check(not g.overheated and g.heat == 0.0 and g.can_fire(), "an overheated pistol vents and fires again")
+
+	var c = ScavengeSim.new(cfg, 7, "alkali", 0)
+	c.enemies.clear()
+	var ahead: float = c.level.ray_to_wall(c.pos, c.forward(), 40.0)
+	var dummy: Dictionary = c._spawn("brute", c.pos + c.forward() * minf(3.0, ahead - 0.6), true)
+	dummy["windup"] = 0.3
+	c.pitch = atan2(ScavengeSim.hit_height(dummy) * 0.70 - ScavengeSim.EYE_HEIGHT, c.pos.distance_to(dummy["pos"]))
+	c.shoot()
+	_check(is_equal_approx(dummy["max_hp"] - dummy["hp"], float(w["damage"]) * float(w["weak_mult"])), "a dead-center shot strikes the weak spot for extra damage")
+	_check(dummy["windup"] == 0.3 and dummy["stagger"] == 0.0, "a heavy creature's wind-up isn't spoiled by a hit")
+
+	var t: Dictionary = cfg["kinds"]["titan"]
+	var s = ScavengeSim.new(cfg, 7, "alkali", 0)
+	s.enemies.clear()
+	var titan: Dictionary = s._spawn("titan", s.pos + s.forward() * 1.9, true)
+	titan["cooldown"] = 0.0
+	s.step(0.05, Vector2.ZERO)
+	_check(titan["slamming"] and s.hp == s.max_hp, "the guardian winds up a slam when the survivor is close")
+	for i in ceili(float(t["slam"]["windup"]) / 0.05) + 1:
+		s.step(0.05, Vector2.ZERO)
+	_check(s.hp < s.max_hp and not titan["slamming"], "a slam lands on a survivor who stays inside its reach")
+	var d = ScavengeSim.new(cfg, 7, "alkali", 0)
+	d.enemies.clear()
+	var t2: Dictionary = d._spawn("titan", d.pos + d.forward() * 1.9, true)
+	t2["cooldown"] = 0.0
+	t2["charge"] = {}
+	for i in ceili(float(t["slam"]["windup"]) / 0.05) + 2:
+		d.step(0.05, Vector2(0, -1))
+	_check(d.hp == d.max_hp, "backing out of a slam's reach dodges it")
+
+	var cover = ScavengeSim.new(cfg, 7, "alkali", 0)
+	cover.enemies.clear()
+	cover.level.grid.fill(0)
+	for tile in [Vector2i(1, 1), Vector2i(1, 2), Vector2i(2, 2), Vector2i(3, 2)]:
+		cover.level.grid[tile.y * cover.level.size + tile.x] = 1
+	var guard: Dictionary = cover._spawn("titan", Vector2(3.35, 3.35), true)
+	cover.pos = Vector2(5.625, 4.31)
+	guard["slamming"] = true
+	guard["windup"] = 0.02
+	cover._update_enemies(0.05)
+	_check(not cover.level.line_of_sight(guard["pos"], cover.pos) and cover.hp == cover.max_hp,
+		"solid cover blocks a slam even inside its radius")
+
+	# A charge down a lane; standing in it gets hit and shoved, while a wall in the way dazes it.
+	var ch = ScavengeSim.new(cfg, 7, "alkali", 0)
+	ch.enemies.clear()
+	var room: float = ch.level.ray_to_wall(ch.pos, ch.forward(), 40.0)
+	var bull: Dictionary = ch._spawn("titan", ch.pos + ch.forward() * minf(6.0, room - 1.0), true)
+	bull["charge_ready"] = 0.0
+	var started := false
+	var hit := false
+	for i in 80:
+		var before: float = ch.hp
+		ch.step(0.05, Vector2.ZERO)
+		started = started or bull["charge_state"] != ""
+		hit = hit or ch.hp < before
+	_check(room >= 5.0 and started and hit, "the guardian charges from range and hits a survivor standing in its path")
+	var cr = ScavengeSim.new(cfg, 7, "alkali", 0)
+	cr.enemies.clear()
+	var lane: Vector2 = cr.forward()
+	var ram: Dictionary = cr._spawn("titan", cr.pos - lane * 3.0, true)
+	ram["charge_state"] = "run"
+	ram["charge_dir"] = -lane
+	ram["charge_left"] = 30.0
+	var crashed := false
+	var preview: float = cr.charge_distance(ram)
+	for i in 60:
+		cr.step(0.05, Vector2.ZERO)
+		crashed = crashed or cr.events.any(func(ev): return ev["type"] == "crash")
+	_check(preview < 30.0 and crashed and cr.hp == cr.max_hp, "the charge preview stops at cover and a wall collision ends in a crash")
+
+	# Wide creatures follow the survivor into corridors instead of wedging in the doorway.
+	var p = ScavengeSim.new(cfg, 7, "alkali", 0)
+	p.enemies.clear()
+	var lv = p.level
+	var target := Vector2i(-1, -1)
+	for y in lv.size:
+		for x in lv.size:
+			var cell := Vector2i(x, y)
+			if target.x < 0 and lv.is_open(cell) and not lv.rooms.any(func(r: Rect2i): return r.grow(2).has_point(cell)):
+				target = cell
+	var flow: PackedInt32Array = lv.distances(target)
+	# The nearest room at least a few cells off, so the way there turns corners through a doorway.
+	var lair := Vector2.ZERO
+	var lair_d := 1 << 30
+	for r in lv.rooms:
+		var rc: Vector2i = r.get_center()
+		var fd: int = flow[rc.y * lv.size + rc.x]
+		if fd >= 6 and fd < lair_d:
+			lair_d = fd
+			lair = lv.center_of(rc)
+	p.pos = lv.center_of(target)
+	var big: Dictionary = p._spawn("titan", lair, true)
+	big["charge"] = {}
+	big["slam"] = {}
+	var steps_away: int = flow[lv.cell_at(lair).y * lv.size + lv.cell_at(lair).x]
+	var reached := false
+	for i in 1200:
+		p.step(0.05, Vector2.ZERO)
+		if big["pos"].distance_to(p.pos) < 2.0:
+			reached = true
+			break
+	_check(target.x >= 0 and steps_away >= 6 and reached, "the guardian follows the survivor down a corridor (%d cells, ends %.1fm away) instead of wedging in a doorway" % [steps_away, big["pos"].distance_to(p.pos)])
+
+	var r = ScavengeSim.new(cfg, 7, "alkali", 0)
+	r.enemies.clear()
+	r._reinforce_timer = float(cfg["reinforce_every"])
+	r.step(0.05, Vector2.ZERO)
+	var arrivals: Array = r.enemies
+	_check(not arrivals.is_empty() and arrivals.all(func(e): return not r.level.line_of_sight(e["pos"], r.pos)), "reinforcements turn up somewhere out of sight")
 
 
 ## Stages cost cells to launch; a loss hands some back, a win doesn't, and old saves get a stake.

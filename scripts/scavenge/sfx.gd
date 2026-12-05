@@ -17,7 +17,14 @@ func _ready() -> void:
 		p.bus = "Master"
 		add_child(p)
 		voices.append(p)
-	streams["shot"] = _clip(0.16, func(t, d): return _sq(t, lerpf(1100.0, 180.0, pow(t / d, 0.5))) * 0.45 * _env(t, d, 0.002, 2.5) + _noise() * 0.25 * _env(t, 0.05, 0.001, 3.0))
+	# An electric zap: a falling square sweep, crackle (noise switched on and off at a buzzing rate)
+	# and a short snap of noise at the front.
+	streams["shot"] = _clip(0.2, _zap)
+	streams["crit"] = _clip(0.16, func(t, d): return (sin(TAU * 1760.0 * t) * 0.35 + sin(TAU * 2640.0 * t) * 0.2 + _noise() * 0.25 * _env(t, 0.03, 0.001, 2.0)) * _env(t, d, 0.001, 1.8))
+	streams["overheat"] = _clip(0.45, func(t, d): return (_sq(t, lerpf(420.0, 90.0, t / d)) * 0.25 + _noise() * 0.2) * _env(t, d, 0.005, 1.2))
+	streams["vent"] = _clip(0.4, func(t, d): return (_noise() * 0.25 + sin(TAU * 880.0 * t) * 0.15 * (1.0 - t / d)) * _env(t, d, 0.04, 1.5))
+	streams["slam"] = _clip(0.55, func(t, d): return (sin(TAU * lerpf(95.0, 32.0, t / d) * t) * 0.9 + _noise() * 0.45 * _env(t, 0.15, 0.001, 2.0)) * _env(t, d, 0.002, 1.4))
+	streams["charge"] = _clip(0.5, func(t, d): return (_sq(t, 62.0 + sin(TAU * 11.0 * t) * 14.0) * 0.28 + _noise() * 0.18) * _env(t, d, 0.08, 0.9))
 	streams["hit"] = _clip(0.1, func(t, d): return (sin(TAU * 150.0 * t) * 0.8 + _noise() * 0.4) * _env(t, d, 0.001, 3.0))
 	streams["kill"] = _clip(0.32, func(t, d): return (_noise() * 0.6 + _sq(t, lerpf(260.0, 60.0, t / d)) * 0.35) * _env(t, d, 0.002, 1.6))
 	streams["hurt"] = _clip(0.24, func(t, d): return (_sq(t, 85.0) * 0.5 + _noise() * 0.3) * _env(t, d, 0.004, 1.8))
@@ -38,6 +45,12 @@ func _ready() -> void:
 	streams["spawn"] = _clip(0.6, func(t, d): return _sq(t, 55.0 + sin(TAU * 6.0 * t) * 8.0) * 0.18 * _env(t, d, 0.15, 1.0))
 	streams["extract"] = _clip(0.7, func(t, d): return sin(TAU * [523.0, 659.0, 784.0, 1047.0][mini(3, int(t / 0.14))] * t) * 0.35 * _env(t, d, 0.01, 0.9))
 	streams["empty"] = _clip(0.05, func(t, d): return _noise() * 0.1 * _env(t, d, 0.001, 3.0))
+
+
+func _zap(t: float, d: float) -> float:
+	var sweep := _sq(t, lerpf(1500.0, 160.0, pow(t / d, 0.4))) * 0.3
+	var crackle := _noise() * 0.32 * (0.5 + 0.5 * _sq(t, 140.0 + 60.0 * sin(TAU * 30.0 * t)))
+	return (sweep + crackle) * _env(t, d, 0.001, 2.2) + _noise() * 0.35 * _env(t, 0.03, 0.0005, 3.0)
 
 
 ## Plays a sound; `volume` 0..1 (quieter for things far away).

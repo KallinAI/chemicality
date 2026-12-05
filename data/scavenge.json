@@ -1,5 +1,5 @@
 {
-  "_doc": "Scavenge runs: the first-person expeditions that earn reactor cells. Distances are in meters; one map cell is cell_size meters across. Enemy kinds reuse enemies.json names and sprites.",
+  "_doc": "First-person expeditions that earn reactor cells. Distances are in meters; one map cell is cell_size meters across.",
   "map_size": 33,
   "cell_size": 2.0,
   "wall_height": 2.6,
@@ -18,7 +18,13 @@
     "cooldown": 0.28,
     "range": 40,
     "knockback": 0.3,
-    "stagger": 0.15
+    "stagger": 0.15,
+    "heat_per_shot": 0.1,
+    "cool_rate": 0.34,
+    "cool_delay": 0.3,
+    "vent_rate": 0.6,
+    "weak_spot": 0.4,
+    "weak_mult": 1.75
   },
   "kinds": {
     "crawler": {
@@ -48,7 +54,8 @@
       "reach": 0.8,
       "cells": 2,
       "height": 0.7,
-      "radius": 0.3
+      "radius": 0.3,
+      "flank": 0.9
     },
     "brute": {
       "hp": 110,
@@ -58,7 +65,14 @@
       "reach": 1.1,
       "cells": 6,
       "height": 1.5,
-      "radius": 0.5
+      "radius": 0.5,
+      "poise": true,
+      "rush": {
+        "after_hits": 2,
+        "seconds": 1.6,
+        "speed_mult": 2.4,
+        "every": 5.0
+      }
     },
     "titan": {
       "hp": 420,
@@ -68,7 +82,27 @@
       "reach": 1.5,
       "cells": 25,
       "height": 2.6,
-      "radius": 0.8
+      "radius": 0.8,
+      "poise": true,
+      "slam": {
+        "radius": 2.7,
+        "windup": 0.8,
+        "damage": 24,
+        "every": 2.6
+      },
+      "charge": {
+        "range": [
+          4.0,
+          13.0
+        ],
+        "windup": 0.9,
+        "speed": 9.0,
+        "every": 5.5,
+        "damage": 24,
+        "crash_stun": 1.4,
+        "push": 1.6,
+        "lock": 0.4
+      }
     }
   },
   "room_packs": [
@@ -104,7 +138,7 @@
     "crawler"
   ],
   "tier_hp_step": 0.15,
-  "tier_damage_step": 0.06,
+  "tier_damage_step": 0.045,
   "caches": 5,
   "cache_cells": [
     4,
@@ -148,5 +182,9 @@
       "crawler",
       "skitter"
     ]
-  }
+  },
+  "reinforce_behind": [
+    6,
+    14
+  ]
 }

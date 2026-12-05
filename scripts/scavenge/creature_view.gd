@@ -77,6 +77,11 @@ func update_pose(enemy: Dictionary, time: float, camera_right: Vector2, body_win
 	var width := 1.0 - breath * 0.45
 	var height := 1.0 + breath
 	var windup_left := float(enemy["windup"])
+	if enemy["slamming"]:
+		body_windup = float(enemy["slam"]["windup"])
+	if enemy["charge_state"] == "aim":
+		windup_left = float(enemy["charge_time"])
+		body_windup = float(enemy["charge"]["windup"])
 
 	if float(enemy["stagger"]) > 0.0:
 		frame = STAGGER
@@ -84,9 +89,16 @@ func update_pose(enemy: Dictionary, time: float, camera_right: Vector2, body_win
 		sprite.modulate = color.lerp(Color("#ffd8d0"), minf(0.75, float(enemy["flash"]) * 7.5))
 	elif windup_left > 0.0:
 		frame = WINDUP
-		var tension := 1.0 - windup_left / body_windup
+		var tension := clampf(1.0 - windup_left / body_windup, 0.0, 1.0)
 		height = 1.0 + tension * (0.10 if kind == "titan" else 0.06)
+		if enemy["charge_state"] == "aim":
+			height = 1.0 - 0.13 * tension
+			width = 1.0 + 0.11 * tension
 		sprite.modulate = color.lerp(Color("#ffcc9e"), tension * 0.55)
+	elif enemy["charge_state"] == "run":
+		frame = STRIKE
+		width = 1.09
+		height = 0.95
 	elif time < strike_until:
 		frame = STRIKE
 	elif bool(enemy.get("spit_windup", false)):
