@@ -51,7 +51,7 @@ static func load_run(path: String) -> Dictionary:
 	var bench := []
 	for b in start["bench"]:
 		bench.append({"id": int(b["id"]), "name": b["name"], "type": b["type"], "model": b["model"],
-			"element": b["model"], "level": int(b["level"]), "xp": float(b["xp"]),
+			"element": Game.element_symbol(String(b["model"])), "level": int(b["level"]), "xp": float(b["xp"]),
 			"kills": 0, "damage": 0.0, "stages_cleared": 0, "mvps": 0, "deployments": 0})
 	var actions := []
 	var end := {}

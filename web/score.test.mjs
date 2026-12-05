@@ -2,16 +2,16 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync, readdirSync} from "node:fs";
 import {scoreSave, creaturePoints} from "./score.mjs";
-import rarities from "./creature-rarity.json" with {type: "json"};
+import elements from "../data/elements.json" with {type: "json"};
 
-test("the Worker's creature rarities match data/creatures", () => {
+test("the element registry covers every playable model and matches primary rarities", () => {
   const dir = new URL("../data/creatures/", import.meta.url);
-  const expected = {};
-  for (const file of readdirSync(dir).filter(f => f.endsWith(".json") && !f.startsWith("_")).sort()) {
-    const creature = JSON.parse(readFileSync(new URL(file, dir), "utf8"));
-    expected[creature.id] = creature.rarity;
+  const models = readdirSync(dir).filter(file => file.endsWith(".json") && !file.startsWith("_")).sort();
+  assert.deepEqual(elements.flatMap(element => element.models ?? []).map(id => id + ".json").sort(), models);
+  for (const element of elements.filter(entry => entry.models?.length)) {
+    const creature = JSON.parse(readFileSync(new URL(element.models[0] + ".json", dir), "utf8"));
+    assert.equal(element.rarity, creature.rarity, element.symbol);
   }
-  assert.deepEqual(rarities, expected, "Regenerate web/creature-rarity.json from data/creatures");
 });
 
 test("stages are worth more when deeper, in a later region, and won with more reactor health", () => {
@@ -27,9 +27,21 @@ test("each species counts once, at its best level, and rarer and higher-level cr
   assert.equal(creaturePoints("common", 1), 55);
   assert.equal(creaturePoints("rare", 100), 1200);
   assert.ok(creaturePoints("rare", 10) > creaturePoints("common", 10));
+  assert.ok(creaturePoints("legendary", 10) > creaturePoints("rare", 10));
   assert.equal(creaturePoints("common", 500), creaturePoints("common", 100));
   const save = {machines: [{model: "Cu", level: 10}, {model: "Cu", level: 30}, {model: "Au", level: 5}, {model: "nope", level: 99}]};
-  assert.deepEqual(scoreSave(save), {score: creaturePoints("common", 30) + creaturePoints("rare", 5), stages: 0, creatures: 2,
-    stagePoints: 0, squadPoints: creaturePoints("common", 30) + creaturePoints("rare", 5)});
+  assert.deepEqual(scoreSave(save), {score: creaturePoints("common", 30) + creaturePoints("uncommon", 5), stages: 0, creatures: 2,
+    stagePoints: 0, squadPoints: creaturePoints("common", 30) + creaturePoints("uncommon", 5)});
   assert.deepEqual(scoreSave(null), {score: 0, stages: 0, creatures: 0, stagePoints: 0, squadPoints: 0});
+});
+
+test("legacy Carbon builds count once at the highest level", () => {
+  const save = {machines: [
+    {model: "Gr", element: "Gr", level: 12},
+    {model: "Dm", element: "C", level: 50},
+    {model: "Fu", level: 20},
+    {model: "Og", level: 40},
+  ]};
+  const score = creaturePoints("common", 50) + creaturePoints("legendary", 40);
+  assert.deepEqual(scoreSave(save), {score, stages: 0, creatures: 2, stagePoints: 0, squadPoints: score});
 });

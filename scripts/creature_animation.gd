@@ -37,8 +37,8 @@ static func region(cd: Dictionary, level: int, cel: int) -> Rect2:
 	var tex := Visuals.texture(String(a["atlas"]))
 	if tex == null:
 		return Rect2()
-	var cell := tex.get_size() / Vector2(8, 4)
-	return Rect2(Vector2(clampi(cel, 0, 7), Evolution.tier(level)) * cell, cell).grow(-1)
+	var cell := tex.get_size() / Vector2(8, maxi(1, (cd.get("evolutions", []) as Array).size()))
+	return Rect2(Vector2(clampi(cel, 0, 7), Evolution.tier(cd, level)) * cell, cell).grow(-1)
 
 
 static func scale_for(cd: Dictionary, level: int, size: float) -> float:
@@ -48,7 +48,7 @@ static func scale_for(cd: Dictionary, level: int, size: float) -> float:
 
 static func anchor(cd: Dictionary, level: int) -> Vector2:
 	var anchors: Array = cd["animation"].get("anchors", [0.8, 0.8, 0.8, 0.8])
-	return Vector2(0.5, float(anchors[Evolution.tier(level)]))
+	return Vector2(0.5, float(anchors[Evolution.tier(cd, level)]))
 
 
 static func point(cd: Dictionary, level: int, aim: Vector2, size: float, uv: Vector2) -> Vector2:
@@ -63,8 +63,8 @@ static func emitter(cd: Dictionary, level: int, aim: Vector2, size := 1.35, cel 
 		return Vector2.ZERO
 	var emitters: Array = cd["animation"]["emitters"]
 	var uv: Array = emitters[clampi(cel, 0, 7)]
-	var offsets: Array = cd["animation"].get("emitter_offsets", [[0, 0], [0, 0], [0, 0], [0, 0]])
-	var offset: Array = offsets[Evolution.tier(level)]
+	var offsets: Array = cd["animation"].get("emitter_offsets", [])
+	var offset: Array = offsets[Evolution.tier(cd, level)] if not offsets.is_empty() else [0, 0]
 	return point(cd, level, aim, size, Vector2(uv[0] + offset[0], uv[1] + offset[1]))
 
 
