@@ -1469,9 +1469,11 @@ func _check_scavenge() -> void:
 	var wall: float = s.level.ray_to_wall(s.pos, f, 40.0)
 	var near: Dictionary = s._spawn("crawler", s.pos + f * minf(2.5, wall - 0.5), true)
 	var far: Dictionary = s._spawn("crawler", s.pos + f * (wall + 1.5), true)
+	s.pitch = atan2(0.62 - ScavengeSim.EYE_HEIGHT, s.pos.distance_to(near["pos"]))
 	s.shoot()
 	_check(near["hp"] < near["max_hp"] and far["hp"] == far["max_hp"], "a shot hits the creature in front and not one behind a wall")
 	_check(not s.shoot(), "the weapon has to cool down between shots")
+	_check_scavenge_aim(cfg)
 	s.enemies.erase(far)
 	for i in 20:
 		s.shot_cooldown = 0.0
@@ -1585,3 +1587,43 @@ func _check(ok: bool, what: String) -> void:
 	print("%s  %s" % ["PASS" if ok else "FAIL", what])
 	if not ok:
 		fails += 1
+
+
+func _check_scavenge_aim(cfg: Dictionary) -> void:
+	var s := ScavengeSim.new(cfg, 42, "transition")
+	s.enemies.clear()
+	s.level.grid.fill(0)
+	for y in range(8, 11):
+		for x in range(8, 18):
+			if x != 15:
+				s.level.grid[y * s.level.size + x] = 1
+	s.pos = s.level.center_of(Vector2i(9, 9))
+	s.yaw = 0.0
+	var skitter := s._spawn("skitter", s.pos + Vector2(4, 0), true)
+	s.pitch = 0.05
+	_check(s.trace_shot()["surface"] == "wall", "looking slightly over a skitter puts the shot into the cliff behind it")
+	s.pitch = atan2(0.52 - ScavengeSim.EYE_HEIGHT, 4.0)
+	var trace := s.trace_shot()
+	var impact: Vector3 = trace["at"]
+	var sight := (impact - s.eye_position()).normalized()
+	_check(trace["target"] == skitter and sight.distance_to(s.sight_direction()) < 0.0001
+		and impact.y > 0.0 and impact.y < ScavengeSim.hit_height(skitter), "the painted target's height and the sight ray determine the impact")
+	s.pitch = -0.75
+	_check(s.trace_shot()["surface"] == "floor", "aiming down strikes the floor ahead of the creature")
+	s.pitch = 0.75
+	_check(s.trace_shot()["surface"] == "", "aiming over the cliff sends the shot into open sky")
+
+	s.enemies.clear()
+	var hidden := s._spawn("brute", s.level.center_of(Vector2i(16, 9)), true)
+	s.pitch = 0.0
+	s.shoot()
+	var wall_hit: Dictionary = s.events.back()
+	_check(wall_hit["type"] == "miss" and is_equal_approx(wall_hit["at"].x, 15 * s.level.cell_size - 0.035)
+		and hidden["hp"] == hidden["max_hp"], "a wall blocks both the shot and its visible impact")
+
+	s.enemies.clear()
+	s.shot_cooldown = 0.0
+	var target := s._spawn("brute", s.pos + Vector2.from_angle(0.6) * 4.0, false)
+	s.step(0.016, Vector2.ZERO, 0.6, 0.0, true)
+	_check(target["hp"] < target["max_hp"] and s.events.filter(func(ev): return ev["type"] == "shot").size() == 1,
+		"turning and firing in the same step uses the new aim and emits one shot")

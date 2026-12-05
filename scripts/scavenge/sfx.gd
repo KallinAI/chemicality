@@ -23,7 +23,16 @@ func _ready() -> void:
 	streams["hurt"] = _clip(0.24, func(t, d): return (_sq(t, 85.0) * 0.5 + _noise() * 0.3) * _env(t, d, 0.004, 1.8))
 	streams["pickup"] = _clip(0.22, func(t, d): return sin(TAU * (880.0 if t < 0.08 else 1320.0) * t) * 0.4 * _env(t, d, 0.004, 1.4))
 	streams["medkit"] = _clip(0.3, func(t, d): return sin(TAU * lerpf(520.0, 1040.0, t / d) * t) * 0.35 * _env(t, d, 0.01, 1.2))
-	streams["windup"] = _clip(0.28, func(t, d): return _sq(t, lerpf(70.0, 160.0, t / d)) * 0.22 * _env(t, d, 0.05, 0.8))
+	streams["windup_crawler"] = _clip(0.25, func(t, d):
+		return sin(TAU * (108.0 + 60.0 * t) * t) * (0.19 + 0.10 * sin(TAU * 21.0 * t)) * _env(t, d, 0.035, 1.25))
+	streams["windup_skitter"] = _clip(0.23, func(t, d):
+		return (_noise() * 0.16 + sin(TAU * 830.0 * t) * 0.13) * pow(0.5 + 0.5 * cos(TAU * 14.0 * t), 3.0) * _env(t, d, 0.007, 1.0))
+	streams["windup_brute"] = _clip(0.30, func(t, d):
+		return (sin(TAU * (100.0 - 130.0 * t) * t) * 0.31 + _noise() * 0.095) * _env(t, d, 0.05, 0.9))
+	streams["windup_titan"] = _clip(0.38, func(t, d):
+		return (sin(TAU * 72.0 * t) * 0.24 + sin(TAU * (196.0 - 28.0 * t) * t) * 0.15) * _env(t, d, 0.06, 1.1))
+	streams["greeting"] = _clip(0.36, func(t, d):
+		return (sin(TAU * (480.0 + 170.0 * t) * t) * 0.16 + sin(TAU * 710.0 * t) * 0.06) * _env(t, d, 0.03, 1.35))
 	streams["spit"] = _clip(0.14, func(t, d): return (sin(TAU * lerpf(600.0, 220.0, t / d) * t) * 0.4 + _noise() * 0.2) * _env(t, d, 0.003, 2.0))
 	streams["splat"] = _clip(0.12, func(t, d): return _noise() * 0.3 * _env(t, d, 0.001, 2.5))
 	streams["spawn"] = _clip(0.6, func(t, d): return _sq(t, 55.0 + sin(TAU * 6.0 * t) * 8.0) * 0.18 * _env(t, d, 0.15, 1.0))

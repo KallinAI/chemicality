@@ -3,10 +3,12 @@ extends Control
 
 const UI = preload("res://scripts/ui.gd")
 const Evolution = preload("res://scripts/evolution.gd")
+const CoreRecovery = preload("res://scripts/screens/core_recovery.gd")
 
 var main
 var params := {}
 var res: Dictionary
+var recovery: Control
 
 
 func _ready() -> void:
@@ -17,23 +19,23 @@ func _ready() -> void:
 func _build() -> void:
 	var stage: Dictionary = res["stage"]
 	var victory: bool = res["victory"]
+	var core := String(res.get("core", ""))
+	var recovered := core != ""
+	var accent := Game.type_color(core).lightened(0.25) if recovered else (UI.GOOD if victory else UI.BAD)
 	add_child(UI.backdrop())
-	UI.rule(self, 40, 8, 160, UI.GOOD if victory else UI.BAD)
-	UI.rule(self, 440, 8, 160, UI.GOOD if victory else UI.BAD)
+	UI.rule(self, 40, 8, 160, accent)
+	UI.rule(self, 440, 8, 160, accent)
 	var title_text := "STAGE CLEAR" if victory else "MISSION ENDED"
-	if res.get("ending", false):
+	if recovered:
+		title_text = "CORE RECOVERED"
+	elif res.get("ending", false):
 		title_text = "TRANSMISSION SENT"
-	var title := UI.label(title_text, 20, UI.WARN if res.get("ending", false) else (UI.GOOD if victory else UI.BAD))
+	var title := UI.label(title_text, 20, UI.WARN if res.get("ending", false) else accent)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(UI.place(title, 0, 8, 640, 26))
 	var sub := "%s     {wave} %d/%d     {core} %d/%d" % [stage["name"], int(res["waves_cleared"]), int(res["waves_total"]), int(res["core_hp"]), int(res["core_max"])]
 	add_child(UI.place(UI.rich(sub, 8, UI.DIM, HORIZONTAL_ALIGNMENT_CENTER), 0, 36, 640, 12))
-	var core := String(res.get("core", ""))
-	if core != "":
-		var cc := Game.type_color(core)
-		var cl := UI.rich("{core:%s}  THE %s CORE IS YOURS   {beacon} %d/8" % [UI.hex(cc), Game.type_name(core).to_upper(), Game.cores()], 10, cc.lightened(0.3), HORIZONTAL_ALIGNMENT_CENTER)
-		add_child(UI.place(cl, 0, 48, 640, 14))
-	elif String(res.get("mastery", "")) != "":
+	if String(res.get("mastery", "")) != "":
 		var mt := String(res["mastery"])
 		var mc := Game.type_color(mt)
 		add_child(UI.place(UI.rich("{crown:%s}  %s MASTERY: every %s creature deals +10%% damage, forever." % [UI.hex(mc), Game.type_name(mt).to_upper(), Game.type_name(mt)], 10, mc.lightened(0.3), HORIZONTAL_ALIGNMENT_CENTER), 0, 48, 640, 14))
@@ -49,29 +51,33 @@ func _build() -> void:
 	var n_rows := (res["rows"] as Array).size()
 	var row := 22 if n_rows <= 6 else 17
 	var compact := row < 22
-	add_child(UI.place(UI.panel(), 40, 64, 560, 22 + row * n_rows))
-	add_child(UI.place(UI.rect(UI.PANEL_DARK), 41, 65, 558, 16))
-	var hx := [74, 200, 300, 380, 450, 520]
+	var table_x := 220 if recovered else 40
+	var table_w := 402 if recovered else 560
+	add_child(UI.place(UI.panel(), table_x, 64, table_w, 22 + row * n_rows))
+	add_child(UI.place(UI.rect(UI.PANEL_DARK), table_x + 1, 65, table_w - 2, 16))
+	var columns := [34, 156, 227, 276, 330, 363] if recovered else [34, 160, 260, 340, 410, 480]
+	var hx := columns.map(func(x): return x + table_x)
 	var heads := ["CREATURE", "{up} LEVEL", "{xp} XP", "{dmg} DAMAGE", "{skull} KILLS", ""]
 	for i in heads.size():
-		add_child(UI.place(UI.rich(heads[i], 7, UI.FAINT), hx[i], 68, 90, 10))
+		var width: int = columns[i + 1] - columns[i] if i + 1 < columns.size() else table_w - columns[i] - 4
+		add_child(UI.place(UI.rich(heads[i], 7, UI.FAINT), hx[i], 68, width, 10))
 	var y := 82
 	for r in res["rows"]:
 		var m: Dictionary = r["m"]
 		var col := Game.type_color(m["type"])
 		var ps := 16 if compact else 18
-		add_child(UI.place(UI.portrait(String(m.get("model", m["type"])), ps, int(m["level"])), 47, y + (0 if compact else 1), ps, ps))
+		add_child(UI.place(UI.portrait(String(m.get("model", m["type"])), ps, int(m["level"])), table_x + 7, y + (0 if compact else 1), ps, ps))
 		var nm := UI.label(String(m["name"]), 9, col.lightened(0.2))
 		nm.clip_text = compact
-		add_child(UI.place(nm, hx[0], y + (2 if compact else 0), 62 if compact else 140, 12))
+		add_child(UI.place(nm, hx[0], y + (2 if compact else 0), 62 if compact else columns[1] - columns[0] - 5, 12))
 		var cd := Game.model(String(m["model"]))
 		var form := "%s %s" % [Evolution.form_name(cd, int(m["level"])), Game.type_name(m["type"])]
 		if compact:
 			var fl := UI.label(Evolution.form_name(cd, int(m["level"])), 7, UI.DIM)
 			fl.clip_text = true
-			add_child(UI.place(fl, hx[0] + 64, y + 4, 60, 10))
+			add_child(UI.place(fl, hx[0] + 64, y + 4, columns[1] - columns[0] - 67, 10))
 		else:
-			add_child(UI.place(UI.label(form, 7, UI.DIM), hx[0], y + 11, 140, 10))
+			add_child(UI.place(UI.label(form, 7, UI.DIM), hx[0], y + 11, columns[1] - columns[0] - 5, 10))
 		var lv := "Lv %d" % int(m["level"])
 		var lcol := UI.TEXT
 		if int(r["levels_gained"]) > 0:
@@ -79,42 +85,45 @@ func _build() -> void:
 			lcol = UI.WARN
 			if Evolution.tier(cd, int(r["level_before"])) < Evolution.tier(cd, int(m["level"])):
 				lv = "Lv %d -> %d EVOLVED" % [int(r["level_before"]), int(m["level"])]
-		add_child(UI.place(UI.label(lv, 9, lcol), hx[1], y + 3, 100, 12))
+		add_child(UI.place(UI.label(lv, 8 if recovered else 9, lcol), hx[1], y + 3, columns[2] - columns[1] - 3, 12))
 		var xp_txt := "+%d" % roundi(float(r["xp"]))
 		add_child(UI.place(UI.label(xp_txt, 9, UI.CHARGE), hx[2], y + 3, 80, 12))
 		var dmg := "%d" % roundi(float(r["damage"])) if r["deployed"] else "benched"
 		add_child(UI.place(UI.label(dmg, 9, UI.TEXT if r["deployed"] else UI.FAINT), hx[3], y + 3, 70, 12))
 		add_child(UI.place(UI.label(str(int(r["kills"])), 9, UI.TEXT), hx[4], y + 3, 60, 12))
 		if r["mvp"]:
-			add_child(UI.place(UI.rich("{crown} MVP", 10, UI.WARN), hx[5], y + 2, 70, 12))
+			add_child(UI.place(UI.rich("{crown} MVP", 8 if recovered else 10, UI.WARN), hx[5], y + 2, table_w - columns[5] - 4, 12))
 		y += row
 	var lo := UI.rich("Unspent {bolt}%d  ->  +%d {xp} each" % [int(res["leftover"]), roundi(float(res["leftover_share"]))], 8, UI.CHARGE)
-	add_child(UI.place(lo, 46, y + 2, 300, 12))
+	add_child(UI.place(lo, table_x + 6, y + 2, 300, 12))
 
 	# Salvage and draft summary
 	var cy := maxi(y + 22, 214)
-	add_child(UI.place(UI.panel(), 40, cy, 560, 76))
-	add_child(UI.place(UI.rich("{salvage} SALVAGE BANKED", 8, UI.ACCENT), 50, cy + 5, 200, 10))
+	add_child(UI.place(UI.panel(), table_x, cy, table_w, 76))
+	add_child(UI.place(UI.rich("{salvage} SALVAGE BANKED", 8, UI.ACCENT), table_x + 10, cy + 5, 200, 10))
 	var discovery: Dictionary = res.get("discovery", {})
 	if not discovery.is_empty():
 		var reg := Game.region(String(discovery["region"]))
 		var el := UI.rich("{leaf} A NEW COMPANION IS WAITING AT CAMP", 7, Game.type_color(String(reg["type"])).lightened(0.25), HORIZONTAL_ALIGNMENT_RIGHT)
-		add_child(UI.place(el, 250, cy + 5, 340, 10))
+		add_child(UI.place(el, table_x + 134, cy + 5, table_w - 144, 10))
 	var earned: Dictionary = res["points"]
-	var x := 50
+	var x := table_x + 10.0
+	var cell_w := (table_w - 16.0) / Game.type_order.size()
 	if earned.is_empty():
-		add_child(UI.place(UI.label("None. Salvage is banked each time a wave is cleared.", 8, UI.DIM), 50, cy + 20, 400, 12))
+		add_child(UI.place(UI.label("None. Salvage is banked each time a wave is cleared.", 8, UI.DIM), x, cy + 20, table_w - 20, 12))
 	var shown := Game.type_order.filter(func(t): return earned.has(t))
 	shown.sort_custom(func(a, b): return int(earned[a]) > int(earned[b]))
 	for t in shown:
 		var col := Game.type_color(t)
-		add_child(UI.place(UI.portrait(t, 18), x, cy + 18, 18, 18))
-		add_child(UI.place(UI.label("+%d" % int(earned[t]), 9, col.lightened(0.2)), x + 21, cy + 17, 44, 12))
-		add_child(UI.place(UI.label(Game.type_name(t), 6, UI.DIM), x + 21, cy + 29, 46, 9))
-		x += 68
+		var portrait_size := 14 if recovered else 18
+		var text_inset := portrait_size + 3
+		add_child(UI.place(UI.portrait(t, portrait_size), x, cy + 20, portrait_size, portrait_size))
+		add_child(UI.place(UI.label("+%d" % int(earned[t]), 9, col.lightened(0.2)), x + text_inset, cy + 17, cell_w - text_inset - 2, 12))
+		add_child(UI.place(UI.label(Game.type_name(t), 6, UI.DIM), x + text_inset, cy + 29, cell_w - text_inset - 2, 9))
+		x += cell_w
 	var rx: Dictionary = res.get("reactions", {})
 	if rx.is_empty():
-		add_child(UI.place(UI.label("No reactions this run: pair elements that react.", 7, UI.DIM), 50, cy + 44, 540, 10))
+		add_child(UI.place(UI.label("No reactions this run: pair elements that react.", 7, UI.DIM), table_x + 10, cy + 44, table_w - 20, 10))
 	else:
 		var parts := []
 		var total := 0
@@ -122,7 +131,7 @@ func _build() -> void:
 			if rx.has(r["id"]):
 				parts.append("%s%s %s x%d" % [UI.salvage_icon(String(r["pair"][0])), UI.salvage_icon(String(r["pair"][1])), r["name"], int(rx[r["id"]])])
 				total += int(rx[r["id"]])
-		add_child(UI.place(UI.rich("REACTIONS %d   " % total + "   ".join(parts), 7, UI.TEXT), 50, cy + 44, 540, 10))
+		add_child(UI.place(UI.rich("REACTIONS %d   " % total + "   ".join(parts), 7, UI.TEXT), table_x + 10, cy + 44, table_w - 20, 10))
 	var drafted: Array = res["cards"]
 	if not drafted.is_empty():
 		var names := []
@@ -130,7 +139,11 @@ func _build() -> void:
 			for c in Game.cards:
 				if c["id"] == id:
 					names.append(String(c["name"]))
-		add_child(UI.place(UI.label("Drafted: " + ", ".join(names), 7, UI.FAINT), 50, cy + 58, 540, 10))
+		add_child(UI.place(UI.label("Drafted: " + ", ".join(names), 7, UI.FAINT), table_x + 10, cy + 58, table_w - 20, 10))
+	if recovered:
+		recovery = CoreRecovery.new()
+		recovery.core = core
+		add_child(UI.place(recovery, 18, 64, 190, 226))
 
 	if String(res.get("run_id", "")) != "":
 		var conds := []
@@ -142,8 +155,11 @@ func _build() -> void:
 	if res["first_clear"] and String(stage.get("log", "")) != "":
 		add_child(UI.place(UI.wrap_label("Log: " + String(stage["log"]), 460, 7, UI.DIM), 46, 322, 460, 30))
 
-	add_child(UI.place(UI.primary(UI.button("MEET CREATURE" if not discovery.is_empty() else "CONTINUE", _continue, 9)), 520, 330, 110, 24))
+	var continue_text := "MEET CREATURE" if not discovery.is_empty() else "CONTINUE"
+	if recovered:
+		continue_text = "RETURN TO SHIP"
+	add_child(UI.place(UI.primary(UI.button(continue_text, _continue, 9), accent if recovered else UI.ACCENT), 520, 330, 110, 24))
 
 
 func _continue() -> void:
-	main.goto("hub")
+	main.goto("hub", {"core_delivery": String(res.get("core", ""))})

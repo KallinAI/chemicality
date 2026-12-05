@@ -2,16 +2,14 @@ extends Control
 ## Command center: planetary map, next mission, region route, discoveries and the ready squad.
 
 const UI = preload("res://scripts/ui.gd")
-const Visuals = preload("res://scripts/visuals.gd")
+const SurveyMap = preload("res://scripts/screens/survey_map.gd")
+const CompanionReveal = preload("res://scripts/screens/companion_reveal.gd")
 
-const CENTER := Vector2(188, 203)
-const R_HUB := 22.0
-const RINGS := [22.0, 57.0, 88.0, 116.0]
+const CENTER := SurveyMap.CENTER
 
 var main
 var params := {}
-var font: Font
-var survey: Control
+var survey: SurveyMap
 var guide_buttons := {}
 var stage_buttons := {}
 var progress_buttons := {}
@@ -25,32 +23,26 @@ var discovery_region := ""
 var find_name: LineEdit
 var find_keep: Button
 var find_release: Button
+var find_decided := false
+var joined_notice: Control
 
 
 func _ready() -> void:
-	font = ThemeDB.fallback_font
 	next_stage = Game.recommended_stage()
 	add_child(UI.backdrop())
 	add_child(UI.place(UI.panel(), 8, 40, 360, 312))
-	var globe := TextureRect.new()
-	globe.texture = Visuals.texture("biomes-v3.png")
-	globe.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	globe.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var material := ShaderMaterial.new()
-	material.shader = load("res://assets/art/planet.gdshader")
-	globe.material = material
-	add_child(UI.place(globe, CENTER.x - 116, CENTER.y - 116, 232, 232))
-	survey = Control.new()
-	survey.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	survey.draw.connect(_draw_survey)
+	survey = SurveyMap.new()
+	survey.recommended = next_stage
+	var core := String(params.get("core_delivery", ""))
+	if core != "" and Game.has_core(core):
+		survey.delivery = core
 	add_child(UI.place(survey, 0, 0, 640, 360))
 	_build()
-
 
 func _build() -> void:
 	add_child(UI.place(UI.rect(UI.PANEL_DARK), 0, 0, 640, 32))
 	add_child(UI.place(UI.label("COMMAND CENTER", 13, UI.TEXT), 12, 6, 196, 20))
-	var status := UI.rich("{beacon} %d/8 cores   {check} %d/8 regions" % [Game.cores(), Game.regions_completed()], 8, UI.DIM, HORIZONTAL_ALIGNMENT_RIGHT)
+	var status := UI.rich("{check} %d/%d REGIONS SECURED" % [Game.regions_completed(), Game.regions.size()], 8, UI.DIM, HORIZONTAL_ALIGNMENT_RIGHT)
 	add_child(UI.place(status, 210, 11, 174, 12))
 	journal_button = UI.button("Journal", func(): main.goto("journal"), 8)
 	journal_button.tooltip_text = "Story and field notes from your journey."
@@ -81,7 +73,7 @@ func _build() -> void:
 	_region_progress()
 	_discovery_card()
 	_squad_strip()
-	add_child(UI.place(UI.label("Choose a stage to prepare your squad. Cleared stages stay open.", 6, UI.FAINT), 18, 337, 340, 10))
+	_core_tooltips()
 	if not Game.pending_find().is_empty():
 		_find_dialog()
 
@@ -187,8 +179,13 @@ func _region_progress() -> void:
 		var width := 230.0 / maxi(1, chain.size()) - 3
 		add_child(UI.place(b, 388 + i * (width + 3), 191, width, 16))
 		progress_buttons[String(st["id"])] = b
-	var note := "Core at 2A / Behemoth at 3B" if rid != "" else "Power the beacon. Find your way home."
-	add_child(UI.place(UI.label(note, 7, UI.DIM), 388, 214, 232, 10))
+	var cls := String(Game.region(rid)["type"])
+	var note := "Core docked / Behemoth at 3B" if Game.has_core(cls) else "Warden at 2A guards the %s core" % Game.type_name(cls)
+	var core_note := UI.label(note, 7, UI.DIM)
+	if cls == survey.delivery:
+		core_note.text = "Bringing the %s core to the ship…" % Game.type_name(cls)
+		survey.core_docked.connect(func(_cls): core_note.text = note)
+	add_child(UI.place(core_note, 388, 214, 232, 10))
 
 
 ## Wild creatures of the region being worked on: how many are met, a silhouette of one still out
@@ -223,6 +220,8 @@ func _squad_strip() -> void:
 	add_child(UI.place(UI.panel(), 376, 310, 256, 42))
 	add_child(UI.place(UI.label("YOUR SQUAD", 6, UI.ACCENT), 386, 314, 90, 9))
 	var squad := Game.bench_machines()
+	var joined: Dictionary = params.get("joined", {})
+	var target := Rect2()
 	var count := UI.label("%d/%d ready / %d owned" % [squad.size(), Game.bench_size(), (Game.save["machines"] as Array).size()], 6, UI.DIM)
 	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(UI.place(count, 476, 314, 146, 9))
@@ -232,6 +231,54 @@ func _squad_strip() -> void:
 		portrait.tooltip_text = "%s / %s / Lv %d" % [m["name"], Game.form_name(String(m["model"]), int(m["level"])), m["level"]]
 		add_child(UI.place(portrait, 386 + i * 29, 326, 22, 22))
 		portrait.mouse_filter = Control.MOUSE_FILTER_PASS
+		if not joined.is_empty() and joined["id"] == m["id"]:
+			target = Rect2(portrait.position, Vector2(22, 22))
+	if not joined.is_empty():
+		_joined_feedback(joined, target if target.has_area() else Rect2(563, 314, 57, 10))
+
+
+func _joined_feedback(companion: Dictionary, target: Rect2) -> void:
+	var col := Game.type_color(String(companion["type"])).lightened(0.18)
+	var trim := UI.panel()
+	trim.add_theme_stylebox_override("panel", UI.sb(Color(0, 0, 0, 0), col, 0))
+	add_child(UI.place(trim, target.position.x - 2, target.position.y - 2, target.size.x + 4, target.size.y + 4))
+	trim.modulate.a = 0.0
+	joined_notice = Control.new()
+	joined_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	joined_notice.modulate.a = 0.0
+	add_child(UI.place(joined_notice, 385, 266, 236, 34))
+	var plate := UI.panel()
+	plate.add_theme_stylebox_override("panel", UI.sb(Color("#10242a"), col))
+	joined_notice.add_child(UI.place(plate, 0, 0, 236, 34))
+	joined_notice.add_child(UI.place(UI.portrait(String(companion["model"]), 26), 4, 4, 26, 26))
+	joined_notice.add_child(UI.place(UI.label(String(companion["name"]), 11, col), 38, 4, 188, 14))
+	joined_notice.add_child(UI.place(UI.label("JOINED YOUR SQUAD" if (Game.save["bench"] as Array).has(companion["id"]) else "JOINED YOUR ROSTER", 7, UI.TEXT), 38, 20, 188, 10))
+	var arrive := create_tween().set_parallel(true)
+	arrive.tween_property(joined_notice, "position:y", 276.0, 0.34).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	arrive.tween_property(joined_notice, "modulate:a", 1.0, 0.22)
+	arrive.chain().tween_property(trim, "modulate:a", 1.0, 0.22)
+	arrive.chain().tween_interval(1.5)
+	arrive.chain().tween_property(joined_notice, "modulate:a", 0.0, 0.35)
+	arrive.tween_property(trim, "modulate:a", 0.0, 0.35)
+	arrive.chain().tween_callback(joined_notice.queue_free)
+	arrive.tween_callback(trim.queue_free)
+
+
+func _core_tooltips() -> void:
+	for i in Game.regions.size():
+		var region: Dictionary = Game.regions[i]
+		var cls := String(region["type"])
+		var socket := Control.new()
+		socket.mouse_filter = Control.MOUSE_FILTER_PASS
+		var title := "%s core\n" % Game.type_name(cls)
+		if cls == survey.delivery:
+			socket.tooltip_text = title + "On its way to the ship"
+			survey.core_docked.connect(func(_cls): socket.tooltip_text = title + "Docked at the ship")
+		else:
+			var status := "Docked at the ship" if Game.has_core(cls) else "Held by the Warden at %s 2A" % region["name"]
+			socket.tooltip_text = title + status
+		var pos := SurveyMap.manifest_position(i)
+		add_child(UI.place(socket, pos.x - 9, pos.y - 8, 18, 16))
 
 
 func _region_guides() -> void:
@@ -242,7 +289,7 @@ func _region_guides() -> void:
 			continue
 		var residents := Game.region_residents(rid)
 		var met := residents.filter(func(id): return Game.has_met(String(id))).size()
-		var pos := CENTER + Vector2.from_angle(-PI / 2.0 + i * TAU / 8.0 + 0.28) * 88.0
+		var pos := CENTER + Vector2.from_angle(-PI / 2.0 + i * TAU / Game.regions.size() + 0.38) * 98.0
 		var b := UI.rich_button("{book}%d/%d" % [met, residents.size()], func(): main.goto("guide", {"class": reg["type"]}), 6)
 		b.tooltip_text = "%s / %d of %d creatures met" % [reg["name"], met, residents.size()]
 		add_child(UI.place(b, pos.x - 15, pos.y - 6, 30, 12))
@@ -251,172 +298,94 @@ func _region_guides() -> void:
 
 func _finale_node(st: Dictionary) -> void:
 	var open := Game.stage_unlocked(st)
-	var b := UI.rich_button("{beacon}" if open else "", _open_stage.bind(st), 9)
-	b.disabled = not open
-	b.add_theme_stylebox_override("normal", UI.sb(Color("#3a3014"), UI.WARN, 1))
-	b.add_theme_stylebox_override("disabled", UI.sb(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 1))
-	b.tooltip_text = "%s\n%s" % [st["name"], "All eight cores are ready. Power the beacon." if open else Game.unlock_hint(st)]
-	add_child(UI.place(b, CENTER.x - 12, CENTER.y - 16, 24, 22))
-	stage_buttons[String(st["id"])] = b
+	var ship := Button.new()
+	ship.focus_mode = Control.FOCUS_NONE
+	ship.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if open else Control.CURSOR_ARROW
+	ship.pressed.connect(_open_stage.bind(st))
+	ship.disabled = not open
+	for state in ["normal", "disabled", "pressed"]:
+		ship.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	ship.add_theme_stylebox_override("hover", UI.sb(Color(UI.WARN, 0.08), Color(UI.WARN, 0.8), 0))
+	ship.tooltip_text = "%s\n%s" % [st["name"], "Prepare the beacon mission." if open else Game.unlock_hint(st)]
+	add_child(UI.place(ship, CENTER.x - 26, CENTER.y - 17, 52, 34))
+	stage_buttons[String(st["id"])] = ship
 
 
-## Each guaranteed discovery gets a short reveal, then a name and keep / let-go choice.
+## A field find keeps its place in the queue until the player adopts it or lets it go.
 func _find_dialog() -> void:
 	var find := Game.pending_find()
 	var id := String(find["model"])
 	var md := Game.model(id)
 	var col := Game.type_color(String(md["class"]))
+	var rarity := String(md["rarity"])
 	var stage := Game.stage_by_id(String(find.get("stage", "")))
-	var shade := UI.rect(Color(0, 0, 0, 0.8))
-	shade.mouse_filter = Control.MOUSE_FILTER_STOP
-	add_child(UI.place(shade, 0, 0, 640, 360))
-	var p := UI.panel()
-	p.add_theme_stylebox_override("panel", UI.sb(UI.PANEL, col))
-	add_child(UI.place(p, 132, 74, 376, 214))
-	add_child(UI.place(UI.label("A NEW COMPANION / %s" % String(Game.region(String(find["region"])).get("name", "")).to_upper(), 7, UI.ACCENT), 144, 82, 352, 10))
 	var home := String(Game.region(String(find["region"])).get("name", "the wilds"))
-	var source := "%s is clear. A local creature approaches." % String(stage.get("name", "The path")) if not stage.is_empty() else "It followed you back from %s." % home
-	add_child(UI.place(UI.label(source, 7, UI.DIM), 144, 98, 352, 12))
-	var portrait := UI.portrait(id, 100)
-	portrait.demo_attack = true
-	portrait.modulate = Color(0.04, 0.07, 0.09, 0.0)
-	add_child(UI.place(portrait, 144, 114, 100, 100))
-	var title := UI.label(String(md["name"]), 14, col.lightened(0.3))
-	title.modulate.a = 0.0
-	add_child(UI.place(title, 254, 118, 242, 20))
-	var tag := "%s   %s" % [String(md["rarity"]).to_upper(), "NEW SPECIES" if bool(find.get("new", false)) else "WELCOME BACK"]
-	add_child(UI.place(UI.label(tag, 7, Game.rarity_color(String(md["rarity"]))), 254, 140, 242, 10))
-	add_child(UI.place(UI.wrap_label(String(md["desc"]), 240, 7, UI.DIM), 254, 156, 240, 30))
-	add_child(UI.place(UI.rich(Game.creature_summary(md), 7, UI.TEXT), 254, 194, 240, 10))
-	add_child(UI.place(UI.label("Give it a name and bring it along. New companions start at level 1.", 7, UI.DIM), 144, 218, 352, 10))
+	survey.hold_delivery = true
+	var layer := Control.new()
+	layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(UI.place(layer, 0, 0, 640, 360))
+	layer.add_child(UI.place(UI.rect(Color(0.024, 0.043, 0.067, 0.85)), 0, 0, 640, 360))
+	var p := UI.panel()
+	p.add_theme_stylebox_override("panel", UI.sb(Color("#14232d"), col.darkened(0.25)))
+	layer.add_child(UI.place(p, 80, 48, 480, 264))
+	layer.add_child(UI.place(UI.label(home.to_upper(), 8, col.lightened(0.32)), 96, 60, 448, 12))
+	var origin := "A local creature approached after %s." % String(stage["name"]) if not stage.is_empty() else "It followed you back to camp."
+	layer.add_child(UI.place(UI.label(origin, 8, UI.DIM), 96, 77, 448, 12))
+	UI.rule(layer, 96, 94, 448, Color(col, 0.48))
+
+	var encounter := CompanionReveal.new()
+	encounter.model = id
+	layer.add_child(UI.place(encounter, 96, 105, 180, 155))
+	var title := UI.label(String(md["name"]), 19, col.lightened(0.45))
+	layer.add_child(UI.place(title, 292, 106, 251, 26))
+	var detail := "%s  /  %s%s" % [Game.element_symbol(id), rarity.capitalize(), "  /  New species" if bool(find.get("new", false)) else ""]
+	layer.add_child(UI.place(UI.label(detail, 9, Game.rarity_color(rarity)), 293, 138, 250, 12))
+	var description := UI.wrap_label(String(md["desc"]), 252, 9, UI.TEXT)
+	layer.add_child(UI.place(description, 292, 161, 252, 52))
+	layer.add_child(UI.place(UI.rich(Game.creature_summary(md), 8, UI.DIM), 292, 212, 252, 16))
+	layer.add_child(UI.place(UI.label("Name your companion", 8, UI.DIM), 292, 230, 252, 10))
 	find_name = LineEdit.new()
 	find_name.text = Game.random_names(1)[0]
 	find_name.max_length = 16
 	find_name.select_all_on_focus = true
 	find_name.add_theme_font_size_override("font_size", 10)
-	add_child(UI.place(find_name, 144, 234, 352, 20))
+	layer.add_child(UI.place(find_name, 292, 242, 252, 20))
 	find_name.text_submitted.connect(func(_t): _keep_find())
 	find_name.call_deferred("grab_focus")
 	find_release = UI.button("Let it go", _release_find, 8)
 	find_release.tooltip_text = "Scavenge in %s to meet this creature again." % home
-	add_child(UI.place(find_release, 144, 266, 90, 20))
+	layer.add_child(UI.place(find_release, 96, 275, 100, 22))
 	find_keep = UI.primary(UI.button("BRING ALONG", _keep_find, 9), col)
-	add_child(UI.place(find_keep, 368, 266, 128, 20))
-	var reveal := create_tween().set_parallel(true)
-	reveal.tween_property(portrait, "modulate", Color.WHITE, 0.7).set_trans(Tween.TRANS_SINE)
-	reveal.tween_property(title, "modulate:a", 1.0, 0.5).set_delay(0.25)
+	layer.add_child(UI.place(find_keep, 410, 274, 134, 24))
+	title.modulate.a = 0.22
+	var reveal := create_tween()
+	reveal.tween_property(title, "modulate:a", 1.0, 0.45).set_delay(0.23).set_trans(Tween.TRANS_SINE)
 
 
 func _keep_find() -> void:
-	var n := find_name.text.strip_edges() if find_name != null else ""
-	Game.befriend(n if n != "" else Game.random_names(1)[0])
-	main.goto("hub")
+	if find_decided:
+		return
+	find_decided = true
+	var n := find_name.text.strip_edges()
+	_leave_find(Game.befriend(n if n != "" else Game.random_names(1)[0]))
 
 
 func _release_find() -> void:
+	if find_decided:
+		return
+	find_decided = true
 	Game.let_go()
-	main.goto("hub")
+	_leave_find({})
 
 
-## Two stages per ring per region: "A" sits inward and counter-clockwise, "B" outward and clockwise.
+func _leave_find(joined: Dictionary) -> void:
+	var delivery := survey.delivery if survey.delivery_age < SurveyMap.INSTALL_AT else ""
+	main.goto("hub", {"joined": joined, "core_delivery": delivery})
+
+
 func _node_pos(region_idx: int, ring: int, sub: int = 0) -> Vector2:
-	var r0: float = RINGS[ring - 1]
-	var r1: float = RINGS[ring]
-	var r := lerpf(r0, r1, 0.32 if sub == 0 else 0.72)
-	var a := -PI / 2.0 + region_idx * TAU / 8.0 + (-0.14 if sub == 0 else 0.14) * (64.0 / r) * 0.7
-	return CENTER + Vector2(cos(a), sin(a)) * r
+	return SurveyMap.stage_position(region_idx, ring, sub)
 
 
 func _open_stage(s: Dictionary) -> void:
 	main.goto("bench", {"stage": s})
-
-
-func _draw_survey() -> void:
-	for x in range(16, 361, 16):
-		survey.draw_line(Vector2(x, 80), Vector2(x, 328), Color(0.2, 0.5, 0.5, 0.045))
-	for y in range(80, 329, 16):
-		survey.draw_line(Vector2(16, y), Vector2(360, y), Color(0.2, 0.5, 0.5, 0.045))
-	survey.draw_arc(CENTER, 118, 0, TAU, 96, Color(0.35, 0.7, 0.8, 0.35), 2)
-	for i in 100:
-		var a := i * 2.39
-		var p := CENTER + Vector2.from_angle(a) * (26 + fmod(i * 17.6, 87))
-		survey.draw_line(p, p + Vector2(3, -2), Color(0.3, 0.5, 0.5, 0.09))
-	for i in 64:
-		var a := i * TAU / 64
-		var v := Vector2.from_angle(a)
-		survey.draw_line(CENTER + v * 117, CENTER + v * (120 if i % 8 == 0 else 118), UI.FAINT)
-	var scan := Time.get_ticks_msec() / 6000.0
-	survey.draw_line(CENTER, CENTER + Vector2.from_angle(scan) * 114, Color(0.4, 0.9, 0.8, 0.13))
-	var has_stage := {}
-	for s in Game.stages:
-		has_stage["%s%d" % [s["region"], int(s["ring"])]] = true
-	for i in Game.regions.size():
-		var reg: Dictionary = Game.regions[i]
-		var col := Game.type_color(reg["type"])
-		var a0 := -PI / 2.0 + (i - 0.5) * TAU / 8.0
-		var a1 := a0 + TAU / 8.0
-		for ring in range(1, 4):
-			var open: bool = has_stage.has("%s%d" % [reg["id"], ring])
-			var fill := Color(col, 0.025 if open else 0.07)
-			_annular_sector(RINGS[ring - 1], RINGS[ring], a0, a1, fill)
-		# While a region is in progress, the other directions are shaded; the active one is outlined.
-		var cur := Game.current_region()
-		if cur != "" and cur != String(reg["id"]):
-			_annular_sector(R_HUB, RINGS[3], a0, a1, Color(0.0, 0.02, 0.04, 0.55))
-		elif cur == String(reg["id"]):
-			for e in [a0, a1]:
-				var ev := Vector2(cos(e), sin(e))
-				survey.draw_line(CENTER + ev * R_HUB, CENTER + ev * RINGS[3], Color(col, 0.7), 1.5)
-			survey.draw_arc(CENTER, RINGS[3], a0, a1, 16, Color(col, 0.7), 1.5)
-		# Sector divider
-		var d := Vector2(cos(a0), sin(a0))
-		survey.draw_line(CENTER + d * R_HUB, CENTER + d * RINGS[3], Color(1, 1, 1, 0.08), 1.0)
-		# Locked stage dots
-		for ring in range(1, 4):
-			if not has_stage.has("%s%d" % [reg["id"], ring]):
-				var np := _node_pos(i, ring)
-				survey.draw_arc(np, 3.0, 0, TAU, 4, Color(col, 0.3))
-				survey.draw_line(np - Vector2(1, 0), np + Vector2(1, 0), Color(col, 0.3))
-		# Region label
-		var am := (a0 + a1) / 2.0
-		var lp := CENTER + Vector2(cos(am), sin(am)) * (RINGS[3] + 9.0)
-		survey.draw_string(font, lp + Vector2(-40, 3), Game.type_name(reg["type"]).to_upper(), HORIZONTAL_ALIGNMENT_CENTER, 80, 7, col)
-	var next := Game.recommended_stage()
-	if not next.is_empty() and not bool(next.get("finale", false)):
-		var pos := _node_pos(Game.region_index(String(next["region"])), int(next["ring"]), 1 if String(next["id"]).ends_with("b") else 0)
-		var pulse := 0.4 + 0.2 * sin(Time.get_ticks_msec() / 450.0)
-		survey.draw_arc(pos, 10, 0, TAU, 24, Color(UI.ACCENT, pulse), 1)
-	for r in RINGS:
-		survey.draw_arc(CENTER, r, 0, TAU, 64, Color(1, 1, 1, 0.1), 1.0)
-	# Dotted survey routes radiate from the wreck.
-	for i in 8:
-		var dir := Vector2.from_angle(-PI / 2 + i * TAU / 8)
-		for d in range(28, 113, 5):
-			survey.draw_circle(CENTER + dir * d, 0.55, Color(0.5, 0.7, 0.7, 0.2))
-	# The survey ship sits at the center of the explored world.
-	survey.draw_circle(CENTER, 22, Color(0.02, 0.06, 0.09, 0.75))
-	survey.draw_arc(CENTER, 22, 0, TAU, 48, Color("#b5a077"), 1)
-	Visuals.sprite(survey, "props-v3.png", 5, Rect2(CENTER + Vector2(-21, -20), Vector2(42, 33)))
-	survey.draw_rect(Rect2(CENTER + Vector2(-26, 15), Vector2(52, 10)), Color("#0b161f"))
-	survey.draw_string(font, CENTER + Vector2(-26, 22), "BEACON %d/8" % Game.cores(), HORIZONTAL_ALIGNMENT_CENTER, 52, 6, UI.WARN if Game.cores() >= 8 else UI.DIM)
-	for i in 8:
-		var t: String = Game.regions[i]["type"]
-		var v := Vector2.from_angle(-PI / 2.0 + i * TAU / 8.0)
-		survey.draw_circle(CENTER + v * 18.0, 2.0, Game.type_color(t) if Game.has_core(t) else Color("#2a3a40"))
-
-
-func _process(_delta: float) -> void:
-	if survey != null:
-		survey.queue_redraw()
-
-
-func _annular_sector(r0: float, r1: float, a0: float, a1: float, col: Color) -> void:
-	var pts := PackedVector2Array()
-	var steps := 8
-	for k in steps + 1:
-		var a := lerpf(a0, a1, float(k) / steps)
-		pts.append(CENTER + Vector2(cos(a), sin(a)) * r1)
-	for k in range(steps, -1, -1):
-		var a := lerpf(a0, a1, float(k) / steps)
-		pts.append(CENTER + Vector2(cos(a), sin(a)) * r0)
-	survey.draw_colored_polygon(pts, col)

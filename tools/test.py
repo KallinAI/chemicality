@@ -42,6 +42,8 @@ LIMITS = {"unit": 180, "creatures": 180, "balance": 900, "campaign": 1200, "ui":
 # so a parse error there still fails "unit"; the "ui" suite checks behavior in a real window.
 RULES = [
     ("scripts/battle/map_view.gd", ["ui"]),
+    ("scripts/battle/battlefield_trail.gd", ["ui"]),
+    ("scripts/battle/reactor_view.gd", ["ui"]),
     ("scripts/battle/", ["unit", "creatures"]),
     ("scripts/game.gd", ["unit"]),
     ("scripts/evolution.gd", ["unit", "creatures", "ui"]),
@@ -51,6 +53,8 @@ RULES = [
     ("scripts/dev/replay.gd", ["unit"]),
     ("scripts/dev/playtest.gd", ["ui"]),
     ("scripts/screens/", ["unit", "ui"]),
+    ("scripts/presentation/", ["ui"]),
+    ("scripts/scavenge/", ["unit", "ui"]),
     ("scripts/ui.gd", ["unit", "ui"]),
     ("scripts/art.gd", ["ui"]),
     ("scripts/creature_animation.gd", ["unit", "creatures", "ui"]),

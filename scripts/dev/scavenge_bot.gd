@@ -4,6 +4,8 @@ extends RefCounted
 ## than a mouse would, strafes while it fights, steps back from wind-ups, picks up what's around,
 ## then heads for the beacon.
 
+const Sim = preload("res://scripts/scavenge/sim.gd")
+
 const TURN_RATE := 6.0
 const REACTION := 0.3
 const AIM_ERROR := 0.05
@@ -42,12 +44,15 @@ func think(dt: float) -> Dictionary:
 		var turn := _turn_toward(aim, dt)
 		var off := absf(angle_difference(sim.yaw + turn, to.angle()))
 		var on_target := absf(to.cross(Vector2.from_angle(sim.yaw + turn))) < float(target["radius"]) + 0.1 and off < 0.5
+		var target_pitch := atan2(Sim.hit_height(target) * 0.58 - Sim.EYE_HEIGHT, to.length())
+		var lift := clampf(target_pitch - sim.pitch, -TURN_RATE * dt, TURN_RATE * dt)
+		on_target = on_target and absf(target_pitch - (sim.pitch + lift)) < 0.10
 		var move := Vector2(_strafe * 0.7, 0)
 		if _calming():
 			move = Vector2.ZERO
 		if target["windup"] > 0.0 or to.length() < float(target["reach"]) + 0.9:
 			move.y = -1.0
-		return {"move": move, "turn": turn, "fire": on_target}
+		return {"move": move, "turn": turn, "lift": lift, "fire": on_target}
 	var goal := _goal()
 	if _calming():
 		return {"move": Vector2.ZERO, "turn": 0.0, "fire": false}
@@ -59,9 +64,7 @@ func think(dt: float) -> Dictionary:
 
 func step(dt: float) -> void:
 	var input := think(dt)
-	if input["fire"]:
-		sim.shoot()
-	sim.step(dt, input["move"], input["turn"])
+	sim.step(dt, input["move"], input["turn"], input.get("lift", 0.0), input["fire"])
 
 
 ## Standing beside a wild creature that isn't calm yet: hold still and let it settle.

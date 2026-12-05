@@ -21,7 +21,19 @@ CHUNK_SIZE = 16 * 1024 * 1024
 def export_preset():
     # JSON is loaded through FileAccess; PNGs through dynamic atlas names. Both
     # need explicit inclusion. Historical art/review videos never enter the game.
-    artwork = {"title-creatures-v1.png", "biomes-v3.png", "props-v3.png"}
+    artwork = {
+        "title-creatures-v1.png", "biomes-v3.png", "props-v3.png",
+        "expedition/elemental-cores-v1.png", "expedition/reactor-v1.png", "expedition/survey-ship-v1.png",
+        "scavenge/arc-pistol-v2.png", "scavenge/night-sky-v1.png",
+        "scavenge/crawler-v1.png", "scavenge/skitter-v1.png",
+        "scavenge/brute-v1.png", "scavenge/titan-v1.png",
+        "scavenge/canyon-geology-1-v1.png", "scavenge/canyon-geology-2-v1.png",
+        "scavenge/canyon-ridges-1-v1.png", "scavenge/canyon-ridges-2-v1.png",
+        "scavenge/mineral-growth-1-v1.png", "scavenge/mineral-growth-2-v1.png",
+        "scavenge/survey-equipment-v1.png", "scavenge/canyon.gdshader", "scavenge/ground-light.gdshader",
+    }
+    artwork.update(path.relative_to(ROOT / "assets/art").as_posix()
+                   for path in (ROOT / "assets/art/expedition").glob("trail-*-v1.png"))
     for path in sorted((ROOT / "data/creatures").glob("*.json")):
         if path.name.startswith("_"):
             continue
