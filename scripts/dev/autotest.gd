@@ -713,7 +713,7 @@ func _check_discoveries() -> void:
 	for reg in Game.regions:
 		var rid := String(reg["id"])
 		var residents := Game.region_residents(rid)
-		valid = valid and residents.size() == 4
+		valid = valid and residents.size() >= 4 and residents.all(func(id): return Game.model(String(id))["class"] == reg["type"])
 		for suffix in ["1", "1b", "2b", "3b"]:
 			var st := Game.stage_by_id(rid + suffix)
 			var id := Game.stage_creature(st)

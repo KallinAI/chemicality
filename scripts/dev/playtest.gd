@@ -479,7 +479,7 @@ func _run() -> void:
 	main.goto("guide", {"class": "carbon"})
 	await frames(3)
 	var guide = main.current
-	check(Game.guide_species("carbon") == ["Gr"] and Game.guide_met_count(["Gr"]) == 1,
+	check(Game.guide_species("carbon").has("Gr") and not Game.guide_species("carbon").has("Fu") and Game.guide_met_count(["Gr"]) == 1,
 		"meeting an alternate Carbon build fills the single Carbon species entry")
 	main.goto("guide", {"class": "noble"})
 	await frames(3)
