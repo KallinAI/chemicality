@@ -69,6 +69,13 @@ var cells_label: Label
 var hp_label: Label
 var displayed_hp := -1.0
 var objective: Label
+var uplink_bar: Control
+var uplink_pct: Label
+var uplink_value := -1
+var uplink_paused := false
+var exposure_gauge: Control
+var exposure_status: Label
+var exposure_level := -1
 var beacon_label: Label
 var vitals_bar: Control
 var keys := {}
@@ -82,9 +89,12 @@ var sway := 0.0
 var vent := 0.0
 var warnings := {}
 var dash_queued := false
+var dash_pulse_until := -1.0
 ## Ground markings for region hazards (bursting bodies, puddles) by id, and the extraction zone.
 var hazard_marks := {}
 var hold_ring: MeshInstance3D
+var arc_bolt: MeshInstance3D
+var arc_until := 0.0
 var flash := 0.0
 var recoil := 0.0
 var shot_at := Vector3.ZERO
@@ -258,8 +268,11 @@ func _warm_web_combat() -> void:
 	var kinds := ["crawler", "skitter", "brute", "titan"]
 	for i in kinds.size():
 		var kind: String = kinds[i]
-		warmup.add_child(CreatureView.new({"kind": kind, "radius": Game.scavenge["kinds"][kind]["radius"],
-			"pos": Vector2(-2.4 + i * 1.55, 0.0)}))
+		var actor := CreatureView.new({"kind": kind, "radius": Game.scavenge["kinds"][kind]["radius"],
+			"pos": Vector2(-2.4 + i * 1.55, 0.0)})
+		warmup.add_child(actor)
+		if i == 0:
+			actor.flash_shield(actor.global_position + Vector3.UP * 0.4, 0.0)
 	warmup.add_child(SpitView.new({"id": 0, "kind": "crawler", "pos": Vector2(-0.6, 1.5), "vel": Vector2.RIGHT}))
 	warmup.add_child(_spark_burst(Vector3(0.6, 0.7, 1.5), SHOT_COLOR, 3, 0.06, 1.0))
 	warmup.add_child(_charge_lane())
@@ -396,6 +409,47 @@ func _spark_burst(at: Vector3, col: Color, amount: int, size: float, speed: floa
 	return p
 
 
+## One depth-tested ribbon for the whole jump. Build it on impact and keep
+## the mesh for the next shot. The bright core shares the outer strip's draw.
+func _chain_arc(start: Vector3, end: Vector3) -> void:
+	if start.distance_squared_to(end) < 0.0001:
+		return
+	if arc_bolt == null:
+		arc_bolt = MeshInstance3D.new()
+		arc_bolt.mesh = ImmediateMesh.new()
+		var material := _unshaded(Color.WHITE)
+		material.vertex_color_use_as_albedo = true
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		arc_bolt.material_override = material
+		arc_bolt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world.add_child(arc_bolt)
+	var mesh := arc_bolt.mesh as ImmediateMesh
+	mesh.clear_surfaces()
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	var axis := start.direction_to(end)
+	var side := axis.cross(camera.global_position - start).normalized()
+	if side.is_zero_approx():
+		side = camera.global_basis.x
+	var points := PackedVector3Array()
+	var amplitude := minf(0.13, start.distance_to(end) * 0.07)
+	for i in 9:
+		var u := i / 8.0
+		var kink := sin(u * PI) * sin(i * 7.92 + sim.time * 17.0) * amplitude
+		points.append(start.lerp(end,u) + side*kink)
+	# Run out along one half of the bolt, then back along the other half.
+	for half in 2:
+		for j in points.size():
+			var i := j if half == 0 else points.size()-1-j
+			var edge := side * (0.027 if half == 0 else -0.027)
+			mesh.surface_set_color(Color("#58a7ed"))
+			mesh.surface_add_vertex(points[i] + edge)
+			mesh.surface_set_color(Color("#e1ffff"))
+			mesh.surface_add_vertex(points[i])
+	mesh.surface_end()
+	arc_bolt.visible = true
+	arc_until = sim.time + 0.13
+
+
 # --- HUD ----------------------------------------------------------------------
 
 func _build_hud() -> void:
@@ -414,6 +468,13 @@ func _build_hud() -> void:
 	hud.add_child(UI.place(UI.label(String(Game.region(region).get("name", "Wilds")).to_upper(), 7, region_col.lightened(0.25)), 20, 11, 210, 10))
 	objective = UI.label("", 9, UI.TEXT)
 	hud.add_child(UI.place(objective, 20, 24, 300, 16))
+	uplink_bar = Control.new()
+	uplink_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	uplink_bar.draw.connect(_draw_uplink)
+	hud.add_child(UI.place(uplink_bar, 20, 38, 296, 4))
+	uplink_pct = UI.label("", 9, UI.CHARGE)
+	uplink_pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hud.add_child(UI.place(uplink_pct, 236, 22, 80, 14))
 	_hud_panel(Rect2(522, 8, 108, 110), UI.ACCENT)
 	beacon_label = UI.label("", 8, UI.TEXT)
 	beacon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -428,6 +489,17 @@ func _build_hud() -> void:
 	hp_label = UI.label("", 10, UI.TEXT)
 	hp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hud.add_child(UI.place(hp_label, 72, 317, 54, 12))
+
+	if sim.rule_is("irradiated"):
+		_hud_panel(Rect2(140, 314, 106, 36), UI.WARN)
+		hud.add_child(UI.place(UI.label("EXPOSURE", 7, UI.DIM), 149, 317, 47, 12))
+		exposure_status = UI.label("", 7, UI.TEXT)
+		exposure_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		hud.add_child(UI.place(exposure_status, 194, 317, 43, 12))
+		exposure_gauge = Control.new()
+		exposure_gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		exposure_gauge.draw.connect(_draw_exposure)
+		hud.add_child(UI.place(exposure_gauge, 149, 333, 88, 7))
 
 	_hud_panel(Rect2(526, 314, 104, 36), UI.CHARGE)
 	hud.add_child(UI.place(UI.label("CELLS", 7, UI.DIM), 536, 319, 50, 12))
@@ -473,9 +545,9 @@ func _draw_effects() -> void:
 		var ready := 1.0 - sim.dash_ready / float(sim.cfg["player"]["dash"]["cooldown"])
 		effects_layer.draw_rect(Rect2(c + Vector2(-9, 12), Vector2(18, 2)), Color(0, 0, 0, 0.55))
 		effects_layer.draw_rect(Rect2(c + Vector2(-9, 12), Vector2(18 * ready, 2)), Color(UI.TEXT, 0.8))
-	if sim.extract_progress > 0.0:
-		var t: float = sim.extract_progress / float(Game.scavenge["extract_seconds"])
-		effects_layer.draw_arc(c, 22.0, -PI / 2.0, -PI / 2.0 + TAU * t, 40, UI.CHARGE, 3.0)
+	elif sim.time < dash_pulse_until:
+		var strength := clampf((dash_pulse_until - sim.time) / 0.24, 0.0, 1.0)
+		effects_layer.draw_rect(Rect2(c + Vector2(-9, 12), Vector2(18, 2)), Color(SHOT_COLOR, strength))
 	var calm: float = sim.calm_progress()
 	if calm > 0.0 and not sim.wild["calmed"]:
 		var rc := Game.rarity_color(String(Game.model(String(sim.wild["model"]))["rarity"]))
@@ -604,6 +676,23 @@ func _draw_minimap() -> void:
 	minimap.draw_rect(Rect2(0, 0, 84, 84), UI.BORDER, false, 1.0)
 
 
+func _draw_uplink() -> void:
+	var ink := UI.WARN if uplink_paused else UI.CHARGE
+	var width := uplink_bar.size.x
+	uplink_bar.draw_rect(Rect2(0, 0, width, 4), UI.BORDER)
+	uplink_bar.draw_rect(Rect2(0, 0, width * uplink_value / 100.0, 4), ink)
+	for wave: Dictionary in sim.cfg["extraction"]["waves"]:
+		var x := roundf(width * float(wave["at"]) / float(sim.cfg["extract_seconds"]))
+		if x > 0:
+			uplink_bar.draw_rect(Rect2(x - 1, 0, 2, 4), Color("#101b22"))
+
+
+func _draw_exposure() -> void:
+	var color := UI.BAD if exposure_level == 10 else UI.WARN
+	for i in 10:
+		exposure_gauge.draw_rect(Rect2(i * 9, 0, 7, 7), color if i < exposure_level else UI.BORDER)
+
+
 func _update_hud() -> void:
 	if displayed_hp != sim.hp:
 		if (displayed_hp < 30) != (sim.hp < 30) or displayed_hp < 0.0:
@@ -613,21 +702,41 @@ func _update_hud() -> void:
 		vitals_bar.queue_redraw()
 	UI.set_text(cells_label, "%d" % sim.cells)
 	var dist: float = sim.pos.distance_to(sim.exit_pos())
+	var rel := angle_difference(sim.yaw, (sim.exit_pos() - sim.pos).angle())
+	var arrow := "ahead" if absf(rel) < 0.4 else ("behind" if absf(rel) > 2.6 else ("right" if rel > 0.0 else "left"))
+	UI.set_text(beacon_label, "%dm %s" % [roundi(dist), arrow])
+	if exposure_gauge != null:
+		var level := mini(10, floori(sim.radiation() * 10.0))
+		if level != exposure_level:
+			exposure_level = level
+			UI.set_text(exposure_status, "DAMAGE" if level == 10 else ("MOVE" if level > 0 else "CLEAR"))
+			exposure_status.add_theme_color_override("font_color", UI.BAD if level == 10 else (UI.WARN if level > 0 else UI.TEXT))
+			exposure_gauge.queue_redraw()
+	uplink_bar.visible = sim.extracting
+	uplink_pct.visible = sim.extracting
 	if sim.extracting:
-		var pct := roundi(100.0 * sim.extract_progress / float(sim.cfg["extract_seconds"]))
-		UI.set_text(beacon_label, "UPLINK %d%%" % pct)
-		UI.set_text(objective, "Hold the area around the beacon" if sim.in_extraction_zone() else "Uplink paused: get back to the beacon!")
-	elif sim.radiation() > 0.4:
-		UI.set_text(objective, "Radiation building: keep moving!")
+		var pct := floori(100.0 * sim.extract_progress / float(sim.cfg["extract_seconds"]))
+		var outside := not sim.in_extraction_zone()
+		if pct != uplink_value or outside != uplink_paused:
+			if hold_ring != null and outside != uplink_paused:
+				var perimeter := hold_ring.mesh.material as ShaderMaterial
+				perimeter.set_shader_parameter("tint", Color(UI.WARN if outside else SHOT_COLOR, 0.85))
+			uplink_value = pct
+			uplink_paused = outside
+			var ink := UI.WARN if outside else UI.CHARGE
+			objective.add_theme_color_override("font_color", ink)
+			uplink_pct.add_theme_color_override("font_color", ink)
+			UI.set_text(uplink_pct, "%d%% held" % pct if outside else "%d%%" % pct)
+			uplink_bar.queue_redraw()
+		var waves: Array = sim.cfg["extraction"]["waves"]
+		var action := "RETURN TO BEACON" if outside else "UPLINK"
+		UI.set_text(objective, "%s  ·  Wave %d/%d" % [action, sim.waves_sent, waves.size()] if not waves.is_empty() else action)
 	else:
-		var rel := angle_difference(sim.yaw, (sim.exit_pos() - sim.pos).angle())
-		var arrow := "ahead" if absf(rel) < 0.4 else ("behind" if absf(rel) > 2.6 else ("right" if rel > 0.0 else "left"))
 		var goal := "Reach the extraction beacon"
 		if not sim.wild.is_empty() and sim.wild["calmed"]:
 			goal = "%s is following you" % _wild_name()
 		elif not sim.wild.is_empty() and sim.wild["seen"]:
 			goal = "Stand beside %s to calm it" % _wild_name()
-		UI.set_text(beacon_label, "%dm %s" % [roundi(dist), arrow])
 		UI.set_text(objective, goal)
 
 
@@ -701,10 +810,11 @@ func _play(dt: float) -> void:
 	var move := Vector2(float(_down(KEY_D)) - float(_down(KEY_A)), float(_down(KEY_W)) - float(_down(KEY_S)))
 	var turn := (float(_down(KEY_RIGHT)) - float(_down(KEY_LEFT)) + float(_down(KEY_E)) - float(_down(KEY_Q))) * float(Game.scavenge["player"]["turn_speed"]) * dt
 	var lift := (float(_down(KEY_UP)) - float(_down(KEY_DOWN))) * dt * 1.65
-	if dash_queued:
-		dash_queued = false
-		sim.dash(move)
-	sim.step(dt, move, turn, lift, _down(KEY_MOUSE_FIRE))
+	var recharging := sim.dash_ready > 0.0
+	sim.step(dt, move, turn, lift, _down(KEY_MOUSE_FIRE), dash_queued)
+	dash_queued = false
+	if recharging and sim.dash_ready <= 0.0:
+		dash_pulse_until = sim.time + 0.24
 	camera.fov = lerpf(camera.fov, BASE_FOV + (DASH_FOV if sim.dash_time > 0.0 else 0.0), minf(1.0, dt * 18.0))
 	_walk_feedback(dt)
 	for ev in sim.events:
@@ -751,6 +861,8 @@ func _react(ev: Dictionary) -> void:
 		"hit":
 			marker_crit = bool(ev.get("crit", false))
 			marker_shield = bool(ev.get("shielded", false))
+			if marker_shield and sprites.has(ev["id"]):
+				sprites[ev["id"]].flash_shield(ev["at"], sim.time)
 			sfx.play("crit" if marker_crit else "hit", 0.8)
 			marker = 0.18 if marker_crit else 0.12
 			marker_kill = false
@@ -816,11 +928,11 @@ func _react(ev: Dictionary) -> void:
 			sfx.play("spawn")
 			_say("Something heard you...", UI.WARN)
 		"dash":
-			sfx.play("vent", 0.5)
+			sfx.play("dash", 0.65)
 		"dodged":
 			sfx.play("empty", 0.7)
 		"fuse":
-			var mark := Terrain.ground_light(ev["at"], float(ev["radius"]), Color(DANGER, 0.5), true, sim.level)
+			var mark := Terrain.ground_light(ev["at"], float(ev["radius"]), Color(DANGER, 0.90), true, sim.level)
 			world.add_child(mark)
 			hazard_marks["fuse%d" % ev["id"]] = mark
 			sfx.play("windup_crawler", 0.7)
@@ -837,21 +949,18 @@ func _react(ev: Dictionary) -> void:
 		"puddle_gone":
 			_drop_mark("pool%d" % ev["id"])
 		"arc":
-			_burst(sim.level.on_floor(ev["to"], 0.6), SHOT_COLOR, 7, 0.04, 1.6)
+			_chain_arc(ev["from"], ev["to"])
+			_burst(ev["to"], SHOT_COLOR, 7, 0.04, 1.6)
 		"shield_break":
 			sfx.play("crit", 0.7)
 			_burst(sim.level.on_floor(ev["at"], 0.7), Color("#8fd3ff"), 12, 0.05, 2.2)
 		"extract_start":
 			sfx.play("extract", 0.7)
+			beacon_ring.hide()
 			hold_ring = Terrain.ground_light(sim.exit_pos(), float(sim.cfg["extraction"]["hold_radius"]), Color(SHOT_COLOR, 0.75), true, sim.level)
 			world.add_child(hold_ring)
-			_say("Uplink started! Hold the area around the beacon.", UI.CHARGE)
-		"extract_paused":
-			_say("Uplink paused: get back inside the ring!", UI.WARN)
 		"wave":
 			sfx.play("spawn")
-			if int(ev["index"]) > 0:
-				_say("Wave %d of %d incoming!" % [int(ev["index"]) + 1, int(ev["count"])], UI.BAD)
 		"wild_seen":
 			startled_until = sim.time + 0.32
 			sfx.play("greeting", 0.85)
@@ -937,6 +1046,13 @@ func _down(code: int) -> bool:
 
 
 func _sync_world(dt: float) -> void:
+	if arc_bolt != null and arc_bolt.visible and sim.time >= arc_until:
+		arc_bolt.visible = false
+	for fuse: Dictionary in sim.fuses:
+		var mark: MeshInstance3D = hazard_marks.get("fuse%d" % fuse["id"])
+		if mark != null:
+			var material := mark.mesh.material as ShaderMaterial
+			material.set_shader_parameter("fuse_remaining", clampf(float(fuse["fuse"]) / float(sim.rule["fuse"]), 0.0, 1.0))
 	camera.position = sim.eye_position()
 	camera.look_at(camera.position + sim.sight_direction())
 	var alive := {}
@@ -1040,6 +1156,7 @@ func _panel(title: String, color: Color) -> Control:
 	if overlay != null:
 		overlay.queue_free()
 	keys.clear()
+	dash_queued = false
 	locked = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	overlay = Control.new()
@@ -1063,9 +1180,9 @@ func _intro() -> void:
 		var next_region := String(choices[(at + 1) % choices.size()])
 		box.add_child(UI.place(UI.button("<", func(): main.goto("scavenge", {"region": prev_region}), 8), 400, 127, 30, 16))
 		box.add_child(UI.place(UI.button(">", func(): main.goto("scavenge", {"region": next_region}), 8), 438, 127, 30, 16))
-	box.add_child(UI.place(UI.wrap_label("Gather cells from crates and fallen hostiles. Hold the beacon through its uplink to keep them all; fall or turn back and keep a quarter.", 296, 8, UI.DIM), 172, 144, 296, 32))
+	box.add_child(UI.place(UI.wrap_label("Gather cells from crates and hostiles. Defend the beacon to keep them all. Fall or turn back and keep a quarter.", 296, 8, UI.DIM), 172, 144, 296, 32))
 	if not sim.rule.is_empty():
-		box.add_child(UI.place(UI.wrap_label("%s:  %s" % [String(sim.rule["name"]).to_upper(), String(sim.rule["tip"])], 296, 7, UI.WARN), 172, 176, 296, 18))
+		box.add_child(UI.place(UI.wrap_label("%s   ·   %s" % [String(sim.rule["name"]).to_upper(), String(sim.rule["tip"])], 296, 7, UI.WARN), 172, 176, 296, 18))
 	box.add_child(UI.place(UI.wrap_label("WASD move  /  Mouse aim  /  Click fire  /  Space dash  /  Esc pause", 296, 7, UI.DIM), 172, 198, 296, 12))
 	_look_control(box, 215)
 	box.add_child(UI.place(UI.button("Back", _leave, 9), 172, 242, 100, 22))

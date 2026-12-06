@@ -22,6 +22,8 @@ func _ready() -> void:
 	streams["shot"] = _clip(0.2, _zap)
 	streams["crit"] = _clip(0.16, func(t, d): return (sin(TAU * 1760.0 * t) * 0.35 + sin(TAU * 2640.0 * t) * 0.2 + _noise() * 0.25 * _env(t, 0.03, 0.001, 2.0)) * _env(t, d, 0.001, 1.8))
 	streams["overheat"] = _clip(0.45, func(t, d): return (_sq(t, lerpf(420.0, 90.0, t / d)) * 0.25 + _noise() * 0.2) * _env(t, d, 0.005, 1.2))
+	streams["dash"] = _clip(0.16, func(t, d):
+		return (sin(TAU * (270.0 - 710.0 * t) * t) * 0.42 + _noise() * 0.29) * _env(t, d, 0.008, 1.8))
 	streams["vent"] = _clip(0.4, func(t, d): return (_noise() * 0.25 + sin(TAU * 880.0 * t) * 0.15 * (1.0 - t / d)) * _env(t, d, 0.04, 1.5))
 	streams["slam"] = _clip(0.55, func(t, d): return (sin(TAU * lerpf(95.0, 32.0, t / d) * t) * 0.9 + _noise() * 0.45 * _env(t, 0.15, 0.001, 2.0)) * _env(t, d, 0.002, 1.4))
 	streams["charge"] = _clip(0.5, func(t, d): return (_sq(t, 62.0 + sin(TAU * 11.0 * t) * 14.0) * 0.28 + _noise() * 0.18) * _env(t, d, 0.08, 0.9))
