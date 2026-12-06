@@ -29,7 +29,7 @@ def export_preset():
         "scavenge/canyon-geology-1-v1.png", "scavenge/canyon-geology-2-v1.png",
         "scavenge/canyon-ridges-1-v1.png", "scavenge/canyon-ridges-2-v1.png",
         "scavenge/survey-equipment-v1.png", "scavenge/canyon.gdshader", "scavenge/ground-light.gdshader", "scavenge/charge-lane.gdshader",
-        "scavenge/carapace.gdshader", "scavenge/armor-wear-v1.png", "scavenge/crawler-v2.glb",
+        "scavenge/carapace.gdshader", "scavenge/crawler-v2.glb",
         "scavenge/skitter-v3.glb", "scavenge/brute-v3.glb", "scavenge/titan-v3.glb",
     }
     artwork.update(path.relative_to(ROOT / "assets/art").as_posix()

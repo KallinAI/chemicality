@@ -252,10 +252,7 @@ func _slide(from: Vector2, delta: Vector2, radius: float) -> Vector2:
 
 
 func _blocked(p: Vector2, radius: float) -> bool:
-	for corner in [Vector2(-radius, -radius), Vector2(radius, -radius), Vector2(-radius, radius), Vector2(radius, radius)]:
-		if not level.is_open(level.cell_at(p + corner)):
-			return true
-	return false
+	return not level.footprint_open(p, radius)
 
 
 ## Heat bleeds off once the weapon has rested a moment; an overheated weapon vents faster but stays
@@ -403,10 +400,8 @@ func _hurt(amount: float, from: Vector2) -> void:
 
 
 func _update_enemies(dt: float) -> void:
-	var here: Vector2i = level.cell_at(pos)
-	if here != _flow_from:
-		_flow = level.distances(here)
-		_flow_from = here
+	var here := level.cell_at(pos)
+	var player_radius := float(cfg["player"]["radius"])
 	for e in enemies.duplicate():
 		if state != "playing":
 			return
@@ -416,7 +411,8 @@ func _update_enemies(dt: float) -> void:
 		e["rush_time"] = maxf(0.0, e["rush_time"] - dt)
 		e["rush_ready"] = maxf(0.0, e["rush_ready"] - dt)
 		e["charge_ready"] = maxf(0.0, e["charge_ready"] - dt)
-		var to: Vector2 = pos - e["pos"]
+		var at: Vector2 = e["pos"]
+		var to := pos - at
 		var dist := to.length()
 		if not e["awake"]:
 			var wake := float(cfg.get("guardian_wake", 8.0)) if e["guardian"] else float(cfg["sight"])
@@ -429,7 +425,7 @@ func _update_enemies(dt: float) -> void:
 		if e["charge_state"] != "":
 			_charging(e, dt)
 			continue
-		var reach: float = e["reach"] + float(cfg["player"]["radius"])
+		var reach: float = e["reach"] + player_radius
 		var slam: Dictionary = e["slam"]
 		# A blow lands after its wind-up only if the survivor is still in reach.
 		if e["windup"] > 0.0:
@@ -443,28 +439,31 @@ func _update_enemies(dt: float) -> void:
 					# A slam shakes the whole area around the creature: only getting clear avoids it.
 					e["slamming"] = false
 					events.append({"type": "slam", "id": e["id"], "at": e["pos"], "radius": float(slam["radius"])})
-					if dist <= float(slam["radius"]) + float(cfg["player"]["radius"]) and level.line_of_sight(e["pos"], pos):
+					if dist <= float(slam["radius"]) + player_radius and level.line_of_sight(at, pos):
 						_hurt(float(slam["damage"]) * damage_mult, e["pos"])
 				elif dist <= reach + 0.25 and level.line_of_sight(e["pos"], pos):
 					_hurt(e["damage"], e["pos"])
 				else:
 					events.append({"type": "whiff", "id": e["id"]})
 			continue
-		if not slam.is_empty() and dist <= float(slam["radius"]) * 0.8 and level.line_of_sight(e["pos"], pos):
+		var sees := level.line_of_sight(at, pos)
+		if not slam.is_empty() and dist <= float(slam["radius"]) * 0.8 and sees:
 			if e["cooldown"] <= 0.0:
 				e["windup"] = float(slam["windup"])
 				e["slamming"] = true
 				events.append({"type": "slam_windup", "id": e["id"]})
 				continue
-		elif dist <= reach and level.line_of_sight(e["pos"], pos):
+		elif dist <= reach and sees:
 			if e["cooldown"] <= 0.0:
 				e["windup"] = float(cfg.get("windup", 0.3))
 				events.append({"type": "windup", "id": e["id"], "kind": e["kind"]})
 			continue
-		var sees: bool = level.line_of_sight(e["pos"], pos)
-		var clear := sees and _clear_path(e["pos"], pos, e["radius"] * 0.8)
+		var enemy_radius: float = e["radius"]
+		var radius := enemy_radius * 0.8
 		var charge: Dictionary = e["charge"]
-		if not charge.is_empty() and clear and e["charge_ready"] <= 0.0 and dist >= float(charge["range"][0]) and dist <= float(charge["range"][1]):
+		var can_charge: bool = sees and not charge.is_empty() and e["charge_ready"] <= 0.0 \
+			and dist >= float(charge["range"][0]) and dist <= float(charge["range"][1])
+		if can_charge and _clear_path(at, pos, radius):
 			e["charge_state"] = "aim"
 			e["charge_time"] = float(charge["windup"])
 			e["charge_dir"] = to / dist
@@ -491,26 +490,26 @@ func _update_enemies(dt: float) -> void:
 					continue
 		# Straight at the survivor only when the whole body fits along the way; otherwise round the
 		# corners along the flow field, so wide creatures don't wedge themselves in a doorway.
-		var radius := float(e["radius"]) * 0.8
-		var goal: Vector2 = pos if clear else _downhill(e["pos"])
-		if not clear and not _clear_path(e["pos"], goal, radius):
-			goal = level.center_of(level.cell_at(e["pos"]))
-		var dir: Vector2 = (goal - e["pos"]).normalized()
+		# A ranged enemy holding position above does not need a movement sweep.
+		var clear: bool = sees and not can_charge and _clear_path(at, pos, radius)
+		var goal := pos if clear else _downhill(at, here)
+		if not clear and not _clear_path(at, goal, radius):
+			goal = level.center_of(level.cell_at(at))
+		var dir := (goal - at).normalized()
 		# Flankers come in at an angle, closing straight only at the last moment.
 		if clear and e["flank"] != 0.0 and dist > 2.0:
 			dir = dir.rotated(e["flank"] * clampf((dist - 2.0) / 5.0, 0.0, 1.0))
 		# Keep a little space from other creatures so packs spread out.
 		for o in enemies:
-			if o != e:
-				var away: Vector2 = e["pos"] - o["pos"]
-				var gap := away.length()
-				if gap > 0.001 and gap < e["radius"] + o["radius"]:
-					dir += away / gap * 0.6
+			var away: Vector2 = at - o["pos"]
+			var gap := away.length_squared()
+			var spacing: float = enemy_radius + o["radius"]
+			if gap > 0.000001 and gap < spacing * spacing:
+				dir += away / sqrt(gap) * 0.6
 		var advance := dir.normalized()
 		var speed: float = e["speed"]
 		if e["rush_time"] > 0.0:
 			speed *= float(e["rush"]["speed_mult"])
-		var at: Vector2 = e["pos"]
 		var next := _slide(at, advance * speed * dt, radius)
 		if next.distance_to(at) < speed * dt * 0.32:
 			next = _slide(at, at.direction_to(goal) * speed * dt, radius)
@@ -601,7 +600,10 @@ func _splat(projectile: Dictionary, at: Vector2) -> void:
 
 
 ## The next cell center toward the survivor along the flow field.
-func _downhill(from: Vector2) -> Vector2:
+func _downhill(from: Vector2, here: Vector2i) -> Vector2:
+	if here != _flow_from:
+		_flow = level.distances(here)
+		_flow_from = here
 	var c: Vector2i = level.cell_at(from)
 	var best := c
 	var best_d: int = _flow[c.y * level.size + c.x] if level.is_open(c) else 1 << 30

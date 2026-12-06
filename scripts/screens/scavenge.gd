@@ -27,6 +27,8 @@ const RECOIL_TIME := 0.17
 const MOUSE_TURN := 0.0020
 const STEP_LENGTH := 1.30
 const DANGER := Color("#ff9b65")
+const MAX_SIM_STEP := 0.05
+const MAX_FRAME_TIME := 0.10
 ## The mouse button counts as a held key for firing.
 const KEY_MOUSE_FIRE := -1
 
@@ -42,6 +44,7 @@ var region_col := Color.WHITE
 var camera: Camera3D
 var world_view: SubViewport
 var world: Node3D
+var _rendering_world := true
 var sprites := {}
 var pickup_nodes := {}
 var spit_nodes := {}
@@ -50,12 +53,15 @@ var effects: Array = []
 var hud: Control
 var effects_layer: Control
 var minimap: Control
+var minimap_tiles: Control
+var minimap_cell := Vector2i(-1, -1)
 var gun: Control
 var overlay: Control
 var toast: Label
 var toast_time := 0.0
 var cells_label: Label
 var hp_label: Label
+var displayed_hp := -1.0
 var objective: Label
 var beacon_label: Label
 var vitals_bar: Control
@@ -78,6 +84,7 @@ var marker_crit := false
 var guardian_seen := false
 ## The wild creature's billboard and the 2D canvas it is painted on.
 var wild_sprite: Sprite3D
+var wild_view: SubViewport
 var wild_canvas: Node2D
 var wild_ring: MeshInstance3D
 var wild_glow: Color
@@ -89,6 +96,8 @@ var startled_until := 0.0
 var settled_at := -10.0
 var beacon_ring: MeshInstance3D
 var seen := PackedByteArray()
+static var _burst_mesh: BoxMesh
+static var _web_combat_warmed := false
 
 
 func _ready() -> void:
@@ -104,7 +113,10 @@ func _ready() -> void:
 	add_child(sfx)
 	_build_world(tid, seed_value)
 	_build_hud()
+	_sync_world(0.0)
 	_intro()
+	if OS.has_feature("web") and not _web_combat_warmed:
+		_warm_web_combat()
 
 
 # --- 3D world -----------------------------------------------------------------
@@ -173,6 +185,34 @@ func _unshaded(col: Color) -> StandardMaterial3D:
 	return m
 
 
+## WebGL links the shader variants at first draw. Draw the combat models and
+## effects once in a tiny private viewport while the briefing is up.
+func _warm_web_combat() -> void:
+	var warmup := SubViewport.new()
+	warmup.size = Vector2i(96, 64)
+	warmup.own_world_3d = true
+	warmup.render_target_update_mode = SubViewport.UPDATE_ONCE
+	add_child(warmup)
+	for child in world.get_children():
+		if child is DirectionalLight3D or child is WorldEnvironment:
+			warmup.add_child(child.duplicate())
+	var view := Camera3D.new()
+	view.position = Vector3(0.0, 1.20, 4.2)
+	warmup.add_child(view)
+	view.look_at(Vector3(0.0, 0.92, 0.0))
+	var kinds := ["crawler", "skitter", "brute", "titan"]
+	for i in kinds.size():
+		var kind: String = kinds[i]
+		warmup.add_child(CreatureView.new({"kind": kind, "radius": Game.scavenge["kinds"][kind]["radius"],
+			"pos": Vector2(-2.4 + i * 1.55, 0.0)}))
+	warmup.add_child(SpitView.new({"id": 0, "kind": "crawler", "pos": Vector2(-0.6, 1.5), "vel": Vector2.RIGHT}))
+	warmup.add_child(_spark_burst(Vector3(0.6, 0.7, 1.5), SHOT_COLOR, 3, 0.06, 1.0))
+	warmup.add_child(_charge_lane())
+	await RenderingServer.frame_post_draw
+	_web_combat_warmed = true
+	warmup.queue_free()
+
+
 func _enemy_sprite(e: Dictionary) -> void:
 	var view := CreatureView.new(e)
 	world.add_child(view)
@@ -229,18 +269,18 @@ func _beacon() -> void:
 
 ## Companions reuse their individual painted anatomy and respond to the encounter's states.
 func _wild_node() -> void:
-	var view := SubViewport.new()
-	view.size = Vector2i(144, 144)
-	view.transparent_bg = true
-	view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	view.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
-	add_child(view)
+	wild_view = SubViewport.new()
+	wild_view.size = Vector2i(144, 144)
+	wild_view.transparent_bg = true
+	wild_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	wild_view.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
+	add_child(wild_view)
 	wild_canvas = Node2D.new()
-	view.add_child(wild_canvas)
+	wild_view.add_child(wild_canvas)
 	var model := Game.model(String(sim.wild["model"]))
 	wild_canvas.draw.connect(_draw_wild.bind(model))
 	wild_sprite = Sprite3D.new()
-	wild_sprite.texture = view.get_texture()
+	wild_sprite.texture = wild_view.get_texture()
 	wild_sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 	wild_sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	wild_sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
@@ -299,6 +339,18 @@ func _wild_name() -> String:
 
 ## A quick burst of small bits, for kills and shots hitting rock.
 func _burst(at: Vector3, col: Color, amount: int, size: float, speed: float) -> void:
+	var particles := _spark_burst(at, col, amount, size, speed)
+	world.add_child(particles)
+	effects.append({"node": particles, "life": 0.6, "total": 0.6})
+
+
+func _spark_burst(at: Vector3, col: Color, amount: int, size: float, speed: float) -> CPUParticles3D:
+	if _burst_mesh == null:
+		_burst_mesh = BoxMesh.new()
+		_burst_mesh.size = Vector3.ONE
+		var material := _unshaded(Color.WHITE)
+		material.vertex_color_use_as_albedo = true
+		_burst_mesh.material = material
 	var p := CPUParticles3D.new()
 	p.one_shot = true
 	p.emitting = true
@@ -310,13 +362,12 @@ func _burst(at: Vector3, col: Color, amount: int, size: float, speed: float) -> 
 	p.initial_velocity_min = speed * 0.5
 	p.initial_velocity_max = speed
 	p.gravity = Vector3(0, -9.0, 0)
-	var mesh := BoxMesh.new()
-	mesh.size = Vector3(size, size, size)
-	mesh.material = _unshaded(col)
-	p.mesh = mesh
+	p.mesh = _burst_mesh
+	p.color = col
+	p.scale_amount_min = size
+	p.scale_amount_max = size
 	p.position = at
-	world.add_child(p)
-	effects.append({"node": p, "life": 0.6, "total": 0.6})
+	return p
 
 
 # --- HUD ----------------------------------------------------------------------
@@ -360,6 +411,10 @@ func _build_hud() -> void:
 	toast = UI.outlined(UI.label("", 9, UI.CHARGE), 2)
 	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud.add_child(UI.place(toast, 170, 204, 300, 14))
+	minimap_tiles = Control.new()
+	minimap_tiles.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	minimap_tiles.draw.connect(_draw_minimap_tiles)
+	hud.add_child(UI.place(minimap_tiles, 534, 28, 84, 84))
 	minimap = Control.new()
 	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	minimap.draw.connect(_draw_minimap)
@@ -491,14 +546,19 @@ func _draw_heat(col: Color) -> void:
 			gun.draw_rect(p, ink)
 
 
-func _draw_minimap() -> void:
+func _draw_minimap_tiles() -> void:
 	var lv = sim.level
 	var px: float = 84.0 / lv.size
-	minimap.draw_rect(Rect2(0, 0, 84, 84), Color(0, 0, 0, 0.55))
+	minimap_tiles.draw_rect(Rect2(0, 0, 84, 84), Color(0, 0, 0, 0.55))
 	for y in lv.size:
 		for x in lv.size:
 			if seen[y * lv.size + x] == 1:
-				minimap.draw_rect(Rect2(x * px, y * px, px, px), Color(region_col, 0.45))
+				minimap_tiles.draw_rect(Rect2(x * px, y * px, px, px), Color(region_col, 0.45))
+
+
+func _draw_minimap() -> void:
+	var lv = sim.level
+	var px: float = 84.0 / lv.size
 	var ex: Vector2 = sim.exit_pos() / lv.cell_size * px
 	minimap.draw_rect(Rect2(ex - Vector2(2.5, 2.5), Vector2(5, 5)), UI.ACCENT, false, 1.0)
 	if not sim.wild.is_empty() and (sim.wild["seen"] or sim.wild["calmed"]):
@@ -514,8 +574,12 @@ func _draw_minimap() -> void:
 
 
 func _update_hud() -> void:
-	UI.set_text(hp_label, "%d HP" % ceili(sim.hp))
-	hp_label.add_theme_color_override("font_color", UI.BAD if sim.hp < 30 else UI.TEXT)
+	if displayed_hp != sim.hp:
+		if (displayed_hp < 30) != (sim.hp < 30) or displayed_hp < 0.0:
+			hp_label.add_theme_color_override("font_color", UI.BAD if sim.hp < 30 else UI.TEXT)
+		displayed_hp = sim.hp
+		UI.set_text(hp_label, "%d HP" % ceili(sim.hp))
+		vitals_bar.queue_redraw()
 	UI.set_text(cells_label, "%d" % sim.cells)
 	var dist: float = sim.pos.distance_to(sim.exit_pos())
 	if sim.extract_progress > 0.0:
@@ -542,15 +606,26 @@ func _say(text: String, col := UI.CHARGE) -> void:
 # --- Frames and input -----------------------------------------------------------
 
 func _process(dt: float) -> void:
-	var before := sim.time
-	if sim.state == "playing" and started and not paused and overlay == null:
+	var playing := sim.state == "playing" and started and not paused and overlay == null
+	if playing:
 		# The browser drops the pointer lock itself when Esc is pressed; treat losing it as pausing.
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			locked = true
-		if locked and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		elif locked:
 			_pause()
-		else:
-			_play(minf(dt, 0.05))
+			playing = false
+	_set_world_rendering(playing)
+	if not playing or dt <= 0.0:
+		return
+	var before := sim.time
+	# Keep movement and timers on pace through a missed frame, using the original
+	# collision step limit. Cap catch-up after a tab switch or a long system stall.
+	var frame_time := minf(dt, MAX_FRAME_TIME)
+	var steps := ceili(frame_time / MAX_SIM_STEP)
+	for i in steps:
+		_play(frame_time / steps)
+		if sim.state != "playing":
+			break
 	var elapsed := sim.time - before
 	_sync_world(elapsed)
 	toast_time = maxf(0.0, toast_time - elapsed)
@@ -561,9 +636,17 @@ func _process(dt: float) -> void:
 	vent = move_toward(vent, 1.0 if sim.overheated else 0.0, elapsed * 4.5)
 	_update_hud()
 	gun.queue_redraw()
-	vitals_bar.queue_redraw()
 	minimap.queue_redraw()
 	effects_layer.queue_redraw()
+
+
+func _set_world_rendering(running: bool) -> void:
+	if _rendering_world == running:
+		return
+	_rendering_world = running
+	world_view.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if running else SubViewport.UPDATE_ONCE
+	if wild_view != null:
+		wild_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if running else SubViewport.UPDATE_ONCE
 
 
 func _play(dt: float) -> void:
@@ -578,12 +661,14 @@ func _play(dt: float) -> void:
 		guardian_seen = true
 		_say("The beacon's guardian stirs!", UI.BAD)
 		sfx.play("spawn")
-	# Remember what the survivor has seen nearby for the minimap.
 	var here: Vector2i = sim.level.cell_at(sim.pos)
-	for y in range(here.y - 3, here.y + 4):
-		for x in range(here.x - 3, here.x + 4):
-			if sim.level.is_open(Vector2i(x, y)):
-				seen[y * sim.level.size + x] = 1
+	if here != minimap_cell:
+		minimap_cell = here
+		for y in range(here.y - 3, here.y + 4):
+			for x in range(here.x - 3, here.x + 4):
+				if sim.level.is_open(Vector2i(x, y)):
+					seen[y * sim.level.size + x] = 1
+		minimap_tiles.queue_redraw()
 	if sim.state != "playing":
 		if sim.state == "extracted":
 			sfx.play("extract")
@@ -708,14 +793,7 @@ func _sync_warning(e: Dictionary) -> void:
 		if slam:
 			warnings[id] = Terrain.ground_light(at, float(e["slam"]["radius"]) + 0.3, DANGER, true)
 		else:
-			var mark := MeshInstance3D.new()
-			var mesh := PlaneMesh.new()
-			mesh.size = Vector2.ONE
-			var mat := ShaderMaterial.new()
-			mat.shader = preload("res://assets/art/scavenge/charge-lane.gdshader")
-			mesh.material = mat
-			mark.mesh = mesh
-			warnings[id] = mark
+			warnings[id] = _charge_lane()
 		world.add_child(warnings[id])
 	var warning: MeshInstance3D = warnings[id]
 	var mat := warning.mesh.material as ShaderMaterial
@@ -732,6 +810,17 @@ func _sync_warning(e: Dictionary) -> void:
 	warning.scale = Vector3(maxf(0.001, length), 1, width)
 	mat.set_shader_parameter("locked", e["charge_time"] <= float(e["charge"]["lock"]))
 	mat.set_shader_parameter("progress", 1.0 - float(e["charge_time"]) / float(e["charge"]["windup"]))
+
+
+func _charge_lane() -> MeshInstance3D:
+	var mark := MeshInstance3D.new()
+	var mesh := PlaneMesh.new()
+	mesh.size = Vector2.ONE
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://assets/art/scavenge/charge-lane.gdshader")
+	mesh.material = material
+	mark.mesh = mesh
+	return mark
 
 
 func _volume_of(id) -> float:

@@ -118,6 +118,19 @@ func cell_at(p: Vector2) -> Vector2i:
 	return Vector2i(floori(p.x / cell_size), floori(p.y / cell_size))
 
 
+## The four corners of the movement footprint must stay on open cells.
+func footprint_open(p: Vector2, radius: float) -> bool:
+	var extent := Vector2.ONE * radius
+	var first := cell_at(p - extent)
+	var last := cell_at(p + extent)
+	if first.x < 0 or first.y < 0 or last.x >= size or last.y >= size:
+		return false
+	var top := first.y * size
+	var bottom := last.y * size
+	return grid[top + first.x] == 1 and grid[top + last.x] == 1 \
+		and grid[bottom + first.x] == 1 and grid[bottom + last.x] == 1
+
+
 func center_of(c: Vector2i) -> Vector2:
 	return (Vector2(c) + Vector2(0.5, 0.5)) * cell_size
 
