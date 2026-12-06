@@ -38,12 +38,14 @@ var time := 0.0
 ## "playing", then "extracted", "dead" or "abandoned".
 var state := "playing"
 var extract_progress := 0.0
+var velocity := Vector2.ZERO
+## Intentional movement after collision, excluding knockback and beacon correction.
+var walk_delta := Vector2.ZERO
 var shot_cooldown := 0.0
 ## The arc pistol heats with every shot and cools when it rests; at 1.0 it overheats and vents,
 ## firing nothing until it has cooled all the way.
 var heat := 0.0
 var overheated := false
-## Extra spread, in radians, that builds while firing nonstop.
 var _since_shot := 99.0
 var hurt_time := 0.0
 ## Where the last hit came from, for the HUD's damage direction.
@@ -53,7 +55,7 @@ var hurt_from := Vector2.ZERO
 var enemies: Array = []
 ## {"id", "kind" ("cache", "medkit" or "cell"), "pos", "amount"}
 var pickups: Array = []
-## Spit globs in flight: {"id", "pos", "vel", "damage"}
+## Spit in flight: {"id", "kind", "pos", "launch", "launch_height", "vel", "damage"}
 var projectiles: Array = []
 ## What happened this step, for sounds and effects: {"type": "shot"|"hit"|"kill"|"hurt"|"pickup"|
 ## "spawn"|"windup"|"strike"|"spit"|"splat"|"miss", ...}
@@ -143,7 +145,7 @@ func sight_direction() -> Vector3:
 
 
 static func hit_height(enemy: Dictionary) -> float:
-	return float(enemy["height"]) * 1.35
+	return float(enemy["height"])
 
 
 static func hit_radius(enemy: Dictionary) -> float:
@@ -191,16 +193,7 @@ func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false) -> 
 	shot_cooldown = maxf(0.0, shot_cooldown - dt)
 	_cool(dt)
 	hurt_time = maxf(0.0, hurt_time - dt)
-	if move.length() > 1.0:
-		move = move.normalized()
-	var f := forward()
-	var right := Vector2(-f.y, f.x)
-	pos = _slide(pos, (f * move.y + right * move.x) * float(cfg["player"]["speed"]) * dt, float(cfg["player"]["radius"]))
-	# The beacon is solid: the survivor stands beside it, not inside it.
-	var off := pos - exit_pos()
-	var clear := BEACON_RADIUS + float(cfg["player"]["radius"])
-	if off.length() < clear:
-		pos = exit_pos() + (off.normalized() if off.length() > 0.001 else Vector2.RIGHT) * clear
+	_walk(dt, move.limit_length())
 	if fire:
 		shoot()
 	_update_enemies(dt)
@@ -214,6 +207,38 @@ func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false) -> 
 			state = "extracted"
 	else:
 		extract_progress = 0.0
+
+
+func _walk(dt: float, move: Vector2) -> void:
+	var player: Dictionary = cfg["player"]
+	var f := forward()
+	var right := Vector2(-f.y, f.x)
+	var desired := (f * move.y + right * move.x) * float(player["speed"])
+	var braking := velocity.dot(desired - velocity) < 0.0
+	var rate := float(player["braking"] if braking else player["acceleration"])
+	velocity = velocity.move_toward(desired, rate * dt)
+	var attempted := velocity * dt
+	var radius := float(player["radius"])
+	var previous := pos
+	pos = _slide(pos, attempted, radius)
+	walk_delta = pos - previous
+	if not is_equal_approx(walk_delta.x, attempted.x):
+		velocity.x = 0.0
+	if not is_equal_approx(walk_delta.y, attempted.y):
+		velocity.y = 0.0
+	# Slide around the beacon without adding to the stride or pushing through a wall.
+	var off := pos - exit_pos()
+	var clear := BEACON_RADIUS + radius
+	if off.length() < clear:
+		var normal := off.normalized() if off.length_squared() > 0.000001 else Vector2.RIGHT
+		var edge := exit_pos() + normal * clear
+		if not _blocked(edge, radius):
+			pos = edge
+		else:
+			pos = previous
+		if previous.distance_to(exit_pos()) >= clear:
+			walk_delta = pos - previous
+		velocity = velocity.slide(normal) if velocity.dot(normal) < 0.0 else velocity
 
 
 ## Moves a circle of `radius` by `delta`, sliding along walls one axis at a time.
@@ -455,9 +480,12 @@ func _update_enemies(dt: float) -> void:
 					e["spit_windup"] = false
 					e["spit_timer"] = float(spit["every"]) * rng.randf_range(0.85, 1.2)
 					_next_id += 1
-					projectiles.append({"id": _next_id, "pos": e["pos"] + to / dist * (e["radius"] + 0.1),
-						"vel": to / dist * float(spit["speed"]), "damage": float(spit["damage"]) * damage_mult})
-					events.append({"type": "spit", "id": e["id"]})
+					var launch: Vector2 = e["pos"] + to / dist * (e["radius"] + 0.1)
+					var projectile := {"id": _next_id, "kind": e["kind"], "pos": launch, "launch": launch,
+						"launch_height": hit_height(e) * 0.49,
+						"vel": to / dist * float(spit["speed"]), "damage": float(spit["damage"]) * damage_mult}
+					projectiles.append(projectile)
+					events.append({"type": "spit", "id": e["id"], "projectile": projectile.duplicate()})
 				# Spitters keep their distance instead of closing in.
 				if dist < float(spit["range"][1]) * 0.75:
 					continue
@@ -551,15 +579,25 @@ func _end_charge(e: Dictionary) -> void:
 
 func _update_projectiles(dt: float) -> void:
 	for p in projectiles.duplicate():
-		var next: Vector2 = p["pos"] + p["vel"] * dt
+		var previous: Vector2 = p["pos"]
+		var delta: Vector2 = p["vel"] * dt
+		var next := previous + delta
 		if not level.is_open(level.cell_at(next)):
 			projectiles.erase(p)
-			events.append({"type": "splat", "at": p["pos"]})
+			var travel := delta.normalized()
+			var wall := level.ray_to_wall(previous, travel, delta.length())
+			_splat(p, previous + travel * maxf(0.0, wall - 0.025))
 		elif next.distance_to(pos) < float(cfg["player"]["radius"]) + 0.25:
 			projectiles.erase(p)
-			_hurt(p["damage"], p["pos"])
+			_splat(p, next)
+			_hurt(p["damage"], previous)
 		else:
 			p["pos"] = next
+
+
+func _splat(projectile: Dictionary, at: Vector2) -> void:
+	projectile["pos"] = at
+	events.append({"type": "splat", "at": at, "projectile": projectile})
 
 
 ## The next cell center toward the survivor along the flow field.

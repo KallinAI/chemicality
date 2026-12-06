@@ -44,6 +44,12 @@ func _ready() -> void:
 	streams["splat"] = _clip(0.12, func(t, d): return _noise() * 0.3 * _env(t, d, 0.001, 2.5))
 	streams["spawn"] = _clip(0.6, func(t, d): return _sq(t, 55.0 + sin(TAU * 6.0 * t) * 8.0) * 0.18 * _env(t, d, 0.15, 1.0))
 	streams["extract"] = _clip(0.7, func(t, d): return sin(TAU * [523.0, 659.0, 784.0, 1047.0][mini(3, int(t / 0.14))] * t) * 0.35 * _env(t, d, 0.01, 0.9))
+	for side in ["left", "right"]:
+		var weight := 1.0 if side == "left" else 0.90
+		streams["step_" + side] = _clip(0.16, func(t, d):
+			var heel := sin(TAU * 78.0 * weight * t) * _env(t, 0.08, 0.006, 2.0)
+			var grit := _noise() * _env(t, d, 0.023, 2.6)
+			return 0.63 * heel + 0.46 * grit)
 	streams["empty"] = _clip(0.05, func(t, d): return _noise() * 0.1 * _env(t, d, 0.001, 3.0))
 
 
