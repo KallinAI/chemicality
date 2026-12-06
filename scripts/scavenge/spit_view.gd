@@ -15,6 +15,8 @@ const SLUG := [
 
 static var _slug_mesh: ArrayMesh
 static var _wake_mesh: ArrayMesh
+static var _slug_materials: Dictionary[Color, StandardMaterial3D] = {}
+static var _wake_materials: Dictionary[Color, StandardMaterial3D] = {}
 
 var _body: MeshInstance3D
 var _wake: MeshInstance3D
@@ -61,15 +63,18 @@ func _part(mesh: Mesh, color: Color, additive: bool) -> MeshInstance3D:
 	var node := MeshInstance3D.new()
 	node.mesh = mesh
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.albedo_color = color
-	mat.vertex_color_use_as_albedo = true
-	if additive:
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	node.material_override = mat
+	var materials := _wake_materials if additive else _slug_materials
+	if not materials.has(color):
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.albedo_color = color
+		mat.vertex_color_use_as_albedo = true
+		if additive:
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		materials[color] = mat
+	node.material_override = materials[color]
 	add_child(node)
 	return node
 

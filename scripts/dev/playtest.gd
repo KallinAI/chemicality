@@ -632,6 +632,9 @@ func _scavenge_run() -> void:
 	get_viewport().push_input(up, true)
 	await frames(2)
 	check(sim.pos.distance_to(start) > 0.5, "holding W walks forward")
+	var before_hitch: float = sim.time
+	run._process(0.08)
+	check(is_equal_approx(sim.time - before_hitch, 0.08), "an 80 ms render frame keeps the run clock moving at full speed")
 	var pitch_before: float = sim.pitch
 	await key(KEY_UP)
 	check(sim.pitch > pitch_before, "keyboard aim can look up")

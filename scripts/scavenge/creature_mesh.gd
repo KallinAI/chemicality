@@ -2,48 +2,35 @@ extends RefCounted
 ## Reusable hard-surface profiles. Local forward is -Z.
 
 const CARAPACE = preload("res://assets/art/scavenge/carapace.gdshader")
-const ARMOR_WEAR = preload("res://assets/art/scavenge/armor-wear-v1.png")
 const CHAMFER := [
 	Vector2(0.5, 0.32), Vector2(0.32, 0.5), Vector2(-0.32, 0.5), Vector2(-0.5, 0.32),
 	Vector2(-0.5, -0.32), Vector2(-0.32, -0.5), Vector2(0.32, -0.5), Vector2(0.5, -0.32),
 ]
 
 static var meshes := {}
-static var materials := {}
+static var rock_material: ShaderMaterial
 
 
-static func part(parent: Node3D, shape: String, at: Vector3, size: Vector3, color: Color, rotation := Vector3.ZERO) -> MeshInstance3D:
-	var node := MeshInstance3D.new()
-	node.mesh = _mesh(shape)
-	if shape in ["lens", "crystal"]:
-		var glowing := StandardMaterial3D.new()
-		glowing.albedo_color = color
-		glowing.vertex_color_use_as_albedo = true
-		glowing.roughness = 0.38 if shape == "crystal" else 0.57
-		glowing.emission_enabled = true
-		glowing.emission = color
-		glowing.emission_energy_multiplier = 0.35 if shape == "lens" else 0.17
-		node.material_override = glowing
-	else:
-		node.material_override = _material(color, shape not in ["plate", "horn"])
+## One instance batch per room and rock shape keeps the original relief and colors.
+static func rock_batch(parent: Node3D, shape: String, parts: Array[Dictionary]) -> void:
+	if parts.is_empty():
+		return
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_custom_data = true
+	batch.mesh = _mesh(shape)
+	batch.instance_count = parts.size()
+	for i in parts.size():
+		batch.set_instance_transform(i, parts[i]["transform"])
+		batch.set_instance_custom_data(i, parts[i]["color"])
+	if rock_material == null:
+		rock_material = ShaderMaterial.new()
+		rock_material.shader = CARAPACE
+	var node := MultiMeshInstance3D.new()
+	node.multimesh = batch
+	node.material_override = rock_material
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	node.position = at
-	node.scale = size
-	node.rotation_degrees = rotation
 	parent.add_child(node)
-	return node
-
-
-static func _material(color: Color, metal: bool) -> ShaderMaterial:
-	var id := Vector2i(color.to_rgba32(), int(metal))
-	if not materials.has(id):
-		var material := ShaderMaterial.new()
-		material.shader = CARAPACE
-		material.set_shader_parameter("pigment", color)
-		material.set_shader_parameter("metal_surface", metal)
-		material.set_shader_parameter("armor_wear", ARMOR_WEAR)
-		materials[id] = material
-	return materials[id]
 
 
 static func _mesh(kind: String) -> ArrayMesh:

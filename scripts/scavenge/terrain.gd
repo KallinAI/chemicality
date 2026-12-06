@@ -201,7 +201,9 @@ static func _dress_rooms(scene: Node3D, level: Level, slot: int, accent: Color, 
 	var start := level.center_of(level.start)
 	var exit := level.center_of(level.exit)
 	for room in level.rooms:
-		_scree(scene, room, level, HABITAT_FOG[slot].lerp(accent, 0.23), rng)
+		var plates: Array[Dictionary] = []
+		var horns: Array[Dictionary] = []
+		_scree(plates, room, level, HABITAT_FOG[slot].lerp(accent, 0.23), rng)
 		var sites := _wall_sites(level, room, 0.33)
 		sites = sites.filter(func(p): return p.distance_to(start) > 2.6 and p.distance_to(exit) > 1.9)
 		var count := rng.randi_range(2, 4)
@@ -217,17 +219,19 @@ static func _dress_rooms(scene: Node3D, level: Level, slot: int, accent: Color, 
 					continue
 				var h := height * rng.randf_range(0.35, 0.94)
 				var color: Color = HABITAT_FOG[slot].lerp(accent, (0.30 + rng.randi_range(0, 4) * 0.115))
-				Sculpt.part(scene, "plate" if n > 0 else "horn", Vector3(p.x, h * 0.42, p.y),
-					Vector3(h * 0.72, h, h * 0.68), color,
-					Vector3(rng.randf_range(-23, 23), rng.randf_range(0, 360), rng.randf_range(-19, 19)))
+				var parts := plates if n > 0 else horns
+				parts.append(_rock(Vector3(p.x, h * 0.42, p.y), Vector3(h * 0.72, h, h * 0.68), color,
+					Vector3(rng.randf_range(-23, 23), rng.randf_range(0, 360), rng.randf_range(-19, 19))))
 			if n == 0:
 				scene.add_child(ground_light(at, 0.60, Color(accent, 0.28), false))
 			# Cluster each landmark around one wall segment, away from other room accents.
 			sites = sites.filter(func(p): return p.distance_to(at) >= 1.35)
+		Sculpt.rock_batch(scene, "plate", plates)
+		Sculpt.rock_batch(scene, "horn", horns)
 	_threshold_lights(scene, level)
 
 
-static func _scree(scene: Node3D, room: Rect2i, level: Level, palette: Color, rng: RandomNumberGenerator) -> void:
+static func _scree(plates: Array[Dictionary], room: Rect2i, level: Level, palette: Color, rng: RandomNumberGenerator) -> void:
 	var sites := _wall_sites(level, room, 0.59)
 	if sites.is_empty():
 		return
@@ -238,8 +242,13 @@ static func _scree(scene: Node3D, room: Rect2i, level: Level, palette: Color, rn
 			var p := at + shift
 			var width := rng.randf_range(0.11, 0.31)
 			var height := width * rng.randf_range(0.30, 0.65)
-			Sculpt.part(scene, "plate", Vector3(p.x, height * 0.24, p.y), Vector3(width, height, width * 0.79),
-				palette.lightened((0.05 + rng.randi_range(0, 3) * 0.055)), Vector3(0, rng.randf_range(0, 360), rng.randf_range(-9, 9)))
+			plates.append(_rock(Vector3(p.x, height * 0.24, p.y), Vector3(width, height, width * 0.79),
+				palette.lightened((0.05 + rng.randi_range(0, 3) * 0.055)), Vector3(0, rng.randf_range(0, 360), rng.randf_range(-9, 9))))
+
+
+static func _rock(at: Vector3, size: Vector3, color: Color, rotation: Vector3) -> Dictionary:
+	var basis := Basis.from_euler(rotation * (PI / 180.0)).scaled_local(size)
+	return {"transform": Transform3D(basis, at), "color": color}
 
 
 ## A second silhouette beyond the map grid frames openings without entering the walkable canyon.
