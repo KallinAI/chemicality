@@ -57,7 +57,7 @@ var _untouchable := 0.0
 ## The extraction uplink: started by reaching the beacon, charged by holding the area around it
 ## while waves attack (cfg "extraction"). extract_progress counts up to extract_seconds.
 var extracting := false
-var _wave_index := 0
+var waves_sent := 0
 var _outside_zone := false
 ## The region's rule (cfg "region_rules" by type), or empty.
 var rule: Dictionary = {}
@@ -221,12 +221,14 @@ func _add_pickup(kind: String, at: Vector2, amount: int) -> void:
 
 
 ## `move` is (strafe right, forward). Look and movement apply before a shot in the same step.
-func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false) -> void:
+func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false, request_dash := false) -> void:
 	events.clear()
 	if state != "playing":
 		return
 	time += dt
 	look(turn, lift)
+	if request_dash:
+		dash(move)
 	shot_cooldown = maxf(0.0, shot_cooldown - dt)
 	_cool(dt)
 	hurt_time = maxf(0.0, hurt_time - dt)
@@ -258,9 +260,9 @@ func _update_extraction(dt: float) -> void:
 		extracting = true
 		events.append({"type": "extract_start"})
 	var waves: Array = x.get("waves", [])
-	while _wave_index < waves.size() and extract_progress >= float(waves[_wave_index]["at"]):
-		_send_wave(waves[_wave_index]["pack"], _wave_index)
-		_wave_index += 1
+	while waves_sent < waves.size() and extract_progress >= float(waves[waves_sent]["at"]):
+		_send_wave(waves[waves_sent]["pack"], waves_sent)
+		waves_sent += 1
 	if d <= float(x.get("hold_radius", cfg["extract_radius"])):
 		_outside_zone = false
 		extract_progress += dt
@@ -530,7 +532,7 @@ func shoot() -> bool:
 			_damage(next, dealt * float(rule["share"]), false)
 			next["flash"] = 0.1
 			next["awake"] = true
-			events.append({"type": "arc", "from": target["pos"], "to": next["pos"], "id": next["id"]})
+			events.append({"type": "arc", "from": trace["at"], "to": level.on_floor(next["pos"], hit_height(next) * 0.60), "id": next["id"]})
 			if next["hp"] <= 0.0:
 				_kill(next)
 	if target["hp"] <= 0.0:

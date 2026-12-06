@@ -235,7 +235,7 @@
     "alkali": {
       "rule": "volatile",
       "name": "Volatile",
-      "tip": "Creatures burst a moment after they fall. Don't finish them up close.",
+      "tip": "Move clear of fallen creatures before they burst.",
       "fuse": 0.7,
       "radius": 1.9,
       "damage": 16
@@ -243,21 +243,21 @@
     "alkaline": {
       "rule": "armored",
       "name": "Armored",
-      "tip": "Thick hides: shots from beyond 9m do half damage. Get close.",
+      "tip": "Close to within 9 m for full damage.",
       "range": 9.0,
       "mult": 0.5
     },
     "carbon": {
       "rule": "swarm",
       "name": "Swarming",
-      "tip": "Every pack brings an extra skitter, but creatures are a little frailer.",
+      "tip": "Expect an extra skitter in every pack. Enemies are frailer.",
       "extra": "skitter",
       "hp_mult": 0.88
     },
     "halogen": {
       "rule": "corrosive",
       "name": "Corrosive",
-      "tip": "Spit leaves burning puddles on the ground. Stay out of them.",
+      "tip": "Step clear of the burning pools left by spit.",
       "seconds": 4.0,
       "radius": 0.95,
       "dps": 9
@@ -265,21 +265,21 @@
     "metalloid": {
       "rule": "conductive",
       "name": "Conductive",
-      "tip": "Your shots arc to a second creature close to the one you hit.",
+      "tip": "Shoot clustered creatures to chain a second hit.",
       "range": 3.2,
       "share": 0.5
     },
     "noble": {
       "rule": "shielded",
       "name": "Shielded",
-      "tip": "Creatures carry shields. Weak-spot hits break them fast; other hits barely scratch them.",
+      "tip": "Aim for weak spots to break shields faster.",
       "shield": 0.35,
       "body_hits": 0.5
     },
     "radioactive": {
       "rule": "irradiated",
       "name": "Irradiated",
-      "tip": "Standing still soaks up radiation. Keep moving.",
+      "tip": "Keep moving to clear radiation exposure.",
       "grace": 1.5,
       "speed": 1.0,
       "dps": 4
@@ -287,7 +287,7 @@
     "transition": {
       "rule": "magnetic",
       "name": "Magnetic",
-      "tip": "The field heats your pistol faster. Pace your shots.",
+      "tip": "Pace your shots. Your pistol heats faster here.",
       "heat_mult": 1.35
     }
   }

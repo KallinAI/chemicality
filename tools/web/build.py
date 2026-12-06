@@ -29,7 +29,7 @@ def export_preset():
         "scavenge/expedition-sky.gdshader", "scavenge/grade.gdshaderinc", "scavenge/relay-signal.gdshader",
         "scavenge/wild-skin.gdshader", "scavenge/field-metal.gdshader", "scavenge/armor-wear-v1.png",
         "scavenge/vent-vapor.gdshader", "scavenge/native-surface.gdshader", "scavenge/bank-growth.gdshader", "scavenge/canyon.gdshader", "scavenge/ground-light.gdshader", "scavenge/charge-lane.gdshader",
-        "scavenge/carapace.gdshader", "scavenge/crawler-v2.glb",
+        "scavenge/shield-impact.gdshader", "scavenge/carapace.gdshader", "scavenge/crawler-v2.glb",
         "scavenge/skitter-v3.glb", "scavenge/brute-v3.glb", "scavenge/titan-v3.glb",
     }
     artwork.update("scavenge/field/" + path.name for path in (ROOT / "assets/art/scavenge/field").iterdir()

@@ -17,6 +17,11 @@ var kind: String
 var at: Vector2
 var last_time := -1.0
 var strike_at := -10.0
+var shield_parts: Array[Node] = []
+var shield_material: ShaderMaterial
+var shield_until := -1.0
+var shield_contact := Vector3.ZERO
+const SHIELD_FLASH := 0.20
 
 
 func _init(enemy: Dictionary, ground: Terrain.Level = null) -> void:
@@ -38,6 +43,26 @@ func _init(enemy: Dictionary, ground: Terrain.Level = null) -> void:
 		basis = level.floor_basis(at)
 
 
+## Draw a second pass only on the struck actor, for the lifetime of the pulse.
+func flash_shield(hit: Vector3, time: float) -> void:
+	if shield_material == null:
+		shield_parts = rig.find_children("*", "MeshInstance3D", true, false)
+		shield_material = ShaderMaterial.new()
+		shield_material.shader = preload("res://assets/art/scavenge/shield-impact.gdshader")
+	shield_contact = hit - global_position
+	shield_until = time + SHIELD_FLASH
+	shield_material.set_shader_parameter("impact", hit)
+	shield_material.set_shader_parameter("phase", 0.0)
+	for part: MeshInstance3D in shield_parts:
+		part.material_overlay = shield_material
+
+
+func _clear_shield() -> void:
+	for part: MeshInstance3D in shield_parts:
+		part.material_overlay = null
+	shield_until = -1.0
+
+
 func strike(time: float) -> void:
 	strike_at = time
 
@@ -48,6 +73,13 @@ func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length:
 	var first := last_time < 0.0
 	var dt := clampf(time - last_time, 0.0, 0.05)
 	last_time = time
+	if shield_until >= 0.0:
+		if time >= shield_until:
+			_clear_shield()
+		else:
+			shield_material.set_shader_parameter("phase", 1.0 - (shield_until-time) / SHIELD_FLASH)
+			var origin := level.on_floor(enemy["pos"]) if level != null else global_position
+			shield_material.set_shader_parameter("impact", origin + shield_contact)
 	if not first and not enemy["awake"]:
 		return
 	var next: Vector2 = enemy["pos"]
@@ -79,6 +111,8 @@ func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length:
 
 
 func fall(progress: float) -> void:
+	if shield_until >= 0.0:
+		_clear_shield()
 	if crawler != null:
 		crawler.collapse(progress)
 	else:

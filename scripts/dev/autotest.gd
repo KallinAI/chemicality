@@ -1723,8 +1723,10 @@ func _check_scavenge_rules(cfg: Dictionary) -> void:
 	d.enemies.clear()
 	var start: Vector2 = d.pos
 	var open: float = d.level.ray_to_wall(d.pos, d.forward(), 10.0)
-	_check(d.dash(Vector2(0, 1)) and not d.dash(Vector2(0, 1)), "a dash starts, then has to recharge")
-	for i in 6:
+	d.step(0.05, Vector2(0, 1), 0.0, 0.0, false, true)
+	_check(d.events.any(func(ev): return ev["type"] == "dash") and not d.dash(Vector2(0, 1)),
+		"a queued dash emits the screen cue on its simulation step and starts recharging")
+	for i in 5:
 		d.step(0.05, Vector2.ZERO)
 	var dashed: float = d.pos.distance_to(start)
 	_check(open < 3.0 or dashed > 1.8, "a dash covers about two meters in a blink (%.1fm)" % dashed)
