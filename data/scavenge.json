@@ -12,7 +12,13 @@
     "acceleration": 36.0,
     "braking": 56.0,
     "radius": 0.3,
-    "turn_speed": 2.6
+    "turn_speed": 2.6,
+    "dash": {
+      "speed": 14.0,
+      "seconds": 0.16,
+      "cooldown": 1.3,
+      "grace": 0.06
+    }
   },
   "weapon": {
     "name": "Arc pistol",
@@ -149,7 +155,7 @@
   "medkits": 3,
   "medkit_hp": 35,
   "extract_radius": 1.6,
-  "extract_seconds": 2.0,
+  "extract_seconds": 40.0,
   "death_keep": 0.25,
   "stage_cost": {
     "ring": [
@@ -188,5 +194,101 @@
   "reinforce_behind": [
     6,
     14
-  ]
+  ],
+  "extraction": {
+    "_doc": "Reaching the beacon starts the uplink. It charges only while the survivor holds the area within hold_radius, and each wave arrives when the charge reaches its time, from out of sight a short walk away.",
+    "hold_radius": 7.0,
+    "spawn_band": [
+      5,
+      11
+    ],
+    "waves": [
+      {
+        "at": 0.0,
+        "pack": [
+          "skitter",
+          "skitter",
+          "crawler"
+        ]
+      },
+      {
+        "at": 13.0,
+        "pack": [
+          "crawler",
+          "brute",
+          "skitter"
+        ]
+      },
+      {
+        "at": 26.0,
+        "pack": [
+          "skitter",
+          "skitter",
+          "brute",
+          "crawler"
+        ]
+      }
+    ]
+  },
+  "region_rules": {
+    "_doc": "One rule per region type, so each region plays differently. 'name' and 'tip' are shown before the run.",
+    "alkali": {
+      "rule": "volatile",
+      "name": "Volatile",
+      "tip": "Creatures burst a moment after they fall. Don't finish them up close.",
+      "fuse": 0.7,
+      "radius": 1.9,
+      "damage": 16
+    },
+    "alkaline": {
+      "rule": "armored",
+      "name": "Armored",
+      "tip": "Thick hides: shots from beyond 9m do half damage. Get close.",
+      "range": 9.0,
+      "mult": 0.5
+    },
+    "carbon": {
+      "rule": "swarm",
+      "name": "Swarming",
+      "tip": "Every pack brings an extra skitter, but creatures are a little frailer.",
+      "extra": "skitter",
+      "hp_mult": 0.88
+    },
+    "halogen": {
+      "rule": "corrosive",
+      "name": "Corrosive",
+      "tip": "Spit leaves burning puddles on the ground. Stay out of them.",
+      "seconds": 4.0,
+      "radius": 0.95,
+      "dps": 9
+    },
+    "metalloid": {
+      "rule": "conductive",
+      "name": "Conductive",
+      "tip": "Your shots arc to a second creature close to the one you hit.",
+      "range": 3.2,
+      "share": 0.5
+    },
+    "noble": {
+      "rule": "shielded",
+      "name": "Shielded",
+      "tip": "Creatures carry shields. Weak-spot hits break them fast; other hits barely scratch them.",
+      "shield": 0.35,
+      "body_hits": 0.5
+    },
+    "radioactive": {
+      "rule": "irradiated",
+      "name": "Irradiated",
+      "tip": "Standing still soaks up radiation. Keep moving.",
+      "grace": 1.5,
+      "speed": 1.0,
+      "dps": 4
+    },
+    "transition": {
+      "rule": "magnetic",
+      "name": "Magnetic",
+      "tip": "The field heats your pistol faster. Pace your shots.",
+      "heat_mult": 1.35
+    }
+  }
 }

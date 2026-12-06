@@ -49,6 +49,25 @@ var heat := 0.0
 var overheated := false
 var _since_shot := 99.0
 var hurt_time := 0.0
+## A dash: a quick burst in one direction, untouchable while it lasts (cfg player.dash).
+var dash_time := 0.0
+var dash_ready := 0.0
+var dash_dir := Vector2.ZERO
+var _untouchable := 0.0
+## The extraction uplink: started by reaching the beacon, charged by holding the area around it
+## while waves attack (cfg "extraction"). extract_progress counts up to extract_seconds.
+var extracting := false
+var _wave_index := 0
+var _outside_zone := false
+## The region's rule (cfg "region_rules" by type), or empty.
+var rule: Dictionary = {}
+## Corrosive puddles left by spit: {"id", "pos", "life", "radius"}.
+var puddles: Array = []
+## Creatures about to burst after falling: {"id", "pos", "fuse"}.
+var fuses: Array = []
+## How long the survivor has been standing still, for radiation.
+var still_time := 0.0
+var _hazard_tick := 0.0
 ## Where the last hit came from, for the HUD's damage direction.
 var hurt_from := Vector2.ZERO
 
@@ -78,6 +97,9 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 	etype = enemy_type
 	hp_mult = 1.0 + float(cfg.get("tier_hp_step", 0.0)) * tier
 	damage_mult = 1.0 + float(cfg.get("tier_damage_step", 0.0)) * tier
+	rule = (cfg.get("region_rules", {}) as Dictionary).get(enemy_type, {})
+	if rule_is("swarm"):
+		hp_mult *= float(rule.get("hp_mult", 1.0))
 	level = Level.generate(cfg, seed_value, enemy_type)
 	max_hp = float(cfg["player"]["hp"])
 	hp = max_hp
@@ -94,10 +116,15 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 	for pack in level.packs:
 		for i in pack["kinds"].size():
 			_spawn(String(pack["kinds"][i]), level.center_of(pack["cells"][i]) + Vector2(rng.randf_range(-0.4, 0.4), rng.randf_range(-0.4, 0.4)), false)
+		if rule_is("swarm") and not pack["cells"].is_empty():
+			_spawn(String(rule["extra"]), level.center_of(pack["cells"][0]) + Vector2(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5)), false)
 	var guard := String(cfg.get("guardian", ""))
 	if guard != "":
 		var g := _spawn(guard, exit_pos() + Vector2(1.28, 1.28), false)
 		g["guardian"] = true
+		# The guardian is a fight of its own already; region shields stay on the smaller creatures.
+		g["shield"] = 0.0
+		g["max_shield"] = 0.0
 	for p in level.pickups:
 		var amount := 0
 		if p["kind"] == "cache":
@@ -121,6 +148,11 @@ func _place_wild(model_id: String) -> void:
 	var room: Rect2i = options[rng.randi_range(0, options.size() - 1)]
 	wild = {"model": model_id, "pos": level.center_of(room.get_center()) + Vector2(0.3, -0.2), "calm": 0.0,
 		"calmed": false, "seen": false, "ambushed": false}
+
+
+## Whether this region plays by the named rule ("volatile", "corrosive", ...).
+func rule_is(name: String) -> bool:
+	return String(rule.get("rule", "")) == name
 
 
 ## The wild creature's discovery settings (data/scavenge.json "discovery").
@@ -175,7 +207,10 @@ func _spawn(kind: String, at: Vector2, awake: bool) -> Dictionary:
 		"flank": float(k.get("flank", 0.0)) * (1.0 if rng.randf() < 0.5 else -1.0),
 		"rush": k.get("rush", {}), "hits": 0, "rush_time": 0.0, "rush_ready": 0.0,
 		"charge": k.get("charge", {}), "charge_state": "", "charge_time": 0.0, "charge_ready": rng.randf_range(1.0, 2.5),
-		"charge_dir": Vector2.ZERO, "charge_left": 0.0}
+		"charge_dir": Vector2.ZERO, "charge_left": 0.0, "shield": 0.0, "max_shield": 0.0}
+	if rule_is("shielded"):
+		e["max_shield"] = e["max_hp"] * float(rule["shield"])
+		e["shield"] = e["max_shield"]
 	enemies.append(e)
 	return e
 
@@ -195,20 +230,112 @@ func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false) -> 
 	shot_cooldown = maxf(0.0, shot_cooldown - dt)
 	_cool(dt)
 	hurt_time = maxf(0.0, hurt_time - dt)
+	dash_ready = maxf(0.0, dash_ready - dt)
+	_untouchable = maxf(0.0, _untouchable - dt)
 	_walk(dt, move.limit_length())
 	if fire:
 		shoot()
 	_update_enemies(dt)
 	_update_projectiles(dt)
+	_update_hazards(dt)
 	_collect()
-	_reinforce(dt)
+	if not extracting:
+		_reinforce(dt)
 	_update_wild(dt)
-	if pos.distance_to(exit_pos()) <= float(cfg["extract_radius"]):
+	_update_extraction(dt)
+
+
+## Reaching the beacon starts the uplink; from then on it charges while the survivor holds the
+## area around it, and the waves arrive as the charge passes their times.
+func _update_extraction(dt: float) -> void:
+	if state != "playing":
+		return
+	var d := pos.distance_to(exit_pos())
+	var x: Dictionary = cfg.get("extraction", {})
+	if not extracting:
+		if d > float(cfg["extract_radius"]):
+			return
+		extracting = true
+		events.append({"type": "extract_start"})
+	var waves: Array = x.get("waves", [])
+	while _wave_index < waves.size() and extract_progress >= float(waves[_wave_index]["at"]):
+		_send_wave(waves[_wave_index]["pack"], _wave_index)
+		_wave_index += 1
+	if d <= float(x.get("hold_radius", cfg["extract_radius"])):
+		_outside_zone = false
 		extract_progress += dt
 		if extract_progress >= float(cfg["extract_seconds"]):
 			state = "extracted"
-	else:
-		extract_progress = 0.0
+	elif not _outside_zone:
+		_outside_zone = true
+		events.append({"type": "extract_paused"})
+
+
+func _send_wave(pack: Array, index: int) -> void:
+	var at = _reinforce_spot(cfg.get("extraction", {}).get("spawn_band", [5, 11]))
+	if at == null:
+		at = exit_pos() + Vector2.from_angle(rng.randf() * TAU) * 4.0
+	for kind in pack:
+		_spawn(String(kind), at + Vector2(rng.randf_range(-0.6, 0.6), rng.randf_range(-0.6, 0.6)), true)
+	events.append({"type": "wave", "index": index, "at": at, "count": (cfg.get("extraction", {}).get("waves", []) as Array).size()})
+
+
+## Whether the extraction zone holds the survivor (where the uplink charges).
+func in_extraction_zone() -> bool:
+	return pos.distance_to(exit_pos()) <= float(cfg.get("extraction", {}).get("hold_radius", cfg["extract_radius"]))
+
+
+## Starts a dash along `move` (strafe right, forward; the facing direction when idle). Returns
+## whether it started: it needs its cooldown.
+func dash(move := Vector2.ZERO) -> bool:
+	var d: Dictionary = cfg["player"].get("dash", {})
+	if state != "playing" or d.is_empty() or dash_ready > 0.0 or dash_time > 0.0:
+		return false
+	var f := forward()
+	var dir := f * move.y + Vector2(-f.y, f.x) * move.x
+	dash_dir = dir.normalized() if dir.length() > 0.1 else f
+	dash_time = float(d["seconds"])
+	dash_ready = float(d["cooldown"])
+	_untouchable = float(d["seconds"]) + float(d.get("grace", 0.0))
+	events.append({"type": "dash", "dir": dash_dir})
+	return true
+
+
+## Untouchable for the length of a dash (and a beat after).
+func dodging() -> bool:
+	return _untouchable > 0.0
+
+
+## The region's lingering dangers: burning puddles, bursting bodies and radiation.
+func _update_hazards(dt: float) -> void:
+	for p in puddles.duplicate():
+		p["life"] -= dt
+		if p["life"] <= 0.0:
+			puddles.erase(p)
+			events.append({"type": "puddle_gone", "id": p["id"]})
+		elif pos.distance_to(p["pos"]) <= float(p["radius"]) + float(cfg["player"]["radius"]) * 0.5:
+			_hurt(float(rule["dps"]) * damage_mult * dt, p["pos"], true)
+	for f in fuses.duplicate():
+		f["fuse"] -= dt
+		if f["fuse"] <= 0.0:
+			fuses.erase(f)
+			events.append({"type": "burst", "id": f["id"], "at": f["pos"], "radius": float(rule["radius"])})
+			if pos.distance_to(f["pos"]) <= float(rule["radius"]) + float(cfg["player"]["radius"]):
+				_hurt(float(rule["damage"]) * damage_mult, f["pos"])
+	if rule_is("irradiated"):
+		if velocity.length() < float(rule["speed"]):
+			still_time += dt
+			if still_time > float(rule["grace"]):
+				_hurt(float(rule["dps"]) * damage_mult * dt, pos, true)
+		else:
+			still_time = 0.0
+
+
+## How strongly radiation is building on a survivor standing still, 0..1 (1 = taking damage).
+func radiation() -> float:
+	if not rule_is("irradiated"):
+		return 0.0
+	return clampf(still_time / float(rule["grace"]), 0.0, 1.0)
 
 
 func _walk(dt: float, move: Vector2) -> void:
@@ -216,9 +343,14 @@ func _walk(dt: float, move: Vector2) -> void:
 	var f := forward()
 	var right := Vector2(-f.y, f.x)
 	var desired := (f * move.y + right * move.x) * float(player["speed"])
-	var braking := velocity.dot(desired - velocity) < 0.0
-	var rate := float(player["braking"] if braking else player["acceleration"])
-	velocity = velocity.move_toward(desired, rate * dt)
+	if dash_time > 0.0:
+		# A dash overrides steering, then hands back at walking speed.
+		dash_time = maxf(0.0, dash_time - dt)
+		velocity = dash_dir * (float(player["dash"]["speed"]) if dash_time > 0.0 else float(player["speed"]))
+	else:
+		var braking := velocity.dot(desired - velocity) < 0.0
+		var rate := float(player["braking"] if braking else player["acceleration"])
+		velocity = velocity.move_toward(desired, rate * dt)
 	var attempted := velocity * dt
 	var radius := float(player["radius"])
 	var previous := pos
@@ -342,7 +474,7 @@ func shoot() -> bool:
 		return false
 	var w: Dictionary = cfg["weapon"]
 	shot_cooldown = float(w["cooldown"])
-	heat = minf(1.0, heat + float(w.get("heat_per_shot", 0.0)))
+	heat = minf(1.0, heat + float(w.get("heat_per_shot", 0.0)) * (float(rule["heat_mult"]) if rule_is("magnetic") else 1.0))
 	_since_shot = 0.0
 	var trace := trace_shot()
 	var target: Dictionary = trace["target"]
@@ -367,7 +499,9 @@ func shoot() -> bool:
 	var aim_error := (offset - ray * maxf(0.0, offset.dot(ray))).length()
 	var crit := aim_error <= minf(hit_radius(target), height * 0.65) * float(w.get("weak_spot", 0.0))
 	var dealt := float(w["damage"]) * (float(w.get("weak_mult", 1.0)) if crit else 1.0)
-	target["hp"] -= dealt
+	if rule_is("armored") and pos.distance_to(target["pos"]) > float(rule["range"]):
+		dealt *= float(rule["mult"])
+	var shielded := _damage(target, dealt, crit)
 	target["flash"] = 0.1
 	target["awake"] = true
 	target["hits"] += 1
@@ -382,9 +516,42 @@ func shoot() -> bool:
 		target["rush_ready"] = float(rush["every"])
 		target["hits"] = 0
 		events.append({"type": "rush", "id": target["id"]})
-	events.append({"type": "hit", "id": target["id"], "at": trace["at"], "crit": crit})
+	events.append({"type": "hit", "id": target["id"], "at": trace["at"], "crit": crit, "shielded": shielded})
+	if rule_is("conductive"):
+		# The arc jumps on to the nearest other creature close by.
+		var next = null
+		var best := float(rule["range"])
+		for e in enemies:
+			var gap: float = e["pos"].distance_to(target["pos"])
+			if e != target and gap < best and level.line_of_sight(e["pos"], target["pos"]):
+				best = gap
+				next = e
+		if next != null:
+			_damage(next, dealt * float(rule["share"]), false)
+			next["flash"] = 0.1
+			next["awake"] = true
+			events.append({"type": "arc", "from": target["pos"], "to": next["pos"], "id": next["id"]})
+			if next["hp"] <= 0.0:
+				_kill(next)
 	if target["hp"] <= 0.0:
 		_kill(target)
+	return true
+
+
+## Takes `amount` off a creature, through its shield first if it has one: a shield shrugs off most of
+## an ordinary hit, but a weak-spot hit lands in full. Returns whether a shield took the hit.
+func _damage(target: Dictionary, amount: float, crit: bool) -> bool:
+	if target["shield"] <= 0.0:
+		target["hp"] -= amount
+		return false
+	var into_shield := amount if crit else amount * float(rule.get("body_hits", 1.0))
+	var absorbed := minf(target["shield"], into_shield)
+	target["shield"] -= absorbed
+	# Whatever the shield couldn't hold passes through at full strength.
+	var spill := into_shield - absorbed
+	target["hp"] -= spill / (1.0 if crit else float(rule.get("body_hits", 1.0)))
+	if target["shield"] <= 0.0:
+		events.append({"type": "shield_break", "id": target["id"], "at": target["pos"]})
 	return true
 
 
@@ -393,16 +560,29 @@ func _kill(e: Dictionary) -> void:
 	kills += 1
 	events.append({"type": "kill", "id": e["id"], "pos": e["pos"], "kind": e["kind"]})
 	_add_pickup("cell", e["pos"], int(e["cells"]))
+	if rule_is("volatile"):
+		fuses.append({"id": e["id"], "pos": e["pos"], "fuse": float(rule["fuse"])})
+		events.append({"type": "fuse", "id": e["id"], "at": e["pos"], "radius": float(rule["radius"]), "fuse": float(rule["fuse"])})
 
 
-func _hurt(amount: float, from: Vector2) -> void:
+## Damage to the survivor. A dash slips past blows and spit; `hazard` damage (puddles, radiation)
+## ticks every step regardless, and only flashes the HUD now and then.
+func _hurt(amount: float, from: Vector2, hazard := false) -> void:
+	if dodging() and not hazard:
+		events.append({"type": "dodged", "from": from})
+		return
 	hp -= amount
+	if hazard:
+		_hazard_tick -= amount
+		if _hazard_tick > 0.0 and hp > 0.0:
+			return
+		_hazard_tick = 4.0
 	# A hit startles a creature that isn't calm yet.
 	if not wild.is_empty() and not wild["calmed"]:
 		wild["calm"] = float(wild["calm"]) * 0.75
 	hurt_time = 0.35
 	hurt_from = from
-	events.append({"type": "hurt", "from": from})
+	events.append({"type": "hurt", "from": from, "hazard": hazard})
 	if hp <= 0.0:
 		hp = 0.0
 		state = "dead"
@@ -570,7 +750,8 @@ func _charging(e: Dictionary, dt: float) -> void:
 	e["pos"] = next
 	e["charge_left"] -= step
 	var reach := float(e["radius"]) + float(cfg["player"]["radius"])
-	if pos.distance_to(Geometry2D.get_closest_point_to_segment(pos, before, next)) <= reach and level.line_of_sight(next, pos):
+	# A dash through the lane lets the charge run past.
+	if pos.distance_to(Geometry2D.get_closest_point_to_segment(pos, before, next)) <= reach and level.line_of_sight(next, pos) and not dodging():
 		_hurt(float(c["damage"]) * damage_mult, next)
 		pos = _slide(pos, e["charge_dir"] * float(c["push"]), float(cfg["player"]["radius"]))
 		_end_charge(e)
@@ -595,7 +776,7 @@ func _update_projectiles(dt: float) -> void:
 			var travel := delta.normalized()
 			var wall := level.ray_to_wall(previous, travel, delta.length())
 			_splat(p, previous + travel * maxf(0.0, wall - 0.025))
-		elif next.distance_to(pos) < float(cfg["player"]["radius"]) + 0.25:
+		elif next.distance_to(pos) < float(cfg["player"]["radius"]) + 0.25 and not dodging():
 			projectiles.erase(p)
 			_splat(p, next)
 			_hurt(p["damage"], previous)
@@ -606,6 +787,15 @@ func _update_projectiles(dt: float) -> void:
 func _splat(projectile: Dictionary, at: Vector2) -> void:
 	projectile["pos"] = at
 	events.append({"type": "splat", "at": at, "projectile": projectile})
+	if rule_is("corrosive"):
+		# Burning puddles pool on the floor, a little short of any wall it struck.
+		var spot := at
+		if not level.footprint_open(spot, 0.1):
+			spot = projectile["launch"].lerp(at, 0.9)
+		_next_id += 1
+		var puddle := {"id": _next_id, "pos": spot, "life": float(rule["seconds"]), "radius": float(rule["radius"])}
+		puddles.append(puddle)
+		events.append({"type": "puddle", "puddle": puddle})
 
 
 ## The next cell center toward the survivor along the flow field.
@@ -657,9 +847,9 @@ func _reinforce(dt: float) -> void:
 
 ## Where reinforcements appear: an open cell out of sight and `reinforce_behind` steps away on foot,
 ## preferring ones behind the survivor; failing that, any far room out of sight.
-func _reinforce_spot():
+func _reinforce_spot(walk_band = null):
 	var flow := level.distances(level.cell_at(pos))
-	var band: Array = cfg.get("reinforce_behind", [6, 14])
+	var band: Array = walk_band if walk_band != null else cfg.get("reinforce_behind", [6, 14])
 	var behind := []
 	var aside := []
 	for i in flow.size():
