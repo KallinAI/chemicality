@@ -804,6 +804,8 @@ func _check_discoveries() -> void:
 	_check(dead.result()["creature"] == "" and dead.result()["calmed"], "a calmed creature is lost if the survivor falls")
 	x.pos = x.exit_pos()
 	for i in ceili(float(cfg["extract_seconds"]) / 0.05) + 1:
+		# The waves at the beacon are fought off.
+		x.enemies.clear()
 		x.step(0.05, Vector2.ZERO)
 	_check(x.state == "extracted" and x.result()["creature"] == "Ni", "extracting with a calmed creature brings it home")
 
@@ -1430,8 +1432,11 @@ func _suite_scavenge() -> void:
 		var time := 0.0
 		var hp_left := 0.0
 		var kills := 0
+		var by_type := {}
 		for i in runs:
-			var s = ScavengeSim.new(Game.scavenge, 1000 + i, "alkali", tier)
+			# Every region type in turn, since each plays by its own rule.
+			var etype: String = TYPE_CYCLE[i % TYPE_CYCLE.size()]
+			var s = ScavengeSim.new(Game.scavenge, 1000 + i, etype, tier)
 			var bot = ScavengeBot.new(s, greedy, camper)
 			while s.state == "playing" and s.time < 400.0:
 				bot.step(1.0 / 30.0)
@@ -1442,8 +1447,14 @@ func _suite_scavenge() -> void:
 			time += float(r["time"])
 			kills += int(r["kills"])
 			hp_left += s.hp
+			var t: Array = by_type.get(etype, [0, 0])
+			by_type[etype] = [t[0] + (1 if r["state"] == "extracted" else 0), t[1] + 1]
 		print("tier %d: %s / avg %.0f cells found, %.0f kept / %.0f kills / %.0fs / %.0f hp left" % [tier, outcomes,
 			float(cells) / runs, float(kept) / runs, float(kills) / runs, time / runs, hp_left / runs])
+		print("    extracted by region type: %s" % ", ".join(by_type.keys().map(func(k): return "%s %d/%d" % [k, by_type[k][0], by_type[k][1]])))
+
+
+const TYPE_CYCLE := ["alkali", "alkaline", "transition", "metalloid", "carbon", "halogen", "noble", "radioactive"]
 
 
 ## Scavenge runs (scripts/scavenge): generated maps are connected, shots stop at walls, kills drop
@@ -1527,9 +1538,13 @@ func _check_scavenge() -> void:
 	x.enemies.clear()
 	x.cells = 10
 	x.pos = x.exit_pos()
+	var waves_seen := 0
 	for i in ceili(float(cfg["extract_seconds"]) / 0.05) + 1:
+		x.enemies.clear()
 		x.step(0.05, Vector2.ZERO)
-	_check(x.state == "extracted" and x.result()["kept"] == 10, "standing at the beacon extracts with every cell")
+		waves_seen += x.events.filter(func(ev): return ev["type"] == "wave").size()
+	_check(x.state == "extracted" and x.result()["kept"] == 10, "holding the beacon through the uplink extracts with every cell")
+	_check(waves_seen == (cfg["extraction"]["waves"] as Array).size(), "every extraction wave attacks during the uplink")
 
 	var walker := ScavengeSim.new(cfg, 7, "alkali", 0)
 	walker.enemies.clear()
@@ -1556,6 +1571,7 @@ func _check_scavenge() -> void:
 		"diagonal movement slides along a wall without retaining blocked velocity")
 
 	_check_scavenge_combat(cfg)
+	_check_scavenge_rules(cfg)
 
 	var tough = ScavengeSim.new(cfg, 7, "alkali", 3)
 	_check(tough.enemies[0]["max_hp"] > ScavengeSim.new(cfg, 7, "alkali", 0).enemies[0]["max_hp"], "regions taken on later have tougher creatures")
@@ -1701,6 +1717,80 @@ func _check_scavenge_combat(cfg: Dictionary) -> void:
 
 
 ## Stages cost cells to launch; a loss hands some back, a win doesn't, and old saves get a stake.
+func _check_scavenge_rules(cfg: Dictionary) -> void:
+	# Dash: quick, untouchable, on a cooldown.
+	var d = ScavengeSim.new(cfg, 7, "carbon", 0)
+	d.enemies.clear()
+	var start: Vector2 = d.pos
+	var open: float = d.level.ray_to_wall(d.pos, d.forward(), 10.0)
+	_check(d.dash(Vector2(0, 1)) and not d.dash(Vector2(0, 1)), "a dash starts, then has to recharge")
+	for i in 6:
+		d.step(0.05, Vector2.ZERO)
+	var dashed: float = d.pos.distance_to(start)
+	_check(open < 3.0 or dashed > 1.8, "a dash covers about two meters in a blink (%.1fm)" % dashed)
+	var hp_before: float = d.hp
+	d.dash_ready = 0.0
+	d.dash()
+	d._hurt(20.0, d.pos)
+	_check(d.hp == hp_before, "nothing lands on a dashing survivor")
+
+	# Each region type has a rule, and the rules do what they say.
+	var types: Array = ["alkali", "alkaline", "transition", "metalloid", "carbon", "halogen", "noble", "radioactive"]
+	_check(types.all(func(t): return (cfg["region_rules"] as Dictionary).has(t)), "every region type plays by its own rule")
+	var v = ScavengeSim.new(cfg, 7, "alkali", 0)
+	v.enemies.clear()
+	var pop: Dictionary = v._spawn("skitter", v.pos + Vector2(0.8, 0), true)
+	pop["stagger"] = 99.0
+	v._kill(pop)
+	for i in ceili(float(cfg["region_rules"]["alkali"]["fuse"]) / 0.05) + 1:
+		v.step(0.05, Vector2.ZERO)
+	_check(v.hp < v.max_hp, "volatile: a creature bursts a moment after it falls, hurting anyone close")
+	var n = ScavengeSim.new(cfg, 7, "noble", 0)
+	n.enemies.clear()
+	var shell: Dictionary = n._spawn("brute", n.pos + Vector2(3, 0), true)
+	var hp0: float = shell["hp"]
+	n._damage(shell, 20.0, false)
+	var body_loss: float = hp0 - shell["hp"]
+	var shield_loss: float = shell["max_shield"] - shell["shield"]
+	n._damage(shell, 20.0, true)
+	_check(shell["max_shield"] > 0.0 and body_loss == 0.0 and shield_loss < 20.0 and shell["max_shield"] - shell["shield"] >= shield_loss + 20.0 - 0.01,
+		"shielded: ordinary hits barely scratch a shield, weak-spot hits break it")
+	var r = ScavengeSim.new(cfg, 7, "radioactive", 0)
+	r.enemies.clear()
+	for i in 60:
+		r.step(0.05, Vector2.ZERO)
+	_check(r.hp < r.max_hp, "irradiated: standing still soaks up radiation")
+	var h = ScavengeSim.new(cfg, 7, "halogen", 0)
+	h.enemies.clear()
+	h._splat({"id": 1, "kind": "crawler", "launch": h.pos, "pos": h.pos}, h.pos)
+	for i in 20:
+		h.step(0.05, Vector2.ZERO)
+	_check(h.puddles.size() == 1 and h.hp < h.max_hp, "corrosive: spit leaves a burning puddle")
+	var a = ScavengeSim.new(cfg, 7, "alkaline", 0)
+	var c = ScavengeSim.new(cfg, 7, "carbon", 0)
+	_check(c.enemies.size() > ScavengeSim.new(cfg, 7, "", 0).enemies.size() and a.rule_is("armored"), "swarming regions field bigger packs")
+
+	# Extraction: reaching the beacon starts the uplink, which only charges inside the zone.
+	var x = ScavengeSim.new(cfg, 7, "carbon", 0)
+	x.enemies.clear()
+	x.pos = x.exit_pos() + Vector2(1.0, 0)
+	x.step(0.05, Vector2.ZERO)
+	var arrived: int = x.enemies.size()
+	_check(x.extracting and arrived > 0, "reaching the beacon starts the uplink, and the first wave comes at once")
+	x.enemies.clear()
+	var hold: float = cfg["extraction"]["hold_radius"]
+	var away := Vector2.ZERO
+	for dir in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+		if x.level.footprint_open(x.exit_pos() + dir * (hold + 1.0), 0.3):
+			away = x.exit_pos() + dir * (hold + 1.0)
+	x.pos = away
+	var held: float = x.extract_progress
+	for i in 20:
+		x.enemies.clear()
+		x.step(0.05, Vector2.ZERO)
+	_check(away != Vector2.ZERO and x.extract_progress == held and x.state == "playing", "the uplink pauses while the survivor is out of the zone")
+
+
 func _check_stage_costs(stake: int) -> void:
 	var first := Game.stage_by_id("nw1")
 	var core_stage: Dictionary = Game.stages.filter(func(st): return st.get("boss_stage", false))[0]

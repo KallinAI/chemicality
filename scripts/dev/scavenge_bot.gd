@@ -73,6 +73,19 @@ func step(dt: float) -> void:
 	var dodge := _dodge()
 	if dodge != Vector2.ZERO:
 		input["move"] = dodge
+		# Big attacks get a dash when one is ready.
+		if _big_attack_coming():
+			sim.dash(dodge)
+	else:
+		var clear := _hazard_escape()
+		if clear != Vector2.ZERO:
+			input["move"] = clear
+	# Radiation building: keep on the move, side to side.
+	if sim.radiation() > 0.5 and input["move"].length() < 0.5:
+		input["move"] = Vector2(_strafe, 0.0)
+	# Holding the beacon: drift back toward it before leaving the zone.
+	if sim.extracting and sim.pos.distance_to(sim.exit_pos()) > float(sim.cfg["extraction"]["hold_radius"]) * 0.7:
+		input["move"] = _local((sim.exit_pos() - sim.pos).normalized())
 	var close: bool = sim.enemies.any(func(e): return e["awake"] and sim.pos.distance_to(e["pos"]) < 3.0)
 	sim.step(dt, input["move"], input["turn"], input.get("lift", 0.0), input["fire"] and (sim.heat < 0.85 or close))
 
@@ -91,6 +104,21 @@ func _dodge() -> Vector2:
 			if (sim.pos - e["pos"]).dot(side) < 0.0:
 				side = -side
 			return _local(side)
+	return Vector2.ZERO
+
+
+func _big_attack_coming() -> bool:
+	return sim.enemies.any(func(e): return e["slamming"] or e["charge_state"] == "aim")
+
+
+## Stepping clear of a body about to burst or a burning puddle underfoot.
+func _hazard_escape() -> Vector2:
+	for f in sim.fuses:
+		if sim.pos.distance_to(f["pos"]) < float(sim.rule["radius"]) + 0.6 and f["fuse"] < float(sim.rule["fuse"]) - REACTION:
+			return _local((sim.pos - f["pos"]).normalized())
+	for p in sim.puddles:
+		if sim.pos.distance_to(p["pos"]) < float(p["radius"]) + 0.3:
+			return _local((sim.pos - p["pos"]).normalized())
 	return Vector2.ZERO
 
 
@@ -126,6 +154,8 @@ func _threat(dt: float):
 
 
 func _goal() -> Vector2:
+	if sim.extracting:
+		return sim.exit_pos()
 	var best: Vector2 = sim.exit_pos()
 	var best_d := INF
 	for p in sim.pickups:

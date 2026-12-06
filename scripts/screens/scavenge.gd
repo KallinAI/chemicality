@@ -28,6 +28,11 @@ const RECOIL_TIME := 0.17
 const MOUSE_TURN := 0.0020
 const STEP_LENGTH := 1.30
 const DANGER := Color("#ff9b65")
+const BASE_FOV := 72.0
+## A dash widens the view a touch, for a sense of speed.
+const DASH_FOV := 7.0
+## Burning puddles (corrosive regions) on the ground.
+const ACID := Color("#b7f25a")
 const MAX_SIM_STEP := 0.05
 const MAX_FRAME_TIME := 0.10
 ## The mouse button counts as a held key for firing.
@@ -76,12 +81,18 @@ var strafe_lean := 0.0
 var sway := 0.0
 var vent := 0.0
 var warnings := {}
+var dash_queued := false
+## Ground markings for region hazards (bursting bodies, puddles) by id, and the extraction zone.
+var hazard_marks := {}
+var hold_ring: MeshInstance3D
 var flash := 0.0
 var recoil := 0.0
 var shot_at := Vector3.ZERO
 var marker := 0.0
 var marker_kill := false
 var marker_crit := false
+## The last hit landed on a shield (shielded regions), drawn in the shield color.
+var marker_shield := false
 var guardian_seen := false
 var wild_actor: WildView
 var beacon_dish: Node3D
@@ -185,7 +196,7 @@ func _build_world(tid: String, seed_value: int) -> void:
 	fill.light_energy = 0.23
 	world.add_child(fill)
 	camera = Camera3D.new()
-	camera.fov = 72.0
+	camera.fov = BASE_FOV
 	camera.near = 0.05
 	camera.far = 134.0
 	world.add_child(camera)
@@ -453,10 +464,15 @@ func _draw_effects() -> void:
 		effects_layer.draw_line(c + d * 3, c + d * 7, Color("#081018"), 3.0)
 		effects_layer.draw_line(c + d * 3, c + d * 7, cross_col, 1.0)
 	if marker > 0.0:
-		var col := Color(UI.BAD if marker_kill else (UI.WARN if marker_crit else Color.WHITE), minf(1.0, marker / 0.1))
+		var col := Color(UI.BAD if marker_kill else (UI.WARN if marker_crit else (Color("#8fd3ff") if marker_shield else Color.WHITE)), minf(1.0, marker / 0.1))
 		var r := 9.0 if marker_kill else 7.0
 		for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
 			effects_layer.draw_line(c + d * 4, c + d * r, col, 1.5)
+	if sim.dash_ready > 0.0:
+		# The dash recharging: a short bar under the crosshair that fills back up.
+		var ready := 1.0 - sim.dash_ready / float(sim.cfg["player"]["dash"]["cooldown"])
+		effects_layer.draw_rect(Rect2(c + Vector2(-9, 12), Vector2(18, 2)), Color(0, 0, 0, 0.55))
+		effects_layer.draw_rect(Rect2(c + Vector2(-9, 12), Vector2(18 * ready, 2)), Color(UI.TEXT, 0.8))
 	if sim.extract_progress > 0.0:
 		var t: float = sim.extract_progress / float(Game.scavenge["extract_seconds"])
 		effects_layer.draw_arc(c, 22.0, -PI / 2.0, -PI / 2.0 + TAU * t, 40, UI.CHARGE, 3.0)
@@ -597,9 +613,12 @@ func _update_hud() -> void:
 		vitals_bar.queue_redraw()
 	UI.set_text(cells_label, "%d" % sim.cells)
 	var dist: float = sim.pos.distance_to(sim.exit_pos())
-	if sim.extract_progress > 0.0:
-		UI.set_text(beacon_label, "EXTRACTING")
-		UI.set_text(objective, "Hold position to extract")
+	if sim.extracting:
+		var pct := roundi(100.0 * sim.extract_progress / float(sim.cfg["extract_seconds"]))
+		UI.set_text(beacon_label, "UPLINK %d%%" % pct)
+		UI.set_text(objective, "Hold the area around the beacon" if sim.in_extraction_zone() else "Uplink paused: get back to the beacon!")
+	elif sim.radiation() > 0.4:
+		UI.set_text(objective, "Radiation building: keep moving!")
 	else:
 		var rel := angle_difference(sim.yaw, (sim.exit_pos() - sim.pos).angle())
 		var arrow := "ahead" if absf(rel) < 0.4 else ("behind" if absf(rel) > 2.6 else ("right" if rel > 0.0 else "left"))
@@ -610,6 +629,22 @@ func _update_hud() -> void:
 			goal = "Stand beside %s to calm it" % _wild_name()
 		UI.set_text(beacon_label, "%dm %s" % [roundi(dist), arrow])
 		UI.set_text(objective, goal)
+
+
+var _told := {}
+
+
+## A hint shown the first time something happens in a run.
+func _once(key: String, text: String, col := UI.CHARGE) -> void:
+	if not _told.has(key):
+		_told[key] = true
+		_say(text, col)
+
+
+func _drop_mark(key: String) -> void:
+	if hazard_marks.has(key):
+		hazard_marks[key].queue_free()
+		hazard_marks.erase(key)
 
 
 func _say(text: String, col := UI.CHARGE) -> void:
@@ -666,7 +701,11 @@ func _play(dt: float) -> void:
 	var move := Vector2(float(_down(KEY_D)) - float(_down(KEY_A)), float(_down(KEY_W)) - float(_down(KEY_S)))
 	var turn := (float(_down(KEY_RIGHT)) - float(_down(KEY_LEFT)) + float(_down(KEY_E)) - float(_down(KEY_Q))) * float(Game.scavenge["player"]["turn_speed"]) * dt
 	var lift := (float(_down(KEY_UP)) - float(_down(KEY_DOWN))) * dt * 1.65
+	if dash_queued:
+		dash_queued = false
+		sim.dash(move)
 	sim.step(dt, move, turn, lift, _down(KEY_SPACE) or _down(KEY_MOUSE_FIRE))
+	camera.fov = lerpf(camera.fov, BASE_FOV + (DASH_FOV if sim.dash_time > 0.0 else 0.0), minf(1.0, dt * 18.0))
 	_walk_feedback(dt)
 	for ev in sim.events:
 		_react(ev)
@@ -711,6 +750,7 @@ func _react(ev: Dictionary) -> void:
 			sfx.play("shot", 0.8)
 		"hit":
 			marker_crit = bool(ev.get("crit", false))
+			marker_shield = bool(ev.get("shielded", false))
 			sfx.play("crit" if marker_crit else "hit", 0.8)
 			marker = 0.18 if marker_crit else 0.12
 			marker_kill = false
@@ -775,6 +815,43 @@ func _react(ev: Dictionary) -> void:
 		"spawn":
 			sfx.play("spawn")
 			_say("Something heard you...", UI.WARN)
+		"dash":
+			sfx.play("vent", 0.5)
+		"dodged":
+			sfx.play("empty", 0.7)
+		"fuse":
+			var mark := Terrain.ground_light(ev["at"], float(ev["radius"]), Color(DANGER, 0.5), true, sim.level)
+			world.add_child(mark)
+			hazard_marks["fuse%d" % ev["id"]] = mark
+			sfx.play("windup_crawler", 0.7)
+			_once("volatile", "It's about to burst! Get clear!", DANGER)
+		"burst":
+			_drop_mark("fuse%d" % ev["id"])
+			sfx.play("slam", 0.7)
+			_burst(sim.level.on_floor(ev["at"], 0.4), DANGER, 16, 0.06, 3.0)
+		"puddle":
+			var puddle: Dictionary = ev["puddle"]
+			var pool := Terrain.ground_light(puddle["pos"], float(puddle["radius"]), Color(ACID, 0.55), false, sim.level)
+			world.add_child(pool)
+			hazard_marks["pool%d" % puddle["id"]] = pool
+		"puddle_gone":
+			_drop_mark("pool%d" % ev["id"])
+		"arc":
+			_burst(sim.level.on_floor(ev["to"], 0.6), SHOT_COLOR, 7, 0.04, 1.6)
+		"shield_break":
+			sfx.play("crit", 0.7)
+			_burst(sim.level.on_floor(ev["at"], 0.7), Color("#8fd3ff"), 12, 0.05, 2.2)
+		"extract_start":
+			sfx.play("extract", 0.7)
+			hold_ring = Terrain.ground_light(sim.exit_pos(), float(sim.cfg["extraction"]["hold_radius"]), Color(SHOT_COLOR, 0.75), true, sim.level)
+			world.add_child(hold_ring)
+			_say("Uplink started! Hold the area around the beacon.", UI.CHARGE)
+		"extract_paused":
+			_say("Uplink paused: get back inside the ring!", UI.WARN)
+		"wave":
+			sfx.play("spawn")
+			if int(ev["index"]) > 0:
+				_say("Wave %d of %d incoming!" % [int(ev["index"]) + 1, int(ev["count"])], UI.BAD)
 		"wild_seen":
 			startled_until = sim.time + 0.32
 			sfx.play("greeting", 0.85)
@@ -934,7 +1011,10 @@ func _input(event: InputEvent) -> void:
 				_resume()
 			get_viewport().set_input_as_handled()
 		elif overlay == null:
-			keys[event.physical_keycode if event.physical_keycode != 0 else event.keycode] = event.pressed
+			var code: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
+			keys[code] = event.pressed
+			if event.pressed and not event.echo and code == KEY_SHIFT:
+				dash_queued = true
 			get_viewport().set_input_as_handled()
 	elif overlay != null:
 		return
@@ -983,9 +1063,10 @@ func _intro() -> void:
 		var next_region := String(choices[(at + 1) % choices.size()])
 		box.add_child(UI.place(UI.button("<", func(): main.goto("scavenge", {"region": prev_region}), 8), 400, 127, 30, 16))
 		box.add_child(UI.place(UI.button(">", func(): main.goto("scavenge", {"region": next_region}), 8), 438, 127, 30, 16))
-	box.add_child(UI.place(UI.wrap_label("Find reactor cells in supply crates and by defeating hostiles. Reach the beacon to keep everything. If you fall or turn back, you keep a quarter.", 296, 8, UI.DIM), 172, 146, 296, 36))
-
-	box.add_child(UI.place(UI.wrap_label("WASD move  /  Mouse or arrows aim  /  Click or Space fire  /  Esc pause", 296, 7, UI.DIM), 172, 189, 296, 22))
+	box.add_child(UI.place(UI.wrap_label("Gather cells from crates and fallen hostiles. Hold the beacon through its uplink to keep them all; fall or turn back and keep a quarter.", 296, 8, UI.DIM), 172, 144, 296, 32))
+	if not sim.rule.is_empty():
+		box.add_child(UI.place(UI.wrap_label("%s:  %s" % [String(sim.rule["name"]).to_upper(), String(sim.rule["tip"])], 296, 7, UI.WARN), 172, 176, 296, 18))
+	box.add_child(UI.place(UI.wrap_label("WASD move  /  Mouse aim  /  Click fire  /  Shift dash  /  Esc pause", 296, 7, UI.DIM), 172, 198, 296, 12))
 	_look_control(box, 215)
 	box.add_child(UI.place(UI.button("Back", _leave, 9), 172, 242, 100, 22))
 	box.add_child(UI.place(UI.primary(UI.button("SET OUT", _begin, 10), region_col), 348, 240, 120, 24))
