@@ -704,7 +704,7 @@ func _play(dt: float) -> void:
 	if dash_queued:
 		dash_queued = false
 		sim.dash(move)
-	sim.step(dt, move, turn, lift, _down(KEY_SPACE) or _down(KEY_MOUSE_FIRE))
+	sim.step(dt, move, turn, lift, _down(KEY_MOUSE_FIRE))
 	camera.fov = lerpf(camera.fov, BASE_FOV + (DASH_FOV if sim.dash_time > 0.0 else 0.0), minf(1.0, dt * 18.0))
 	_walk_feedback(dt)
 	for ev in sim.events:
@@ -1013,7 +1013,7 @@ func _input(event: InputEvent) -> void:
 		elif overlay == null:
 			var code: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
 			keys[code] = event.pressed
-			if event.pressed and not event.echo and code == KEY_SHIFT:
+			if event.pressed and not event.echo and code == KEY_SPACE:
 				dash_queued = true
 			get_viewport().set_input_as_handled()
 	elif overlay != null:
@@ -1066,7 +1066,7 @@ func _intro() -> void:
 	box.add_child(UI.place(UI.wrap_label("Gather cells from crates and fallen hostiles. Hold the beacon through its uplink to keep them all; fall or turn back and keep a quarter.", 296, 8, UI.DIM), 172, 144, 296, 32))
 	if not sim.rule.is_empty():
 		box.add_child(UI.place(UI.wrap_label("%s:  %s" % [String(sim.rule["name"]).to_upper(), String(sim.rule["tip"])], 296, 7, UI.WARN), 172, 176, 296, 18))
-	box.add_child(UI.place(UI.wrap_label("WASD move  /  Mouse aim  /  Click fire  /  Shift dash  /  Esc pause", 296, 7, UI.DIM), 172, 198, 296, 12))
+	box.add_child(UI.place(UI.wrap_label("WASD move  /  Mouse aim  /  Click fire  /  Space dash  /  Esc pause", 296, 7, UI.DIM), 172, 198, 296, 12))
 	_look_control(box, 215)
 	box.add_child(UI.place(UI.button("Back", _leave, 9), 172, 242, 100, 22))
 	box.add_child(UI.place(UI.primary(UI.button("SET OUT", _begin, 10), region_col), 348, 240, 120, 24))
