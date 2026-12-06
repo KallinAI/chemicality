@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
 
+#include "res://assets/art/scavenge/grade.gdshaderinc"
+
 uniform vec4 tint : source_color = vec4(0.2, 0.8, 0.9, 0.35);
 uniform float ring_strength : hint_range(0.0, 1.0) = 0.0;
 

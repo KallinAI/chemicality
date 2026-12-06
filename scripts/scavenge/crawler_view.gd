@@ -1,6 +1,7 @@
 extends Node3D
 ## Rigid links and fitted armor from the Crawler's Blender scene.
 
+const ArmorFinish = preload("res://scripts/scavenge/armor_finish.gd")
 const MODEL := preload("res://assets/art/scavenge/crawler-v2.glb")
 const SpitView = preload("res://scripts/scavenge/spit_view.gd")
 const UPPER_LENGTH := 0.258
@@ -41,6 +42,8 @@ var _has_floor_pose := false
 func _ready() -> void:
 	var model := MODEL.instantiate()
 	add_child(model)
+	var armor := model.find_child("CrawlerArmor", true, false) as MeshInstance3D
+	ArmorFinish.apply(armor.mesh)
 	_skeleton = model.find_child("Skeleton3D", true, false) as Skeleton3D
 	_body_bone = _skeleton.find_bone("Shell")
 	var shell_rest := _skeleton.get_bone_global_rest(_body_bone)

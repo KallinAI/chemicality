@@ -7,8 +7,7 @@ the run simulation. The [manifest](prompts.json) records the built-in ImageGen p
   viewmodel pivots around the crosshair, and the tracer connects the aperture to the world impact.
 - **Enemy projectiles.** A faceted slug and tapered wake follow the simulated projectile. The
   color follows the attacker's emitter, and the impact spray lands on the survivor or the rock.
-- **Hostiles.** The 3D chassis share designs with the tower-defense enemies. Wild companions use
-  the painted species art.
+- **Hostiles.** The 3D chassis share designs with the tower-defense enemies. Wild companions use articulated [field models](field/) with pigments sampled from their species portraits. The six legendary creatures have individual models.
 - **Crawler.** [Blender source](crawler-source/crawler.blend), [painted enamel](crawler-source/blue-steel-v1.png),
   and [runtime model](crawler-v2.glb). Six claws plant in alternating groups, and the optic
   changes color as the projectile charges.
@@ -28,10 +27,10 @@ the run simulation. The [manifest](prompts.json) records the built-in ImageGen p
   legs take its weight while the two hammer shoes lift for the slam. The frame drops to brace for a
   charge, and the reactor sputters after a crash. The board sprite was painted from the rig's
   Tower-defense sprite camera.
-- **Canyon.** The two geology and distant ridge atlases follow the board class
-  order. The first holds Alkali, Earth, Metals, and Metalloid. The second holds Lattice, Halogen,
-  Noble, and Radioactive. Regional dressing uses a separate seeded random stream.
-- **Survey equipment.** The atlas holds the wreck, extraction beacon, cache, and medkit in reading order.
+- **Canyon.** The near cliffs are jointed meshes with dipping beds, chipped rims and fallen wedges of the same stone. The exported material combines scanned rock faces with the regional palette. Soil, deposited sediment and shallow brine keep their painted surfaces. The [cliff material baker](../../../tools/scavenge_art/cliff_faces.py) packs a color map and a normal-and-cavity map for each rock family.
+- **Rock scans.** James Ray Cock, Dario Barresi and Jenelle van Heerden made [Cliff Side](https://polyhaven.com/a/cliff_side). Amal Kumar made [Marble Cliff 04](https://polyhaven.com/a/marble_cliff_04) and [Marble Cliff 06](https://polyhaven.com/a/marble_cliff_06). Dimitrios Savva made [Rock Face 04](https://polyhaven.com/a/rock_face_04). Poly Haven distributes the scans under [CC0](https://polyhaven.com/license).
+- **Banks and ridges.** Agave, sedge, bracket colonies, and shale accumulate at the foot of the rock. Salt polygons and stepped halite mark the flats. Chalk cuts and rust mesas carry the natural arches. Silicon sprays, graphite blades, mangrove roots, luminous veilcaps, and steaming fumaroles identify the other provinces. The [regional specimens](../../../tools/scavenge_art/provinces.py) use NumPy. The [habitat models](../../../tools/scavenge_art/habitat.py) use NumPy. The [outcrop sculptor](../../../tools/scavenge_art/outcrops.py) also uses SciPy, scikit-image, and fast-simplification. The [surface baker](../../../tools/scavenge_art/sediment.py) builds the relief and cloud textures with NumPy and Pillow.
+- **Survey equipment.** The lander, articulated relay, cell cache and medical case are full 3D models. Their [model sources](../../../tools/scavenge_art/) regenerate the shipped glTF files. Run `survey.py` or `wildlife.py` with Python and NumPy. `pigments.py` also uses Pillow to sample the field-guide portraits.
 
 The Blender files have an export collection and a hidden collection with individual castings and
 panels. Export the selected rig, armor, and emitter as binary glTF with skins enabled and Y up.

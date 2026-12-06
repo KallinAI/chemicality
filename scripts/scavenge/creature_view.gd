@@ -5,22 +5,27 @@ const Sim = preload("res://scripts/scavenge/sim.gd")
 const Terrain = preload("res://scripts/scavenge/terrain.gd")
 const CrawlerView = preload("res://scripts/scavenge/crawler_view.gd")
 const RiggedHostile = preload("res://scripts/scavenge/rigged_hostile.gd")
+# Narrow the larger forms slightly without moving the reactor targets vertically.
+const BODY_WIDTH := {"crawler": 0.92, "brute": 0.96, "titan": 0.90}
 const FALL_TIME := {"crawler": 0.33, "skitter": 0.29, "brute": 0.52, "titan": 0.74}
 
 var rig := Node3D.new()
 var crawler: CrawlerView
 var hostile: RiggedHostile
+var level: Terrain.Level
 var kind: String
 var at: Vector2
 var last_time := -1.0
 var strike_at := -10.0
 
 
-func _init(enemy: Dictionary) -> void:
+func _init(enemy: Dictionary, ground: Terrain.Level = null) -> void:
+	level = ground
 	kind = String(enemy["kind"])
 	at = enemy["pos"]
 	var width := Sim.hit_radius(enemy)
 	add_child(Terrain.ground_light(Vector2.ZERO, width * 1.54, Color(0.01, 0.02, 0.03, 0.65), false))
+	rig.scale.x = BODY_WIDTH.get(kind, 1.0)
 	add_child(rig)
 	if kind == "crawler":
 		crawler = CrawlerView.new()
@@ -28,7 +33,9 @@ func _init(enemy: Dictionary) -> void:
 	else:
 		hostile = RiggedHostile.new(kind)
 		rig.add_child(hostile)
-	position = Vector3(at.x, 0, at.y)
+	position = level.on_floor(at) if level != null else Vector3(at.x,0,at.y)
+	if level != null:
+		basis = level.floor_basis(at)
 
 
 func strike(time: float) -> void:
@@ -46,7 +53,9 @@ func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length:
 	var next: Vector2 = enemy["pos"]
 	var travel := next - at
 	at = next
-	position = Vector3(at.x, 0, at.y)
+	position = level.on_floor(at) if level != null else Vector3(at.x,0,at.y)
+	if level != null:
+		basis = level.floor_basis(at)
 	var facing := travel if travel.length_squared() > 0.00001 else target - at
 	var charging := String(enemy["charge_state"])
 	if charging != "" or (kind == "titan" and float(enemy["stagger"]) > 0.0):

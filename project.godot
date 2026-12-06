@@ -40,4 +40,5 @@ window/stretch/scale_mode.web="fractional"
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+lights_and_shadows/directional_shadow/size=1024
 environment/defaults/default_clear_color=Color(0.0588, 0.0706, 0.0902, 1)

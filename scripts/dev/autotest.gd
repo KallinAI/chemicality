@@ -1451,8 +1451,9 @@ func _suite_scavenge() -> void:
 func _check_scavenge() -> void:
 	var cfg: Dictionary = Game.scavenge
 	var maps_ok := true
-	for seed_value in range(1, 41):
-		var s = ScavengeSim.new(cfg, seed_value, "alkali", 0)
+	for seed_value in range(1, 41) + [84, 136]:
+		var province: String = Game.regions[seed_value % Game.regions.size()]["type"]
+		var s = ScavengeSim.new(cfg, seed_value, province, 0)
 		var lv = s.level
 		var dist: PackedInt32Array = lv.distances(lv.start)
 		var reachable: bool = lv.rooms.all(func(r: Rect2i): return dist[r.get_center().y * lv.size + r.get_center().x] >= 0)
@@ -1461,7 +1462,7 @@ func _check_scavenge() -> void:
 		if lv.rooms.size() < 5 or not reachable or spread < 12 or not placed or s.enemies.is_empty():
 			print("    seed %d: %d rooms, reachable %s, exit %d steps away, placed %s" % [seed_value, lv.rooms.size(), reachable, spread, placed])
 			maps_ok = false
-	_check(maps_ok, "40 scavenge maps: 5+ rooms all connected, the exit well away from the start, everything placed on open ground")
+	_check(maps_ok, "42 scavenge maps across all provinces have connected rooms, an open route around the lander, and a distant exit")
 
 	var s = ScavengeSim.new(cfg, 7, "alkali", 0)
 	s.enemies.clear()
@@ -1469,7 +1470,7 @@ func _check_scavenge() -> void:
 	var wall: float = s.level.ray_to_wall(s.pos, f, 40.0)
 	var near: Dictionary = s._spawn("crawler", s.pos + f * minf(2.5, wall - 0.5), true)
 	var far: Dictionary = s._spawn("crawler", s.pos + f * (wall + 1.5), true)
-	s.pitch = atan2(0.62 - ScavengeSim.EYE_HEIGHT, s.pos.distance_to(near["pos"]))
+	s.pitch = atan2(s.level.floor_height(near["pos"]) + 0.62 - s.eye_position().y, s.pos.distance_to(near["pos"]))
 	s.shoot()
 	_check(near["hp"] < near["max_hp"] and far["hp"] == far["max_hp"], "a shot hits the creature in front and not one behind a wall")
 	_check(not s.shoot(), "the weapon has to cool down between shots")
@@ -1593,7 +1594,7 @@ func _check_scavenge_combat(cfg: Dictionary) -> void:
 	var ahead: float = c.level.ray_to_wall(c.pos, c.forward(), 40.0)
 	var dummy: Dictionary = c._spawn("brute", c.pos + c.forward() * minf(3.0, ahead - 0.6), true)
 	dummy["windup"] = 0.3
-	c.pitch = atan2(ScavengeSim.hit_height(dummy) * 0.70 - ScavengeSim.EYE_HEIGHT, c.pos.distance_to(dummy["pos"]))
+	c.pitch = atan2(c.level.floor_height(dummy["pos"]) + ScavengeSim.hit_height(dummy) * 0.70 - c.eye_position().y, c.pos.distance_to(dummy["pos"]))
 	c.shoot()
 	_check(is_equal_approx(dummy["max_hp"] - dummy["hp"], float(w["damage"]) * float(w["weak_mult"])), "a dead-center shot strikes the weak spot for extra damage")
 	_check(dummy["windup"] == 0.3 and dummy["stagger"] == 0.0, "a heavy creature's wind-up isn't spoiled by a hit")
@@ -1746,6 +1747,15 @@ func _check(ok: bool, what: String) -> void:
 func _check_scavenge_aim(cfg: Dictionary) -> void:
 	var s := ScavengeSim.new(cfg, 42, "transition")
 	s.enemies.clear()
+	# This lane isolates wall and body intersections on a flat shelf. First exercise
+	# a real uphill shot against the grade used by the generated floor mesh.
+	s.level.grade_axis = Vector2.RIGHT
+	s.level.grade_offset = 0
+	var origin: Vector3 = s.level.on_floor(Vector2(8,18),0.95)
+	var grade_hit: float = s.level.ray_to_floor(origin,Vector3.RIGHT,16.0)
+	_check(is_equal_approx(grade_hit,6.0) and is_equal_approx(s.level.on_floor(Vector2(8+grade_hit,18)).y,origin.y),
+		"a level shot meets the uphill shelf at its rendered height")
+	s.level.grade_axis = Vector2.ZERO
 	s.level.grid.fill(0)
 	for y in range(8, 11):
 		for x in range(8, 18):
@@ -1756,12 +1766,13 @@ func _check_scavenge_aim(cfg: Dictionary) -> void:
 	var skitter := s._spawn("skitter", s.pos + Vector2(4, 0), true)
 	s.pitch = 0.05
 	_check(s.trace_shot()["surface"] == "wall", "looking slightly over a skitter puts the shot into the cliff behind it")
-	s.pitch = atan2(0.52 - ScavengeSim.EYE_HEIGHT, 4.0)
+	s.pitch = atan2(s.level.floor_height(skitter["pos"]) + 0.52 - s.eye_position().y, 4.0)
 	var trace := s.trace_shot()
 	var impact: Vector3 = trace["at"]
 	var sight := (impact - s.eye_position()).normalized()
 	_check(trace["target"] == skitter and sight.distance_to(s.sight_direction()) < 0.0001
-		and impact.y > 0.0 and impact.y < ScavengeSim.hit_height(skitter), "the painted target's height and the sight ray determine the impact")
+		and impact.y > s.level.floor_height(skitter["pos"]) and impact.y < s.level.floor_height(skitter["pos"]) + ScavengeSim.hit_height(skitter),
+		"the target height above the grade and the sight ray determine the impact")
 	s.pitch = -0.75
 	_check(s.trace_shot()["surface"] == "floor", "aiming down strikes the floor ahead of the creature")
 	s.pitch = 0.75

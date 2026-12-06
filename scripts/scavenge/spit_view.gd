@@ -1,6 +1,7 @@
 extends Node3D
 ## A hot, tumbling slug with a tapered ion trail. Local -Z follows the flight direction.
 
+const Level = preload("res://scripts/scavenge/level.gd")
 const FLIGHT_HEIGHT := 0.75
 const CRAWLER_CHARGE := Color("#6bff9a")
 const ATTACK_COLORS := {
@@ -21,21 +22,23 @@ static var _wake_materials: Dictionary[Color, StandardMaterial3D] = {}
 var _body: MeshInstance3D
 var _wake: MeshInstance3D
 var _phase: float
+var level: Level
 
 
 static func color_for(projectile: Dictionary) -> Color:
 	return ATTACK_COLORS.get(projectile.get("kind", ""), CRAWLER_CHARGE)
 
 
-static func point(projectile: Dictionary) -> Vector3:
+static func point(projectile: Dictionary, ground: Level = null) -> Vector3:
 	var at: Vector2 = projectile["pos"]
 	var launch: Vector2 = projectile.get("launch", at)
 	var height := lerpf(float(projectile.get("launch_height", FLIGHT_HEIGHT)), FLIGHT_HEIGHT,
 		smoothstep(0.0, 1.3, launch.distance_to(at)))
-	return Vector3(at.x, height, at.y)
+	return ground.on_floor(at,height) if ground != null else Vector3(at.x,height,at.y)
 
 
-func _init(projectile: Dictionary) -> void:
+func _init(projectile: Dictionary, ground: Level = null) -> void:
+	level = ground
 	var velocity: Vector2 = projectile["vel"]
 	rotation.y = atan2(-velocity.x, -velocity.y)
 	_phase = fposmod(float(projectile["id"]) * 1.618, TAU)
@@ -49,7 +52,7 @@ func _init(projectile: Dictionary) -> void:
 
 
 func pose(projectile: Dictionary, time: float) -> void:
-	position = point(projectile)
+	position = point(projectile,level)
 	var travel: Vector2 = projectile["pos"] - projectile.get("launch", projectile["pos"])
 	var turn := time * 5.8 + _phase
 	_body.rotation.z = turn

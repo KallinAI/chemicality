@@ -22,6 +22,7 @@ const MAX_PITCH := PI * 0.29
 
 var cfg: Dictionary
 var level: Level
+var static_impact: Callable
 var rng := RandomNumberGenerator.new()
 var etype := ""
 var hp_mult := 1.0
@@ -77,7 +78,7 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 	etype = enemy_type
 	hp_mult = 1.0 + float(cfg.get("tier_hp_step", 0.0)) * tier
 	damage_mult = 1.0 + float(cfg.get("tier_damage_step", 0.0)) * tier
-	level = Level.generate(cfg, seed_value)
+	level = Level.generate(cfg, seed_value, enemy_type)
 	max_hp = float(cfg["player"]["hp"])
 	hp = max_hp
 	pos = level.center_of(level.start)
@@ -89,12 +90,13 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 		if reach > best:
 			best = reach
 			yaw = a * TAU / 8.0
+	level.place_lander(forward())
 	for pack in level.packs:
 		for i in pack["kinds"].size():
 			_spawn(String(pack["kinds"][i]), level.center_of(pack["cells"][i]) + Vector2(rng.randf_range(-0.4, 0.4), rng.randf_range(-0.4, 0.4)), false)
 	var guard := String(cfg.get("guardian", ""))
 	if guard != "":
-		var g := _spawn(guard, exit_pos() + Vector2(0.5, 0.5), false)
+		var g := _spawn(guard, exit_pos() + Vector2(1.28, 1.28), false)
 		g["guardian"] = true
 	for p in level.pickups:
 		var amount := 0
@@ -136,7 +138,7 @@ func look(turn: float, lift: float) -> void:
 
 
 func eye_position() -> Vector3:
-	return Vector3(pos.x, EYE_HEIGHT, pos.y)
+	return level.on_floor(pos, EYE_HEIGHT)
 
 
 func sight_direction() -> Vector3:
@@ -252,7 +254,7 @@ func _slide(from: Vector2, delta: Vector2, radius: float) -> Vector2:
 
 
 func _blocked(p: Vector2, radius: float) -> bool:
-	return not level.footprint_open(p, radius)
+	return not level.footprint_open(p, radius) or level.lander_blocks(p,radius)
 
 
 ## Heat bleeds off once the weapon has rested a moment; an overheated weapon vents faster but stays
@@ -283,12 +285,18 @@ func trace_shot() -> Dictionary:
 	var limit := float(cfg["weapon"]["range"])
 	var distance := limit
 	var surface := ""
-	var wall := level.ray_to_wall(pos, f, limit * planar_scale, EYE_HEIGHT, ray.y / planar_scale)
-	if wall < limit * planar_scale:
-		distance = wall / planar_scale
-		surface = "wall"
-	if ray.y < 0.0:
-		var floor_distance := -EYE_HEIGHT / ray.y
+	if static_impact.is_valid():
+		# At runtime trace the displayed bank, plateau, and instrument meshes.
+		distance = static_impact.call(eye, ray, limit)
+		if distance < limit:
+			var at := eye + ray*distance
+			surface = "floor" if absf(level.floor_height(Vector2(at.x,at.z))-at.y) < 0.035 else "wall"
+	else:
+		var wall := level.ray_to_wall(pos, f, limit * planar_scale, eye.y, ray.y / planar_scale)
+		if wall < limit * planar_scale:
+			distance = wall / planar_scale
+			surface = "wall"
+		var floor_distance := level.ray_to_floor(eye, ray, distance)
 		if floor_distance < distance:
 			distance = floor_distance
 			surface = "floor"
@@ -317,12 +325,13 @@ func _body_entry(enemy: Dictionary, forward_dir: Vector2, planar_scale: float, r
 	var entry := maxf(0.0, (along - reach) / planar_scale)
 	var exit := (along + reach) / planar_scale
 	var height := hit_height(enemy)
+	var relative_eye := eye_position().y - level.floor_height(enemy["pos"])
 	if is_zero_approx(rise):
-		if EYE_HEIGHT > height:
+		if relative_eye > height or relative_eye < 0.0:
 			return INF
 	else:
-		var floor_hit := -EYE_HEIGHT / rise
-		var crest_hit := (height - EYE_HEIGHT) / rise
+		var floor_hit := -relative_eye / rise
+		var crest_hit := (height - relative_eye) / rise
 		entry = maxf(entry, minf(floor_hit, crest_hit))
 		exit = minf(exit, maxf(floor_hit, crest_hit))
 	return entry if entry <= exit else INF
@@ -352,7 +361,7 @@ func shoot() -> bool:
 		return true
 	var center: Vector2 = target["pos"]
 	var height := hit_height(target)
-	var vital := Vector3(center.x, height * 0.70, center.y)
+	var vital := level.on_floor(center, height * 0.70)
 	var ray := sight_direction()
 	var offset := vital - eye_position()
 	var aim_error := (offset - ray * maxf(0.0, offset.dot(ray))).length()
@@ -581,7 +590,7 @@ func _update_projectiles(dt: float) -> void:
 		var previous: Vector2 = p["pos"]
 		var delta: Vector2 = p["vel"] * dt
 		var next := previous + delta
-		if not level.is_open(level.cell_at(next)):
+		if not level.is_open(level.cell_at(next)) or level.lander_blocks(next, 0.02):
 			projectiles.erase(p)
 			var travel := delta.normalized()
 			var wall := level.ray_to_wall(previous, travel, delta.length())
