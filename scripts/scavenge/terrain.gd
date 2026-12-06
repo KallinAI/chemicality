@@ -95,6 +95,15 @@ static func _canyon_mesh(level: Level, slot: int, accent: Color, wreck_at: Vecto
 	var walls := SurfaceTool.new()
 	ground.begin(Mesh.PRIMITIVE_TRIANGLES)
 	walls.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Four neighbouring cells share each floor vertex and its baked cliff shade.
+	var stride := level.size + 1
+	var floor_vertices := PackedVector3Array()
+	var floor_shades := PackedColorArray()
+	for y in stride:
+		for x in stride:
+			var corner := Vector2i(x, y)
+			floor_vertices.append(level.on_floor(Vector2(corner) * level.cell_size))
+			floor_shades.append(_floor_color(level, corner))
 	for y in level.size:
 		for x in level.size:
 			var cell := Vector2i(x, y)
@@ -102,8 +111,9 @@ static func _canyon_mesh(level: Level, slot: int, accent: Color, wreck_at: Vecto
 			var floor_points: Array[Vector3] = []
 			var floor_colors: Array[Color] = []
 			for vertex: Vector2i in corners:
-				floor_points.append(level.on_floor(Vector2(vertex) * level.cell_size))
-				floor_colors.append(_floor_color(level, vertex))
+				var index := vertex.y * stride + vertex.x
+				floor_points.append(floor_vertices[index])
+				floor_colors.append(floor_shades[index])
 			_quad(ground, floor_points, [], floor_colors)
 			if level.is_open(cell):
 				continue

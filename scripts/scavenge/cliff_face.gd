@@ -110,9 +110,13 @@ static func build(st: SurfaceTool, level: Level, start: Vector2i, end: Vector2i,
 				var u: float = columns[j]
 				var y := clampf(datum[j] + height, toe[j].y, shoulder[j].y)
 				if y < toe[j].y + 0.001:
-					y = toe[j].y
-				elif y > shoulder[j].y - 0.001:
-					y = shoulder[j].y
+					row.append(toe[j])
+					finish.append(Vector2(0.93, projection[j]))
+					continue
+				if y > shoulder[j].y - 0.001:
+					row.append(shoulder[j])
+					finish.append(Vector2(0.967, projection[j]))
+					continue
 				var t := inverse_lerp(toe[j].y, shoulder[j].y, y)
 				var envelope := 4.0 * u * (1.0 - u)
 				var cleft := gap if j == 3 else 0.0
@@ -122,7 +126,7 @@ static func build(st: SurfaceTool, level: Level, start: Vector2i, end: Vector2i,
 				var joint := cleft * (0.64 + 0.36 * sin(y*1.61 + fold[j]))
 				var face_plane := slip * (u - split) * envelope + 0.10 * cos(fold[j] + y*0.36)
 				var exposed := smoothstep(0.0, 0.38, y-toe[j].y) * smoothstep(0.0, 0.18, shoulder[j].y-y)
-				var p := shoulder[j] if y == shoulder[j].y else toe[j].lerp(shoulder[j], t)
+				var p := toe[j].lerp(shoulder[j], t)
 				var displacement := normals[j] * (recess + joint + face_plane)
 				displacement += direction * (envelope * (0.12*sin(y*1.12 + fold[j]) + lean*(t-0.5)))
 				p += Vector3(displacement.x, 0.0, displacement.y) * exposed

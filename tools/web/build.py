@@ -46,7 +46,7 @@ def export_preset():
         for look in [creature.get("look", {})] + [f.get("look", {}) for f in creature.get("evolutions", [])]:
             if look.get("atlas"):
                 artwork.add(look["atlas"])
-    resources = ["res://icon.svg"]
+    resources = ["res://icon.svg", "res://assets/audio/scavenge.res"]
     for folder in ["scripts", "scenes"]:
         resources += ["res://" + p.relative_to(ROOT).as_posix() for p in sorted((ROOT / folder).rglob("*")) if p.suffix in [".gd", ".tscn"]]
     resources += ["res://assets/art/planet.gdshader"]

@@ -10,6 +10,7 @@ var wall_height := 2.6
 var cliff_phase := 0.0
 var grade_axis := Vector2.RIGHT
 var grade_offset := 0
+const LANDER_BOUND := 2.4
 var lander_at := Vector2.INF
 var lander_bow := Vector2.RIGHT
 var lander_cells := {}
@@ -182,6 +183,27 @@ func footprint_open(p: Vector2, radius: float) -> bool:
 		and grid[bottom + first.x] == 1 and grid[bottom + last.x] == 1
 
 
+## An entirely open rectangle proves the straight sweep through it is clear.
+## Near walls or the lander the caller still checks the individual footprints.
+func sweep_bounds_open(a: Vector2, b: Vector2, radius: float) -> bool:
+	var padding := Vector2.ONE * (radius + 0.0001)
+	var low := a.min(b) - padding
+	var high := a.max(b) + padding
+	if low.x <= lander_at.x + LANDER_BOUND and high.x >= lander_at.x - LANDER_BOUND \
+			and low.y <= lander_at.y + LANDER_BOUND and high.y >= lander_at.y - LANDER_BOUND:
+		return false
+	var first := cell_at(low)
+	var last := cell_at(high)
+	if first.x < 0 or first.y < 0 or last.x >= size or last.y >= size:
+		return false
+	for y in range(first.y, last.y + 1):
+		var row := y * size
+		for x in range(first.x, last.x + 1):
+			if grid[row + x] != 1:
+				return false
+	return true
+
+
 func center_of(c: Vector2i) -> Vector2:
 	return (Vector2(c) + Vector2(0.5, 0.5)) * cell_size
 
@@ -230,7 +252,7 @@ func place_lander(heading: Vector2) -> void:
 
 func lander_blocks(p: Vector2, radius: float) -> bool:
 	var delta := p-lander_at
-	if absf(delta.x) > 2.4+radius or absf(delta.y) > 2.4+radius:
+	if absf(delta.x) > LANDER_BOUND + radius or absf(delta.y) > LANDER_BOUND + radius:
 		return false
 	var fore := delta.dot(lander_bow)
 	var across := absf(delta.cross(lander_bow))

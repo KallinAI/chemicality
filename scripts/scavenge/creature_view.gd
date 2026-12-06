@@ -16,6 +16,7 @@ var level: Terrain.Level
 var kind: String
 var at: Vector2
 var last_time := -1.0
+var last_rig_time := -1.0
 var strike_at := -10.0
 var shield_parts: Array[Node] = []
 var shield_material: ShaderMaterial
@@ -67,7 +68,7 @@ func strike(time: float) -> void:
 	strike_at = time
 
 
-func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length: float) -> void:
+func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length: float, rear_plane: Plane) -> void:
 	if time == last_time:
 		return
 	var first := last_time < 0.0
@@ -84,10 +85,11 @@ func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length:
 		return
 	var next: Vector2 = enemy["pos"]
 	var travel := next - at
-	at = next
-	position = level.on_floor(at) if level != null else Vector3(at.x,0,at.y)
-	if level != null:
-		basis = level.floor_basis(at)
+	if next != at:
+		at = next
+		position = level.on_floor(at) if level != null else Vector3(at.x,0,at.y)
+		if level != null:
+			basis = level.floor_basis(at)
 	var facing := travel if travel.length_squared() > 0.00001 else target - at
 	var charging := String(enemy["charge_state"])
 	if charging != "" or (kind == "titan" and float(enemy["stagger"]) > 0.0):
@@ -96,6 +98,15 @@ func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length:
 		var weight := 1.0 if first else minf(dt * 12.0, 1.0)
 		rig.rotation.y = lerp_angle(rig.rotation.y, atan2(-facing.x, -facing.y), weight)
 
+	# Keep the whole actor moving every frame. Only decimate bone work when
+	# even its extremities are behind the eye. Its shadow still updates at 20 Hz.
+	var radius := Sim.hit_radius(enemy) + Sim.hit_height(enemy)
+	if not first and rear_plane.distance_to(position) > radius:
+		var offset := (int(enemy["id"]) % 5) * 0.01
+		if floori((time + offset) * 20.0) == floori((last_rig_time + offset) * 20.0):
+			return
+	var pose_dt := dt if first else clampf(time - last_rig_time, 0.0, 0.075)
+	last_rig_time = time
 	var windup := float(enemy["windup"])
 	if enemy["slamming"]:
 		windup_length = float(enemy["slam"]["windup"])
@@ -105,9 +116,9 @@ func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length:
 	var tension := clampf(1.0 - windup / windup_length, 0.0, 1.0) if windup > 0.0 else 0.0
 	var recoil := 1.0 - smoothstep(0.0, 0.21, time - strike_at)
 	if crawler != null:
-		crawler.pose(enemy, dt, tension, recoil)
+		crawler.pose(enemy, pose_dt, tension, recoil)
 	else:
-		hostile.pose(enemy, dt, tension, recoil)
+		hostile.pose(enemy, pose_dt, tension, recoil)
 
 
 func fall(progress: float) -> void:

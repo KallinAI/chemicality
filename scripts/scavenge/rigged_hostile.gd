@@ -13,6 +13,9 @@ const ROLLER := 0.266
 const TREAD_CENTER := 0.323
 const TREAD_SPREAD := 0.485
 const TREAD_COUNT := 26
+# Advancing one link pitch produces the same belt. Cache poses at sub-millimetre intervals.
+const BELT_PHASES := 128
+static var _belt_buffers: Dictionary[int, PackedFloat32Array] = {}
 static var _models: Dictionary[String, PackedScene] = {}
 
 
@@ -47,6 +50,7 @@ var _emitter: Array[StandardMaterial3D] = []
 var _emission: Array[float] = []
 var _treads: Array[MultiMesh] = []
 var _tread_travel := Vector2.ZERO
+var _last_pulse := -1.0
 var _brute_load := 0.0
 var _skitter_bank := 0.0
 var _floor_pose := Transform3D.IDENTITY
@@ -293,8 +297,16 @@ static func _place_treads(belt: MultiMesh, travel: float) -> void:
 	const RUN := SPAN * 2.0
 	const ARC := PI * ROLLER
 	const LOOP := 2.0 * (RUN + ARC)
+	var pitch := LOOP / TREAD_COUNT
+	var phase := posmod(roundi(fposmod(travel, pitch) * BELT_PHASES / pitch), BELT_PHASES)
+	if _belt_buffers.has(phase):
+		belt.buffer = _belt_buffers[phase]
+		return
+	var offset := pitch * phase / BELT_PHASES
+	var buffer := PackedFloat32Array()
+	buffer.resize(TREAD_COUNT * 12)
 	for i in TREAD_COUNT:
-		var distance := fposmod(i * LOOP / TREAD_COUNT + travel, LOOP)
+		var distance := i * pitch + offset
 		var at := Vector3(0, TREAD_CENTER, 0)
 		var angle := 0.0
 		if distance < RUN:
@@ -308,7 +320,19 @@ static func _place_treads(belt: MultiMesh, travel: float) -> void:
 		else:
 			angle = (distance - 2.0 * RUN - ARC) / ROLLER + PI
 			at += Vector3(0.0, -cos(angle) * ROLLER, -SPAN + sin(angle) * ROLLER)
-		belt.set_instance_transform(i, Transform3D(Basis(Vector3.RIGHT, -angle), at))
+		# MultiMesh stores each 3x4 transform row-major. The link only rotates around X.
+		var base := i * 12
+		var sine := sin(angle)
+		var cosine := cos(angle)
+		buffer[base] = 1.0
+		buffer[base + 5] = cosine
+		buffer[base + 6] = sine
+		buffer[base + 7] = at.y
+		buffer[base + 9] = -sine
+		buffer[base + 10] = cosine
+		buffer[base + 11] = at.z
+	_belt_buffers[phase] = buffer
+	belt.buffer = buffer
 
 
 func slam_contacts() -> PackedVector3Array:
@@ -358,5 +382,8 @@ func _set_bone(bone: int, transform_in: Transform3D) -> void:
 
 
 func _pulse(multiplier: float) -> void:
+	if multiplier == _last_pulse:
+		return
+	_last_pulse = multiplier
 	for i in _emitter.size():
 		_emitter[i].emission_energy_multiplier = _emission[i] * multiplier

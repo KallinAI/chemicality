@@ -1055,13 +1055,14 @@ func _sync_world(dt: float) -> void:
 			material.set_shader_parameter("fuse_remaining", clampf(float(fuse["fuse"]) / float(sim.rule["fuse"]), 0.0, 1.0))
 	camera.position = sim.eye_position()
 	camera.look_at(camera.position + sim.sight_direction())
+	var rear_plane := Plane(camera.basis.z, camera.position)
 	var alive := {}
 	for e in sim.enemies:
 		alive[e["id"]] = true
 		if not sprites.has(e["id"]):
 			_enemy_sprite(e)
 		var actor: CreatureView = sprites[e["id"]]
-		actor.update_pose(e, sim.time, sim.pos, float(sim.cfg["windup"]))
+		actor.update_pose(e, sim.time, sim.pos, float(sim.cfg["windup"]), rear_plane)
 		_sync_warning(e)
 	for id in warnings.keys():
 		if not alive.has(id):
