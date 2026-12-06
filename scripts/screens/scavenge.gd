@@ -10,19 +10,22 @@ const Sfx = preload("res://scripts/scavenge/sfx.gd")
 const Art = preload("res://scripts/art.gd")
 const Terrain = preload("res://scripts/scavenge/terrain.gd")
 const CreatureView = preload("res://scripts/scavenge/creature_view.gd")
+const SpitView = preload("res://scripts/scavenge/spit_view.gd")
 const CompanionReveal = preload("res://scripts/screens/companion_reveal.gd")
 
 const NIGHT_SKY = preload("res://assets/art/scavenge/night-sky-v1.png")
-const PISTOL_ART = preload("res://assets/art/scavenge/arc-pistol-v2.png")
+const PISTOL_ART = preload("res://assets/art/scavenge/arc-pistol-v3.png")
 const SCREEN_SIZE := Vector2(640, 360)
 const CROSSHAIR := SCREEN_SIZE * 0.5
-# The front aperture and rear sight are measured on the rear-view painting.
-const MUZZLE_UV := Vector2(0.326, 0.051)
-const REAR_SIGHT_UV := Vector2(0.326, 0.443)
+# Landmarks on the three-quarter painting, measured in texture UVs.
+const MUZZLE_UV := Vector2(0.125, 0.056)
+const REAR_SIGHT_UV := Vector2(0.500, 0.325)
+const COIL_UVS := [Vector2(0.355, 0.249), Vector2(0.547, 0.254)]
 const SHOT_COLOR := Color("#8ff5ff")
 const FLASH_TIME := 0.11
 const RECOIL_TIME := 0.17
 const MOUSE_TURN := 0.0020
+const STEP_LENGTH := 1.30
 const DANGER := Color("#ff9b65")
 ## The mouse button counts as a held key for firing.
 const KEY_MOUSE_FIRE := -1
@@ -41,7 +44,7 @@ var world_view: SubViewport
 var world: Node3D
 var sprites := {}
 var pickup_nodes := {}
-var glob_nodes := {}
+var spit_nodes := {}
 ## Short-lived particles and falling creature views.
 var effects: Array = []
 var hud: Control
@@ -61,7 +64,8 @@ var keys := {}
 var locked := false
 var started := false
 var banked := false
-var bob := 0.0
+var step_phase := 0.0
+var strafe_lean := 0.0
 var sway := 0.0
 var vent := 0.0
 var warnings := {}
@@ -108,6 +112,7 @@ func _ready() -> void:
 func _build_world(tid: String, seed_value: int) -> void:
 	var container := SubViewportContainer.new()
 	container.stretch = true
+	container.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(UI.place(container, 0, 0, 640, 360))
 	world_view = SubViewport.new()
@@ -123,6 +128,9 @@ func _build_world(tid: String, seed_value: int) -> void:
 	sky.sky_material = panorama
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("#adbedb")
+	env.ambient_light_energy = 0.52
 	env.fog_enabled = true
 	env.fog_light_color = Terrain.fog(tid)
 	env.fog_density = 0.042
@@ -130,6 +138,17 @@ func _build_world(tid: String, seed_value: int) -> void:
 	var we := WorldEnvironment.new()
 	we.environment = env
 	world.add_child(we)
+	var key := DirectionalLight3D.new()
+	key.rotation_degrees = Vector3(-49, -37, 0)
+	key.light_color = Color("#f9d8a9")
+	key.light_energy = 1.05
+	key.light_specular = 0.12
+	world.add_child(key)
+	var fill := DirectionalLight3D.new()
+	fill.rotation_degrees = Vector3(-23, 132, 0)
+	fill.light_color = Color("#99b9f2")
+	fill.light_energy = 0.40
+	world.add_child(fill)
 	camera = Camera3D.new()
 	camera.fov = 72.0
 	camera.near = 0.05
@@ -155,7 +174,7 @@ func _unshaded(col: Color) -> StandardMaterial3D:
 
 
 func _enemy_sprite(e: Dictionary) -> void:
-	var view := CreatureView.new(e, region_col)
+	var view := CreatureView.new(e)
 	world.add_child(view)
 	sprites[e["id"]] = view
 
@@ -406,10 +425,12 @@ func _weapon_size() -> Vector2:
 ## Keep the painted bore aimed at the crosshair even while the hand sways or kicks back.
 func _weapon_pose() -> Transform2D:
 	var size := _weapon_size()
-	var roll := sin(bob) * 0.024 * sway
+	var roll := sin(step_phase * PI) * 0.029 * sway + strafe_lean * 0.025
 	var axis := ((MUZZLE_UV - REAR_SIGHT_UV) * size).normalized().rotated(roll)
 	var kick := pow(clampf(recoil / RECOIL_TIME, 0.0, 1.0), 2.0)
-	var distance := 71.0 + sin(bob * 2.0) * 1.2 * sway + kick * 7.0
+	# A quick dip at footfall and a slower rise as weight transfers to the other foot.
+	var plant := pow(0.5 + 0.5 * cos(step_phase * TAU), 2.4)
+	var distance := 71.0 + (plant * 3.2 - 1.0) * sway + kick * 7.0
 	return Transform2D(roll, CROSSHAIR - axis * distance)
 
 
@@ -422,14 +443,14 @@ func _draw_gun() -> void:
 	# The heat cue sits on the painted coil windows above the frame.
 	var heat_color := SHOT_COLOR.lerp(DANGER, smoothstep(0.35, 0.90, sim.heat))
 	var heat_glow := smoothstep(0.25, 0.92, sim.heat)
-	for uv in [Vector2(0.22, 0.25), Vector2(0.43, 0.25)]:
+	for uv in COIL_UVS:
 		var coil: Vector2 = (uv - MUZZLE_UV) * size
 		for i in range(4, 0, -1):
 			gun.draw_circle(coil, i * 1.7, Color(heat_color, heat_glow * 0.10), true, -1, true)
 		if vent > 0.0:
 			for i in 5:
 				var u := fposmod(sim.time * 1.25 + i * 0.21, 1.0)
-				var steam: Vector2 = coil + Vector2((uv.x - MUZZLE_UV.x) * u * 55, -u * 29)
+				var steam: Vector2 = coil + Vector2((uv.x - REAR_SIGHT_UV.x) * u * 55, -u * 29)
 				gun.draw_circle(steam, 1.0 + 4.0 * u, Color("#d7e1e0", vent * sin(u * PI) * 0.19), true, -1, true)
 	gun.draw_set_transform(Vector2.ZERO)
 	_draw_heat(heat_color)
@@ -457,7 +478,7 @@ func _draw_gun() -> void:
 
 
 func _draw_heat(col: Color) -> void:
-	var at := Vector2(404, 327)
+	var at := Vector2(280, 327)
 	var ink := Color(col, 0.95 if sim.heat > 0.7 else 0.66)
 	var label := "VENTING" if sim.overheated else "HEAT"
 	gun.draw_string_outline(ThemeDB.fallback_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 7, 3, Color("#101b22"))
@@ -549,11 +570,8 @@ func _play(dt: float) -> void:
 	var move := Vector2(float(_down(KEY_D)) - float(_down(KEY_A)), float(_down(KEY_W)) - float(_down(KEY_S)))
 	var turn := (float(_down(KEY_RIGHT)) - float(_down(KEY_LEFT)) + float(_down(KEY_E)) - float(_down(KEY_Q))) * float(Game.scavenge["player"]["turn_speed"]) * dt
 	var lift := (float(_down(KEY_UP)) - float(_down(KEY_DOWN))) * dt * 1.65
-	var previous := sim.pos
 	sim.step(dt, move, turn, lift, _down(KEY_SPACE) or _down(KEY_MOUSE_FIRE))
-	var stride := sim.pos.distance_to(previous)
-	bob += stride * 2.15
-	sway = move_toward(sway, clampf(stride / (dt * 3.8), 0.0, 1.0), dt * 9.0)
+	_walk_feedback(dt)
 	for ev in sim.events:
 		_react(ev)
 	if not guardian_seen and sim.enemies.any(func(e): return e["guardian"] and e["awake"]):
@@ -570,6 +588,19 @@ func _play(dt: float) -> void:
 		if sim.state == "extracted":
 			sfx.play("extract")
 		_finish()
+
+
+func _walk_feedback(dt: float) -> void:
+	var stride := sim.walk_delta.length()
+	var pace := clampf(stride / (dt * float(sim.cfg["player"]["speed"])), 0.0, 1.0)
+	var f := sim.forward()
+	var side := sim.walk_delta.dot(Vector2(-f.y, f.x)) / (dt * float(sim.cfg["player"]["speed"]))
+	sway = move_toward(sway, pace, dt * 8.0)
+	strafe_lean = move_toward(strafe_lean, side, dt * 7.0)
+	var next := step_phase + stride / STEP_LENGTH
+	if floori(next) > floori(step_phase):
+		sfx.play("step_left" if floori(next) % 2 == 0 else "step_right", lerpf(0.20, 0.48, pace))
+	step_phase = fposmod(next, 2.0)
 
 
 ## Sounds and effects for what just happened in the run.
@@ -618,8 +649,15 @@ func _react(ev: Dictionary) -> void:
 			sfx.play("windup_brute", _volume_of(ev["id"]))
 		"slam", "crash":
 			sfx.play("slam", _volume_of(ev["id"]))
+			var actor: CreatureView = sprites.get(ev["id"])
 			var at: Vector2 = ev["at"]
-			_burst(Vector3(at.x, 0.14, at.y), DANGER, 16, 0.073, 2.5)
+			if actor != null:
+				actor.strike(sim.time)
+			if ev["type"] == "slam" and actor != null and actor.kind == "titan":
+				for contact in actor.hostile.slam_contacts():
+					_burst(Vector3(contact.x, 0.08, contact.z), DANGER, 8, 0.073, 2.5)
+			else:
+				_burst(Vector3(at.x, 0.14, at.y), DANGER, 16, 0.073, 2.5)
 		"charge":
 			sfx.play("charge", _volume_of(ev["id"]))
 			if sprites.has(ev["id"]):
@@ -629,8 +667,13 @@ func _react(ev: Dictionary) -> void:
 				sprites[ev["id"]].strike(sim.time)
 			if ev["type"] == "spit":
 				sfx.play("spit", _volume_of(ev["id"]))
+				var launch: Dictionary = ev["projectile"]
+				_burst(SpitView.point(launch), SpitView.color_for(launch), 5, 0.038, 1.2)
 		"splat":
 			sfx.play("splat", 0.4)
+			var impact: Dictionary = ev["projectile"]
+			var color := SpitView.color_for(impact)
+			_burst(SpitView.point(impact), color, 10, 0.048, 2.0)
 		"spawn":
 			sfx.play("spawn")
 			_say("Something heard you...", UI.WARN)
@@ -703,7 +746,8 @@ func _dying(ev: Dictionary) -> void:
 		return
 	var actor: CreatureView = sprites[ev["id"]]
 	sprites.erase(ev["id"])
-	effects.append({"node": actor, "life": 0.33, "total": 0.33, "defeated": true})
+	var duration: float = CreatureView.FALL_TIME[actor.kind]
+	effects.append({"node": actor, "life": duration, "total": duration, "defeated": true})
 
 
 func _down(code: int) -> bool:
@@ -719,7 +763,7 @@ func _sync_world(dt: float) -> void:
 		if not sprites.has(e["id"]):
 			_enemy_sprite(e)
 		var actor: CreatureView = sprites[e["id"]]
-		actor.update_pose(e, sim.time, sim.forward().orthogonal(), float(sim.cfg["windup"]))
+		actor.update_pose(e, sim.time, sim.pos, float(sim.cfg["windup"]))
 		_sync_warning(e)
 	for id in warnings.keys():
 		if not alive.has(id):
@@ -748,22 +792,18 @@ func _sync_world(dt: float) -> void:
 	var charge := clampf(sim.extract_progress / float(sim.cfg["extract_seconds"]), 0.0, 1.0)
 	beacon_mat.set_shader_parameter("tint", Color(SHOT_COLOR, 0.58 + sin(sim.time * 3.0) * 0.10 + charge * 0.31))
 	var flying := {}
-	for g in sim.projectiles:
-		flying[g["id"]] = true
-		if not glob_nodes.has(g["id"]):
-			var mi := MeshInstance3D.new()
-			var ball := SphereMesh.new()
-			ball.radius = 0.13
-			ball.height = 0.26
-			ball.material = _unshaded(Game.type_color(sim.etype).lightened(0.35) if sim.etype != "" else UI.GOOD)
-			mi.mesh = ball
-			world.add_child(mi)
-			glob_nodes[g["id"]] = mi
-		glob_nodes[g["id"]].position = Vector3(g["pos"].x, 0.75, g["pos"].y)
-	for id in glob_nodes.keys():
+	for projectile in sim.projectiles:
+		var id: int = projectile["id"]
+		flying[id] = true
+		if not spit_nodes.has(id):
+			var view := SpitView.new(projectile)
+			world.add_child(view)
+			spit_nodes[id] = view
+		spit_nodes[id].pose(projectile, sim.time)
+	for id in spit_nodes.keys():
 		if not flying.has(id):
-			glob_nodes[id].queue_free()
-			glob_nodes.erase(id)
+			spit_nodes[id].queue_free()
+			spit_nodes.erase(id)
 	for fx in effects.duplicate():
 		fx["life"] -= dt
 		if fx.get("defeated", false):

@@ -3,11 +3,10 @@ extends RefCounted
 
 const Level = preload("res://scripts/scavenge/level.gd")
 const Visuals = preload("res://scripts/visuals.gd")
+const Sculpt = preload("res://scripts/scavenge/creature_mesh.gd")
 const GROUND = preload("res://assets/art/biomes-v3.png")
 const GEOLOGY = [preload("res://assets/art/scavenge/canyon-geology-1-v1.png"),
 	preload("res://assets/art/scavenge/canyon-geology-2-v1.png")]
-const MINERALS = [preload("res://assets/art/scavenge/mineral-growth-1-v1.png"),
-	preload("res://assets/art/scavenge/mineral-growth-2-v1.png")]
 const RIDGES = [preload("res://assets/art/scavenge/canyon-ridges-1-v1.png"),
 	preload("res://assets/art/scavenge/canyon-ridges-2-v1.png")]
 const EQUIPMENT = preload("res://assets/art/scavenge/survey-equipment-v1.png")
@@ -71,7 +70,7 @@ static func _canyon_mesh(level: Level, slot: int, accent: Color, wreck_at: Vecto
 				var face := _wall_edge(cell, d)
 				_wall(level, walls, face[0], face[1], d)
 
-	ground.set_material(_canyon_material(GROUND, _tile(GROUND, slot, Vector2i(4, 2)), tint, accent, wreck_at, exit_at))
+	ground.set_material(_canyon_material(GROUND, _tile(GROUND, slot, Vector2i(4, 2)), tint, accent, wreck_at, exit_at, true))
 	var rock: Texture2D = GEOLOGY[slot / 4]
 	walls.set_material(_canyon_material(rock, _tile(rock, slot % 4, Vector2i(2, 2)), tint, accent, wreck_at, exit_at))
 	var node := MeshInstance3D.new()
@@ -103,22 +102,34 @@ static func _wall(level: Level, st: SurfaceTool, start: Vector2i, end: Vector2i,
 	var low_b := _at(end, level.cell_size)
 	var high_a := low_a + Vector3.UP * level.rim_height(start)
 	var high_b := low_b + Vector3.UP * level.rim_height(end)
-	var facing := 0.92 if outward.x != 0 else 0.74
-	var points: Array[Vector3] = [high_a, high_b, low_b, low_a]
+	var facing := 0.94 if outward.x != 0 else 0.76
+	var mid := low_a.lerp(low_b, 0.48)
+	var top_mid := high_a.lerp(high_b, 0.48) - Vector3.UP * 0.11
+	var side := Vector3(outward.x, 0, outward.y)
+	# Cut shallow recesses into the solid side of the collision edge, leaving the
+	# foot and the shoulders on the cell boundary so the passage still reads clearly.
+	var left_notch := low_a.lerp(high_a, 0.42)
+	var right_notch := low_b.lerp(high_b, 0.42)
+	var mid_notch := mid.lerp(top_mid, 0.51) + side * 0.24
+	var lower_notch := mid.lerp(top_mid, 0.19) + side * 0.06
+	var shelf := side * (level.cell_size * 0.46)
+	_rock_face(st, [left_notch, mid_notch, lower_notch, low_a], outward, facing * 0.71)
+	_rock_face(st, [mid_notch, right_notch, low_b, lower_notch], outward, facing * 0.54)
+	_rock_face(st, [lower_notch, low_b, low_a], outward, facing * 0.48)
+	_rock_face(st, [high_a, top_mid, mid_notch, left_notch], outward, facing * 0.95)
+	_rock_face(st, [top_mid, high_b, right_notch, mid_notch], outward, facing * 0.80)
+	_rock_face(st, [high_a + shelf + Vector3.UP * 0.12, high_b + shelf + Vector3.UP * 0.12, high_b, high_a],
+		outward, minf(1.0, facing * 1.08))
+
+
+static func _rock_face(st: SurfaceTool, points: Array[Vector3], outward: Vector2i, value: float) -> void:
 	var uv: Array[Vector2] = []
+	var colors: Array[Color] = []
 	for p in points:
 		var along := p.x if outward.x == 0 else p.z
-		uv.append(Vector2(along * 0.31, 1.05 - p.y * 0.26))
-	var light := Color.WHITE.darkened(1.0 - facing)
-	_quad(st, points, uv, [light, light, light.darkened(0.48), light.darkened(0.48)])
-
-	# The uneven top continues into solid ground, giving the exposed edge a visible rock shoulder.
-	var shelf := _at(outward, level.cell_size * 0.40)
-	var crest_a := high_a + shelf + Vector3.UP * 0.11
-	var crest_b := high_b + shelf + Vector3.UP * 0.11
-	_quad(st, [crest_a, crest_b, high_b, high_a],
-		[uv[0] + Vector2(0, -0.23), uv[1] + Vector2(0, -0.23), uv[1], uv[0]],
-		[light.darkened(0.26), light.darkened(0.26), light, light])
+		uv.append(Vector2(along * 0.37, 1.05 - p.y * 0.37))
+		colors.append(Color.WHITE.darkened(1.0 - value))
+	_quad(st, points, uv, colors)
 
 
 static func _tile(tex: Texture2D, index: int, grid: Vector2i) -> Vector4:
@@ -129,10 +140,11 @@ static func _tile(tex: Texture2D, index: int, grid: Vector2i) -> Vector4:
 	return Vector4(start.x, start.y, span.x, span.y)
 
 
-static func _canyon_material(tex: Texture2D, tile: Vector4, tint: Color, accent: Color, wreck_at: Vector2, exit_at: Vector2) -> ShaderMaterial:
+static func _canyon_material(tex: Texture2D, tile: Vector4, tint: Color, accent: Color, wreck_at: Vector2, exit_at: Vector2, floor_surface := false) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = CANYON
 	mat.set_shader_parameter("surface_art", tex)
+	mat.set_shader_parameter("floor_surface", floor_surface)
 	mat.set_shader_parameter("tile", tile)
 	mat.set_shader_parameter("ambient", tint)
 	mat.set_shader_parameter("mineral_light", accent)
@@ -142,7 +154,8 @@ static func _canyon_material(tex: Texture2D, tile: Vector4, tint: Color, accent:
 
 
 static func _quad(st: SurfaceTool, points: Array[Vector3], uvs: Array[Vector2], colors: Array[Color]) -> void:
-	for i in [0, 1, 2, 0, 2, 3]:
+	var indices := [0, 1, 2] if points.size() == 3 else [0, 1, 2, 0, 2, 3]
+	for i in indices:
 		st.set_color(colors[i])
 		st.set_uv(uvs[i])
 		st.add_vertex(points[i])
@@ -188,6 +201,7 @@ static func _dress_rooms(scene: Node3D, level: Level, slot: int, accent: Color, 
 	var start := level.center_of(level.start)
 	var exit := level.center_of(level.exit)
 	for room in level.rooms:
+		_scree(scene, room, level, HABITAT_FOG[slot].lerp(accent, 0.23), rng)
 		var sites := _wall_sites(level, room, 0.33)
 		sites = sites.filter(func(p): return p.distance_to(start) > 2.6 and p.distance_to(exit) > 1.9)
 		var count := rng.randi_range(2, 4)
@@ -195,17 +209,37 @@ static func _dress_rooms(scene: Node3D, level: Level, slot: int, accent: Color, 
 			if sites.is_empty():
 				break
 			var at: Vector2 = sites[rng.randi_range(0, sites.size() - 1)]
-			var height := rng.randf_range(0.78, 1.36) if n == 0 else rng.randf_range(0.26, 0.62)
-			var s := _billboard_cell(MINERALS[slot / 4], slot % 4, 2, height / 186.0)
-			s.position += Vector3(at.x, 0, at.y)
-			s.flip_h = rng.randf() < 0.50
-			s.modulate = Color.WHITE.darkened(rng.randf_range(0.07, 0.23))
-			scene.add_child(s)
+			var height := rng.randf_range(0.58, 0.91) if n == 0 else rng.randf_range(0.18, 0.39)
+			for i in 3:
+				var shift := Vector2.from_angle(rng.randf_range(0.0, TAU)) * rng.randf_range(0.0, 0.23)
+				var p := at + shift
+				if not level.is_open(level.cell_at(p)):
+					continue
+				var h := height * rng.randf_range(0.35, 0.94)
+				var color: Color = HABITAT_FOG[slot].lerp(accent, (0.30 + rng.randi_range(0, 4) * 0.115))
+				Sculpt.part(scene, "plate" if n > 0 else "horn", Vector3(p.x, h * 0.42, p.y),
+					Vector3(h * 0.72, h, h * 0.68), color,
+					Vector3(rng.randf_range(-23, 23), rng.randf_range(0, 360), rng.randf_range(-19, 19)))
 			if n == 0:
 				scene.add_child(ground_light(at, 0.60, Color(accent, 0.28), false))
 			# Cluster each landmark around one wall segment, away from other room accents.
 			sites = sites.filter(func(p): return p.distance_to(at) >= 1.35)
 	_threshold_lights(scene, level)
+
+
+static func _scree(scene: Node3D, room: Rect2i, level: Level, palette: Color, rng: RandomNumberGenerator) -> void:
+	var sites := _wall_sites(level, room, 0.59)
+	if sites.is_empty():
+		return
+	for i in 3:
+		var at: Vector2 = sites[rng.randi_range(0, sites.size() - 1)]
+		for chip in 3:
+			var shift := Vector2.from_angle(rng.randf_range(0.0, TAU)) * rng.randf_range(0.07, 0.36)
+			var p := at + shift
+			var width := rng.randf_range(0.11, 0.31)
+			var height := width * rng.randf_range(0.30, 0.65)
+			Sculpt.part(scene, "plate", Vector3(p.x, height * 0.24, p.y), Vector3(width, height, width * 0.79),
+				palette.lightened((0.05 + rng.randi_range(0, 3) * 0.055)), Vector3(0, rng.randf_range(0, 360), rng.randf_range(-9, 9)))
 
 
 ## A second silhouette beyond the map grid frames openings without entering the walkable canyon.

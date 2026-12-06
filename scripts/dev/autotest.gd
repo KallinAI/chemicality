@@ -1530,6 +1530,30 @@ func _check_scavenge() -> void:
 		x.step(0.05, Vector2.ZERO)
 	_check(x.state == "extracted" and x.result()["kept"] == 10, "standing at the beacon extracts with every cell")
 
+	var walker := ScavengeSim.new(cfg, 7, "alkali", 0)
+	walker.enemies.clear()
+	walker.yaw = 0.0
+	# An isolated open strip gives a straight walk and a known wall to lean on.
+	walker.level.grid.fill(0)
+	walker.level.exit = Vector2i(29, 29)
+	for col in range(1, 6):
+		walker.level.grid[walker.level.size + col] = 1
+	walker.pos = walker.level.center_of(Vector2i(2, 1))
+	var speed := float(cfg["player"]["speed"])
+	walker.step(1.0 / 60.0, Vector2(0, 1))
+	_check(walker.velocity.x > 0.0 and walker.velocity.x < speed, "walking accelerates from rest")
+	for i in 12:
+		walker.step(1.0 / 60.0, Vector2(0, 1))
+	_check(is_equal_approx(walker.velocity.length(), speed), "walking reaches full speed promptly")
+	var release := walker.pos
+	for i in 10:
+		walker.step(1.0 / 60.0, Vector2.ZERO)
+	_check(walker.velocity == Vector2.ZERO and walker.pos.distance_to(release) < 0.25, "releasing movement brakes to a stop within a quarter meter")
+	walker.pos = Vector2(5.0, 3.697)
+	walker.step(1.0 / 60.0, Vector2(1, 1))
+	_check(walker.walk_delta.x > 0.0 and is_zero_approx(walker.walk_delta.y) and walker.velocity.y == 0.0,
+		"diagonal movement slides along a wall without retaining blocked velocity")
+
 	_check_scavenge_combat(cfg)
 
 	var tough = ScavengeSim.new(cfg, 7, "alkali", 3)
