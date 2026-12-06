@@ -27,6 +27,8 @@ class Leg:
 var _legs: Array[Leg] = []
 var _optic: Array[StandardMaterial3D] = []
 var _optic_energy: Array[float] = []
+var _last_light := -1.0
+var _last_spit := -1.0
 var _optic_color: Array[Color] = []
 var _skeleton: Skeleton3D
 var _body_bone: int
@@ -137,6 +139,10 @@ func _pose_body(rotation_in: Vector3, height: float) -> void:
 
 
 func _set_optic(multiplier: float, spit := 0.0) -> void:
+	if multiplier == _last_light and spit == _last_spit:
+		return
+	_last_light = multiplier
+	_last_spit = spit
 	for i in _optic.size():
 		_optic[i].emission_energy_multiplier = _optic_energy[i] * multiplier
 		_optic[i].emission = _optic_color[i].lerp(SpitView.CRAWLER_CHARGE, spit * 0.80)

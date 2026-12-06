@@ -1475,6 +1475,17 @@ func _check_scavenge() -> void:
 			maps_ok = false
 	_check(maps_ok, "42 scavenge maps across all provinces have connected rooms, an open route around the lander, and a distant exit")
 
+	var apron = ScavengeSim.new(cfg, 7)
+	apron.level.grid.fill(1)
+	var ship: Vector2 = apron.level.lander_at
+	var from := ship - Vector2(4, 0)
+	var to := ship + Vector2(4, 0)
+	var charge := {"pos": from, "charge_dir": Vector2.RIGHT, "charge_left": 8.0, "radius": 0.5}
+	_check(not apron._clear_path(from, to, 0.4) and apron.charge_distance(charge) < 4.0,
+		"the lander blocks movement and charge previews even on completely open ground")
+	_check(apron._clear_path(from + Vector2.DOWN * 4, to + Vector2.DOWN * 4, 0.4),
+		"a creature can pass the same lander on its open apron")
+
 	var s = ScavengeSim.new(cfg, 7, "alkali", 0)
 	s.enemies.clear()
 	var f: Vector2 = s.forward()

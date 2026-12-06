@@ -710,6 +710,8 @@ func _update_enemies(dt: float) -> void:
 ## Sample the footprint used by movement along a straight segment.
 func _clear_path(a: Vector2, b: Vector2, radius: float) -> bool:
 	var steps := maxi(1, ceili(a.distance_to(b) / 0.20))
+	if steps > 2 and level.sweep_bounds_open(a, b, radius):
+		return true
 	for i in range(1, steps + 1):
 		if _blocked(a.lerp(b, float(i) / steps), radius):
 			return false
@@ -723,6 +725,8 @@ func charge_distance(e: Dictionary) -> float:
 	var reach: float = e["charge_left"]
 	var radius := float(e["radius"]) * 0.8
 	var steps := maxi(1, ceili(reach / 0.20))
+	if steps > 2 and level.sweep_bounds_open(at, at + dir * reach, radius):
+		return reach
 	for i in range(1, steps + 1):
 		var d := reach * i / steps
 		if _blocked(at + dir * d, radius):
