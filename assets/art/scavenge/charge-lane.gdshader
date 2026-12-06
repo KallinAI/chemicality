@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
 
+#include "res://assets/art/scavenge/grade.gdshaderinc"
+
 uniform bool locked = false;
 uniform float progress = 0.0;
 

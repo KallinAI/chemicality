@@ -17,12 +17,12 @@ static func rock_batch(parent: Node3D, shape: String, parts: Array[Dictionary]) 
 		return
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
-	batch.use_custom_data = true
+	batch.use_colors = true
 	batch.mesh = _mesh(shape)
 	batch.instance_count = parts.size()
 	for i in parts.size():
 		batch.set_instance_transform(i, parts[i]["transform"])
-		batch.set_instance_custom_data(i, parts[i]["color"])
+		batch.set_instance_color(i, parts[i]["color"])
 	if rock_material == null:
 		rock_material = ShaderMaterial.new()
 		rock_material.shader = CARAPACE
@@ -55,9 +55,12 @@ static func _mesh(kind: String) -> ArrayMesh:
 		"lens", "hub":
 			sides = 12
 			bands = [[-0.50, 0.35, 0.35, 0], [-0.32, 0.50, 0.50, 0], [0.26, 0.50, 0.50, 0], [0.50, 0.38, 0.38, 0]]
+		"column":
+			sides = 6
+			bands = [[-0.52,0.48,0.48,0],[-0.14,0.50,0.50,0],[0.36,0.48,0.48,0],[0.47,0.44,0.44,0.02],[0.51,0.31,0.31,0.04]]
 		"crystal":
 			sides = 6
-			bands = [[-0.50, 0.29, 0.29, 0.04], [-0.17, 0.50, 0.47, 0.03], [0.18, 0.37, 0.40, 0], [0.53, 0.014, 0.018, -0.09]]
+			bands = [[-0.50, 0.38, 0.34, 0.04], [-0.15, 0.50, 0.47, 0.03], [0.28, 0.46, 0.44, 0], [0.42, 0.28, 0.30, -0.04], [0.52, 0.072, 0.049, -0.10]]
 		"horn":
 			sides = 5
 			weathered = true

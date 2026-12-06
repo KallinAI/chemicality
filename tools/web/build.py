@@ -26,12 +26,14 @@ def export_preset():
         "expedition/elemental-cores-v1.png", "expedition/reactor-v1.png", "expedition/survey-ship-v1.png",
         "expedition/brute-v2.png", "expedition/skitter-v2.png", "expedition/titan-v2.png",
         "scavenge/arc-pistol-v3.png", "scavenge/night-sky-v1.png",
-        "scavenge/canyon-geology-1-v1.png", "scavenge/canyon-geology-2-v1.png",
-        "scavenge/canyon-ridges-1-v1.png", "scavenge/canyon-ridges-2-v1.png",
-        "scavenge/survey-equipment-v1.png", "scavenge/canyon.gdshader", "scavenge/ground-light.gdshader", "scavenge/charge-lane.gdshader",
+        "scavenge/expedition-sky.gdshader", "scavenge/grade.gdshaderinc", "scavenge/relay-signal.gdshader",
+        "scavenge/wild-skin.gdshader", "scavenge/field-metal.gdshader", "scavenge/armor-wear-v1.png",
+        "scavenge/vent-vapor.gdshader", "scavenge/native-surface.gdshader", "scavenge/bank-growth.gdshader", "scavenge/canyon.gdshader", "scavenge/ground-light.gdshader", "scavenge/charge-lane.gdshader",
         "scavenge/carapace.gdshader", "scavenge/crawler-v2.glb",
         "scavenge/skitter-v3.glb", "scavenge/brute-v3.glb", "scavenge/titan-v3.glb",
     }
+    artwork.update("scavenge/field/" + path.name for path in (ROOT / "assets/art/scavenge/field").iterdir()
+                   if path.suffix in {".glb", ".jpg"})
     artwork.update(path.relative_to(ROOT / "assets/art").as_posix()
                    for path in (ROOT / "assets/art/expedition").glob("trail-*-v1.png"))
     for path in sorted((ROOT / "data/creatures").glob("*.json")):

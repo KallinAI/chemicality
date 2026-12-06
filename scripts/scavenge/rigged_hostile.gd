@@ -1,6 +1,8 @@
 extends Node3D
 ## Poses the three rigid Blender chassis. Bone lengths and neutral poses come from the model.
 
+const ArmorFinish = preload("res://scripts/scavenge/armor_finish.gd")
+
 const MODELS := {
 	"skitter": "res://assets/art/scavenge/skitter-v3.glb",
 	"brute": "res://assets/art/scavenge/brute-v3.glb",
@@ -80,7 +82,7 @@ func _ready() -> void:
 		_emission.append(material.emission_energy_multiplier)
 
 	var armor := model.find_child("Armor", true, false) as MeshInstance3D
-	_use_baked_colors(armor.mesh)
+	ArmorFinish.apply(armor.mesh)
 	match _kind:
 		"skitter":
 			_use_appendage("Dorsal")
@@ -89,20 +91,13 @@ func _ready() -> void:
 			_use_appendage("PlowL")
 			_use_appendage("PlowR")
 			var tread := model.find_child("Tread", true, false) as MeshInstance3D
-			_use_baked_colors(tread.mesh)
+			ArmorFinish.apply(tread.mesh)
 			tread.visible = false
 			_add_belt(tread.mesh, -TREAD_SPREAD)
 			_add_belt(tread.mesh, TREAD_SPREAD)
 		"titan":
 			_use_appendage("Exhaust")
 			_use_legs([0, 1, 1, 0])
-
-
-static func _use_baked_colors(mesh: Mesh) -> void:
-	# The painted models store metal colors and cavity shading on each opaque surface.
-	for i in mesh.get_surface_count():
-		var material := mesh.surface_get_material(i) as StandardMaterial3D
-		material.vertex_color_use_as_albedo = true
 
 
 func _use_appendage(bone_name: String) -> void:

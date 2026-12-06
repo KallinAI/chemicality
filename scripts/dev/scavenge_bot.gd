@@ -47,7 +47,7 @@ func think(dt: float) -> Dictionary:
 		var turn := _turn_toward(aim, dt)
 		var off := absf(angle_difference(sim.yaw + turn, to.angle()))
 		var on_target := absf(to.cross(Vector2.from_angle(sim.yaw + turn))) < float(target["radius"]) + 0.1 and off < 0.5
-		var target_pitch := atan2(Sim.hit_height(target) * 0.58 - Sim.EYE_HEIGHT, to.length())
+		var target_pitch := atan2(sim.level.floor_height(target["pos"]) + Sim.hit_height(target) * 0.58 - sim.eye_position().y, to.length())
 		var lift := clampf(target_pitch - sim.pitch, -TURN_RATE * dt, TURN_RATE * dt)
 		on_target = on_target and absf(target_pitch - (sim.pitch + lift)) < 0.10
 		var move := Vector2(_strafe * 0.7, 0)

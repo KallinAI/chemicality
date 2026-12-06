@@ -5,9 +5,10 @@ extends Control
 ## when the run ends.
 
 const UI = preload("res://scripts/ui.gd")
+const Visuals = preload("res://scripts/visuals.gd")
 const Sim = preload("res://scripts/scavenge/sim.gd")
 const Sfx = preload("res://scripts/scavenge/sfx.gd")
-const Art = preload("res://scripts/art.gd")
+const WildView = preload("res://scripts/scavenge/wild_view.gd")
 const Terrain = preload("res://scripts/scavenge/terrain.gd")
 const CreatureView = preload("res://scripts/scavenge/creature_view.gd")
 const SpitView = preload("res://scripts/scavenge/spit_view.gd")
@@ -82,16 +83,12 @@ var marker := 0.0
 var marker_kill := false
 var marker_crit := false
 var guardian_seen := false
-## The wild creature's billboard and the 2D canvas it is painted on.
-var wild_sprite: Sprite3D
-var wild_view: SubViewport
-var wild_canvas: Node2D
+var wild_actor: WildView
+var beacon_dish: Node3D
+var beacon_signal: ShaderMaterial
+var solid_meshes: Dictionary[MeshInstance3D, TriangleMesh] = {}
 var wild_ring: MeshInstance3D
 var wild_glow: Color
-var wild_pos := Vector2.ZERO
-var wild_stride := 0.0
-var wild_gait := 0.0
-var wild_facing := -1.0
 var startled_until := 0.0
 var settled_at := -10.0
 var beacon_ring: MeshInstance3D
@@ -123,50 +120,84 @@ func _ready() -> void:
 
 func _build_world(tid: String, seed_value: int) -> void:
 	var container := SubViewportContainer.new()
-	container.stretch = true
-	container.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	# Sample the 3D view finely enough to resolve shale edges and narrow foliage
+	# beside the full-resolution HUD. Gameplay coordinates stay in logical pixels.
+	var drawable := Vector2(get_window().size) / SCREEN_SIZE
+	var render_scale := clampf(minf(drawable.x,drawable.y), 1.0, 1.5)
+	var render_size := Vector2i(SCREEN_SIZE * render_scale)
+	container.stretch = false
+	container.scale = SCREEN_SIZE / Vector2(render_size)
+	container.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(UI.place(container, 0, 0, 640, 360))
+	add_child(UI.place(container, 0, 0, render_size.x, render_size.y))
 	world_view = SubViewport.new()
-	world_view.size = Vector2i(SCREEN_SIZE)
+	world_view.size = render_size
+	world_view.msaa_3d = Viewport.MSAA_2X
 	world_view.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
 	container.add_child(world_view)
 	world = Node3D.new()
 	world_view.add_child(world)
 	var env := Environment.new()
-	var panorama := PanoramaSkyMaterial.new()
-	panorama.panorama = NIGHT_SKY
+	var panorama := ShaderMaterial.new()
+	panorama.shader = preload("res://assets/art/scavenge/expedition-sky.gdshader")
+	panorama.set_shader_parameter("stars",NIGHT_SKY)
+	var haze := Terrain.fog(tid).lerp(Color("#9294a1"),0.44).lerp(region_col,0.14)
+	panorama.set_shader_parameter("haze",haze)
+	var climate := maxi(0,Visuals.ORDER.find(tid))
+	var elevations := [32.0,43.0,28.0,25.0,30.0,36.0,23.0,35.0]
+	var air_colors := ["#71919f","#799aad","#ac8b78","#746f92","#687c90","#6e9290","#837897","#7d907c"]
+	var sun_basis := Basis.from_euler(Vector3(deg_to_rad(-float(elevations[climate])),deg_to_rad(-37.0),0))
+	panorama.set_shader_parameter("sun_direction",sun_basis*Vector3.BACK)
+	panorama.set_shader_parameter("habitat",climate)
+	panorama.set_shader_parameter("atmosphere",Color(air_colors[climate]))
+	var cloud_cover := [0.58,0.69,0.40,0.53,0.64,0.91,0.52,0.73]
+	panorama.set_shader_parameter("cloud_cover",cloud_cover[climate])
+	panorama.set_shader_parameter("clouds",preload("res://assets/art/scavenge/field/high-clouds.jpg"))
+	var horizon := sim.forward().rotated([1.19,-0.72,0.29,1.82,-1.08,2.13,-0.81,1.57][climate])
+	panorama.set_shader_parameter("moon_dir",Vector3(horizon.x,0.39,horizon.y).normalized())
 	var sky := Sky.new()
 	sky.sky_material = panorama
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#adbedb")
-	env.ambient_light_energy = 0.52
+	env.ambient_light_color = Color("#a7c1d3")
+	env.ambient_light_energy = 0.43
 	env.fog_enabled = true
-	env.fog_light_color = Terrain.fog(tid)
-	env.fog_density = 0.042
+	env.fog_light_color = Terrain.fog(tid).lerp(haze,0.43)
+	env.fog_density = 0.020
 	env.fog_sky_affect = 0.11
 	var we := WorldEnvironment.new()
 	we.environment = env
 	world.add_child(we)
 	var key := DirectionalLight3D.new()
-	key.rotation_degrees = Vector3(-49, -37, 0)
-	key.light_color = Color("#f9d8a9")
-	key.light_energy = 1.05
-	key.light_specular = 0.12
+	key.basis = sun_basis
+	key.light_color = Color("#ffe6c8")
+	key.light_energy = 0.96
+	key.light_specular = 0.46
+	key.shadow_enabled = true
+	key.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	key.directional_shadow_max_distance = 17.0
+	key.shadow_opacity = 0.79
 	world.add_child(key)
 	var fill := DirectionalLight3D.new()
 	fill.rotation_degrees = Vector3(-23, 132, 0)
 	fill.light_color = Color("#99b9f2")
-	fill.light_energy = 0.40
+	fill.light_energy = 0.23
 	world.add_child(fill)
 	camera = Camera3D.new()
 	camera.fov = 72.0
 	camera.near = 0.05
-	camera.far = 95.0
+	camera.far = 134.0
 	world.add_child(camera)
-	world.add_child(Terrain.build(sim.level, tid, sim.forward(), seed_value))
+	var terrain := Terrain.build(sim.level, tid, seed_value)
+	world.add_child(terrain)
+	_trace_mesh(terrain.get_node("Canyon"))
+	_trace_mesh(terrain.get_node("Escarpments"))
+	for piece: MeshInstance3D in terrain.get_node("GroundedLander").find_children("*","MeshInstance3D",true,false):
+		_trace_mesh(piece)
+	for piece: MeshInstance3D in terrain.get_node("Outcrops").find_children("*","MeshInstance3D",true,false):
+		_trace_mesh(piece)
+	sim.static_impact = _trace_static
 	for e in sim.enemies:
 		_enemy_sprite(e)
 	for p in sim.pickups:
@@ -174,6 +205,19 @@ func _build_world(tid: String, seed_value: int) -> void:
 	_beacon()
 	if not sim.wild.is_empty():
 		_wild_node()
+
+
+func _trace_mesh(piece: MeshInstance3D) -> void:
+	solid_meshes[piece] = piece.mesh.generate_triangle_mesh()
+
+
+func _trace_static(origin: Vector3, direction: Vector3, limit: float) -> float:
+	var nearest := limit
+	for piece: MeshInstance3D in solid_meshes:
+		var hit := solid_meshes[piece].intersect_segment(piece.to_local(origin),piece.to_local(origin + direction*nearest))
+		if not hit.is_empty():
+			nearest = origin.distance_to(piece.to_global(hit["position"]))
+	return nearest
 
 
 func _unshaded(col: Color) -> StandardMaterial3D:
@@ -214,7 +258,7 @@ func _warm_web_combat() -> void:
 
 
 func _enemy_sprite(e: Dictionary) -> void:
-	var view := CreatureView.new(e)
+	var view := CreatureView.new(e, sim.level)
 	world.add_child(view)
 	sprites[e["id"]] = view
 
@@ -222,13 +266,14 @@ func _enemy_sprite(e: Dictionary) -> void:
 func _pickup_node(p: Dictionary) -> void:
 	var node := Node3D.new()
 	var at: Vector2 = p["pos"]
-	node.position = Vector3(at.x, 0, at.y)
+	node.position = sim.level.on_floor(at)
+	node.basis = sim.level.floor_basis(at)
 	match p["kind"]:
 		"cache":
-			node.add_child(Terrain.equipment(2, 0.64))
+			node.add_child(Terrain.instrument(Terrain.CACHE))
 			node.add_child(Terrain.ground_light(Vector2.ZERO, 0.53, Color(1.0, 0.64, 0.25, 0.4), false))
 		"medkit":
-			node.add_child(Terrain.equipment(3, 0.40))
+			node.add_child(Terrain.instrument(Terrain.MEDICAL))
 			node.add_child(Terrain.ground_light(Vector2.ZERO, 0.41, Color(UI.GOOD, 0.4), false))
 		_:
 			var mi := MeshInstance3D.new()
@@ -246,80 +291,51 @@ func _pickup_node(p: Dictionary) -> void:
 	pickup_nodes[p["id"]] = node
 
 
-## The painted beacon and its floor signal show where to extract.
+## The physical relay, its transmission, and the landing circle share one extraction point.
 func _beacon() -> void:
 	var at: Vector2 = sim.exit_pos()
-	var relay := Terrain.equipment(1, 1.68)
-	relay.position += Vector3(at.x, 0, at.y)
+	var relay := Terrain.instrument(Terrain.RELAY)
+	beacon_dish = relay.find_child("Dish", true, false)
+	relay.position = sim.level.on_floor(at)
+	relay.basis = sim.level.floor_basis(at)
 	world.add_child(relay)
-	for i in 2:
-		var beam := MeshInstance3D.new()
-		var cyl := CylinderMesh.new()
-		cyl.radial_segments = 12
-		cyl.top_radius = 0.19 if i == 0 else 0.07
-		cyl.bottom_radius = 0.32 if i == 0 else 0.10
-		cyl.height = 6.0
-		cyl.material = _unshaded(Color(SHOT_COLOR, 0.10 if i == 0 else 0.46))
-		beam.mesh = cyl
-		beam.position = Vector3(at.x, 4.34, at.y)
-		world.add_child(beam)
-	beacon_ring = Terrain.ground_light(at, float(Game.scavenge["extract_radius"]), Color(SHOT_COLOR, 0.7), true)
+	for piece: MeshInstance3D in relay.find_children("*","MeshInstance3D",true,false):
+		_trace_mesh(piece)
+	var beam := MeshInstance3D.new()
+	var column := CylinderMesh.new()
+	column.radial_segments = 32
+	column.top_radius = 0.28
+	column.bottom_radius = 0.11
+	column.height = 8.0
+	column.cap_top = false
+	column.cap_bottom = false
+	beacon_signal = ShaderMaterial.new()
+	beacon_signal.shader = preload("res://assets/art/scavenge/relay-signal.gdshader")
+	column.material = beacon_signal
+	beam.mesh = column
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	beam.position = sim.level.on_floor(at,5.87)
+	world.add_child(beam)
+	beacon_ring = Terrain.ground_light(at, float(Game.scavenge["extract_radius"]), Color(SHOT_COLOR, 0.7), true,sim.level)
 	world.add_child(beacon_ring)
 
 
-## Companions reuse their individual painted anatomy and respond to the encounter's states.
 func _wild_node() -> void:
-	wild_view = SubViewport.new()
-	wild_view.size = Vector2i(144, 144)
-	wild_view.transparent_bg = true
-	wild_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	wild_view.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
-	add_child(wild_view)
-	wild_canvas = Node2D.new()
-	wild_view.add_child(wild_canvas)
 	var model := Game.model(String(sim.wild["model"]))
-	wild_canvas.draw.connect(_draw_wild.bind(model))
-	wild_sprite = Sprite3D.new()
-	wild_sprite.texture = wild_view.get_texture()
-	wild_sprite.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-	wild_sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
-	wild_sprite.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-	wild_sprite.alpha_scissor_threshold = 0.28
-	wild_sprite.pixel_size = 2.0 / 144.0
-	world.add_child(wild_sprite)
-	wild_pos = sim.wild["pos"]
+	var at: Vector2 = sim.wild["pos"]
+	wild_actor = WildView.new(model, at, sim.level)
+	world.add_child(wild_actor)
 	wild_glow = Game.rarity_color(String(model["rarity"]))
-	wild_ring = Terrain.ground_light(wild_pos, float(Game.scavenge["discovery"]["calm_radius"]), Color(wild_glow, 0.40), true)
+	wild_ring = Terrain.ground_light(at, float(Game.scavenge["discovery"]["calm_radius"]), Color(wild_glow, 0.40), true,sim.level)
 	world.add_child(wild_ring)
 
 
-func _draw_wild(model: Dictionary) -> void:
+func _sync_wild(dt: float) -> void:
+	var at: Vector2 = sim.wild["pos"]
 	var startled := clampf((startled_until - sim.time) * 2.2, 0.0, 1.0)
 	var greeting := clampf((settled_at + 0.65 - sim.time) / 0.65, 0.0, 1.0)
-	var motion := String(model["look"].get("motion", ""))
-	var flying := motion in ["flutter", "bell"]
-	var hop := 0.0
-	if wild_gait > 0.01:
-		hop = absf(sin(wild_stride * (11.0 if motion == "pounce" else 6.0))) * wild_gait * (6.0 if flying else 4.0)
-	var hover := sin(sim.time * 3.0) * 3.5 + 6.0 if flying else 0.0
-	var pos := Vector2(72, 113 - hover - hop - sin(greeting * PI) * 9.0)
-	pos.x += sin(sim.time * 12.0) * startled * 2.2
-	Art.creature(wild_canvas, pos, model, 3.05, Vector2(wild_facing, 0.0), sim.time,
-		startled * 0.1, 1.0, 1, startled * 0.7)
-
-
-func _sync_wild(dt: float) -> void:
-	var next: Vector2 = sim.wild["pos"]
-	var movement := next - wild_pos
-	wild_pos = next
-	var relative: Vector2 = (movement if movement.length_squared() > 0.0001 else sim.pos - next)
-	var across := relative.dot(sim.forward().orthogonal())
-	if absf(across) > (0.009 if movement.length_squared() > 0.0001 else 0.17):
-		wild_facing = signf(across)
-	wild_stride += movement.length()
-	wild_gait = move_toward(wild_gait, 1.0 if movement.length_squared() > 0.0001 else 0.0, dt * 11.0)
-	wild_sprite.position = Vector3(next.x, 0.72, next.y)
-	wild_ring.position = Vector3(next.x, 0.015, next.y)
+	wild_actor.pose(at, sim.pos, sim.time, dt, startled, greeting)
+	wild_ring.position = sim.level.on_floor(at,0.015)
 	if sim.wild["calmed"]:
 		var bond := clampf((sim.time - settled_at) / 0.85, 0.0, 1.0)
 		wild_ring.visible = bond < 1.0
@@ -328,7 +344,6 @@ func _sync_wild(dt: float) -> void:
 			wild_ring.scale = Vector3(radius, 1, radius)
 			var light := wild_ring.mesh.material as ShaderMaterial
 			light.set_shader_parameter("tint", Color(wild_glow.lightened(0.3), 0.95 * (1.0 - bond)))
-	wild_canvas.queue_redraw()
 
 
 ## The wild creature as the HUD names it: by name once met or calmed, else by rarity.
@@ -645,8 +660,6 @@ func _set_world_rendering(running: bool) -> void:
 		return
 	_rendering_world = running
 	world_view.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE if running else SubViewport.UPDATE_ONCE
-	if wild_view != null:
-		wild_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if running else SubViewport.UPDATE_ONCE
 
 
 func _play(dt: float) -> void:
@@ -708,7 +721,7 @@ func _react(ev: Dictionary) -> void:
 			marker_kill = true
 			_dying(ev)
 			var at: Vector2 = ev["pos"]
-			_burst(Vector3(at.x, 0.4, at.y), region_col.lightened(0.2), 11, 0.062, 2.6)
+			_burst(sim.level.on_floor(at,0.4), region_col.lightened(0.2), 11, 0.062, 2.6)
 		"miss":
 			_burst(ev["at"], Color("#d5bc9c"), 5, 0.035, 1.5)
 		"hurt":
@@ -740,9 +753,9 @@ func _react(ev: Dictionary) -> void:
 				actor.strike(sim.time)
 			if ev["type"] == "slam" and actor != null and actor.kind == "titan":
 				for contact in actor.hostile.slam_contacts():
-					_burst(Vector3(contact.x, 0.08, contact.z), DANGER, 8, 0.073, 2.5)
+					_burst(sim.level.on_floor(Vector2(contact.x,contact.z),0.08), DANGER, 8, 0.073, 2.5)
 			else:
-				_burst(Vector3(at.x, 0.14, at.y), DANGER, 16, 0.073, 2.5)
+				_burst(sim.level.on_floor(at,0.14), DANGER, 16, 0.073, 2.5)
 		"charge":
 			sfx.play("charge", _volume_of(ev["id"]))
 			if sprites.has(ev["id"]):
@@ -753,12 +766,12 @@ func _react(ev: Dictionary) -> void:
 			if ev["type"] == "spit":
 				sfx.play("spit", _volume_of(ev["id"]))
 				var launch: Dictionary = ev["projectile"]
-				_burst(SpitView.point(launch), SpitView.color_for(launch), 5, 0.038, 1.2)
+				_burst(SpitView.point(launch,sim.level), SpitView.color_for(launch), 5, 0.038, 1.2)
 		"splat":
 			sfx.play("splat", 0.4)
 			var impact: Dictionary = ev["projectile"]
 			var color := SpitView.color_for(impact)
-			_burst(SpitView.point(impact), color, 10, 0.048, 2.0)
+			_burst(SpitView.point(impact,sim.level), color, 10, 0.048, 2.0)
 		"spawn":
 			sfx.play("spawn")
 			_say("Something heard you...", UI.WARN)
@@ -774,7 +787,7 @@ func _react(ev: Dictionary) -> void:
 			settled_at = sim.time
 			startled_until = sim.time
 			var at: Vector2 = sim.wild["pos"]
-			_burst(Vector3(at.x, 0.45, at.y), wild_glow.lightened(0.35), 13, 0.058, 1.1)
+			_burst(sim.level.on_floor(at,0.45), wild_glow.lightened(0.35), 13, 0.058, 1.1)
 			sfx.play("extract", 0.8)
 			_say("%s trusts you. Get it to the beacon!" % _wild_name(), UI.GOOD)
 
@@ -791,7 +804,7 @@ func _sync_warning(e: Dictionary) -> void:
 	var at: Vector2 = e["pos"]
 	if not warnings.has(id):
 		if slam:
-			warnings[id] = Terrain.ground_light(at, float(e["slam"]["radius"]) + 0.3, DANGER, true)
+			warnings[id] = Terrain.ground_light(at, float(e["slam"]["radius"]) + 0.3, DANGER, true,sim.level)
 		else:
 			warnings[id] = _charge_lane()
 		world.add_child(warnings[id])
@@ -805,7 +818,7 @@ func _sync_warning(e: Dictionary) -> void:
 	var length := sim.charge_distance(e)
 	var width := (float(e["radius"]) + float(sim.cfg["player"]["radius"])) * 2.0
 	var mid := at + dir * length * 0.5
-	warning.position = Vector3(mid.x, 0.033, mid.y)
+	warning.position = sim.level.on_floor(mid,0.033)
 	warning.rotation.y = -dir.angle()
 	warning.scale = Vector3(maxf(0.001, length), 1, width)
 	mat.set_shader_parameter("locked", e["charge_time"] <= float(e["charge"]["lock"]))
@@ -816,8 +829,11 @@ func _charge_lane() -> MeshInstance3D:
 	var mark := MeshInstance3D.new()
 	var mesh := PlaneMesh.new()
 	mesh.size = Vector2.ONE
+	mesh.subdivide_width = 20
+	mesh.subdivide_depth = 3
 	var material := ShaderMaterial.new()
 	material.shader = preload("res://assets/art/scavenge/charge-lane.gdshader")
+	material.set_shader_parameter("grade",sim.level.grade_parameters())
 	mesh.material = material
 	mark.mesh = mesh
 	return mark
@@ -875,17 +891,20 @@ func _sync_world(dt: float) -> void:
 		if not present.has(id):
 			pickup_nodes[id].queue_free()
 			pickup_nodes.erase(id)
-	if wild_sprite != null:
+	if wild_actor != null:
 		_sync_wild(dt)
 	var beacon_mat := beacon_ring.mesh.material as ShaderMaterial
 	var charge := clampf(sim.extract_progress / float(sim.cfg["extract_seconds"]), 0.0, 1.0)
+	beacon_signal.set_shader_parameter("phase", sim.time)
+	beacon_signal.set_shader_parameter("charge", charge)
+	beacon_dish.rotation.y = sim.time * 0.63 + charge * TAU
 	beacon_mat.set_shader_parameter("tint", Color(SHOT_COLOR, 0.58 + sin(sim.time * 3.0) * 0.10 + charge * 0.31))
 	var flying := {}
 	for projectile in sim.projectiles:
 		var id: int = projectile["id"]
 		flying[id] = true
 		if not spit_nodes.has(id):
-			var view := SpitView.new(projectile)
+			var view := SpitView.new(projectile,sim.level)
 			world.add_child(view)
 			spit_nodes[id] = view
 		spit_nodes[id].pose(projectile, sim.time)

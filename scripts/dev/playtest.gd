@@ -671,6 +671,17 @@ func _scavenge_rescue() -> void:
 	await click(Vector2(408, 252))
 	var run = main.current
 	var sim = run.sim
+	check(run.world.find_children("*","Sprite3D",true,false).is_empty() and run.wild_actor.joints.size() > 0,
+		"field creatures and survey equipment hold their shape in 3D")
+	var viewport_size := Vector2(run.world_view.size)
+	var logical_size: Vector2 = run.world_view.get_parent().scale * viewport_size
+	var center_ray: Vector3 = run.camera.project_ray_normal(viewport_size * 0.5)
+	check(logical_size.is_equal_approx(Vector2(640,360)) and center_ray.dot(-run.camera.global_basis.z) > 0.999,
+		"the higher-resolution world fills the HUD and its center ray meets the sight")
+	var hull: Vector3 = sim.level.on_floor(sim.level.lander_at,0.65)
+	var start_eye: Vector3 = sim.eye_position()
+	check(run._trace_static(start_eye,start_eye.direction_to(hull),start_eye.distance_to(hull)+0.1) < start_eye.distance_to(hull),
+		"a shot into the survey lander intersects its hull")
 	sim.enemies.clear()
 	sim.wild["pos"] = sim.pos + Vector2(1.0, 0.0)
 	sim.wild["ambushed"] = true
