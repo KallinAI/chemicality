@@ -1,0 +1,108 @@
+extends Control
+## Run briefing and automatic armory draw. The world stays idle until Set out.
+signal launch
+signal back
+signal change_region(region: String)
+signal sound(clip: String, volume: float)
+const UI = preload("res://scripts/ui.gd")
+const Wheel = preload("res://scripts/scavenge/armory_wheel.gd")
+const Art = preload("res://scripts/scavenge/weapon_art.gd")
+
+var weapons: Array
+var weapon: Dictionary
+var region: String
+var rule: Dictionary
+var elapsed_at_entry := 0.0
+var wheel := Wheel.new()
+var deploy: Button
+var issue: Label
+var gun_name: Label
+var details: Label
+var plate: Control
+var chosen: Dictionary
+
+
+func _ready() -> void:
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(UI.place(UI.rect(Color("#060c14cc")), 0, 0, 640, 360))
+	add_child(UI.place(UI.panel(), 59, 22, 522, 316))
+	add_child(UI.place(UI.label("Scavenge armory", 17, UI.TEXT), 77, 33, 226, 27))
+	var reg := Game.region(region)
+	var province := UI.label(String(reg.get("name", "The wilds")).to_upper(), 9, Game.type_color(reg.get("type", "")).lightened(0.35))
+	province.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	add_child(UI.place(province, 306, 39, 190, 17))
+	var choices := Game.scavenge_regions()
+	if choices.size() > 1:
+		var at := choices.find(region)
+		for shift: int in [-1, 1]:
+			var next := String(choices[posmod(at + shift, choices.size())])
+			var button := UI.button("‹" if shift < 0 else "›", change_region.emit.bind(next), 11)
+			add_child(UI.place(button, 504 if shift < 0 else 539, 37, 25, 18))
+	UI.rule(self, 77, 64, 486, UI.BORDER)
+	add_child(UI.place(wheel, 81, 69, 204, 200))
+
+	plate = Control.new()
+	plate.clip_contents = true
+	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	plate.draw.connect(_draw_plate)
+	add_child(UI.place(plate, 295, 75, 268, 108))
+	issue = UI.label("", 7, UI.ACCENT)
+	plate.add_child(UI.place(issue, 11, 9, 174, 12))
+	gun_name = UI.label("", 14, UI.TEXT)
+	plate.add_child(UI.place(gun_name, 11, 27, 171, 24))
+	details = UI.wrap_label("", 141, 8, UI.DIM)
+	plate.add_child(UI.place(details, 11, 56, 141, 43))
+	add_child(UI.place(UI.wrap_label("Gather reactor cells. Defend the beacon to keep them all. Turn back or fall and you keep a quarter.", 265, 8, UI.TEXT), 298, 192, 265, 30))
+	if not rule.is_empty():
+		add_child(UI.place(UI.wrap_label("%s  ·  %s" % [rule["name"], rule["tip"]], 265, 7, UI.WARN), 298, 229, 265, 30))
+	UI.rule(self, 77, 268, 486, UI.BORDER)
+	add_child(UI.place(UI.label("WASD move   /   Mouse aim & fire   /   Space dash   /   Esc pause", 7, UI.DIM), 78, 278, 294, 14))
+	add_child(UI.place(UI.button("Back", back.emit, 9), 77, 302, 82, 23))
+	deploy = UI.primary(UI.button("SET OUT", launch.emit, 10))
+	add_child(UI.place(deploy, 442, 301, 121, 25))
+	wheel.configure(weapons, weapon, elapsed_at_entry)
+	_show_weapon(wheel.index)
+	_set_state(wheel.elapsed >= Wheel.SPIN_TIME)
+	wheel.indexed.connect(func(index: int):
+		_show_weapon(index)
+		sound.emit("armory_tick", 0.54))
+	wheel.settled.connect(func():
+		_set_state(true)
+		sound.emit("armory_latch", 0.78))
+
+
+func _set_state(ready_to_go: bool) -> void:
+	deploy.disabled = not ready_to_go
+	deploy.text = "SET OUT" if ready_to_go else "DRAWING…"
+	issue.text = "WEAPON ISSUED" if ready_to_go else "WEAPON DRAW"
+	if ready_to_go:
+		details.text = weapon["tip"]
+
+
+func _show_weapon(index: int) -> void:
+	chosen = weapons[index]
+	gun_name.text = chosen["name"]
+	details.text = chosen["style"]
+	issue.add_theme_color_override("font_color", Color(chosen["color"]))
+	plate.queue_redraw()
+
+
+func _draw_plate() -> void:
+	if chosen.is_empty():
+		return
+	var col := Color(chosen["color"])
+	plate.draw_rect(Rect2(Vector2.ZERO, plate.size), Color("#101b24"))
+	plate.draw_rect(Rect2(Vector2.ZERO, Vector2(2, plate.size.y)), col)
+	# The inspection window shows the actual issued chassis, muzzle first.
+	var viewport := Rect2(159, 0, 109, 108)
+	plate.draw_rect(viewport, Color("#203139").lerp(col, 0.07))
+	for x in range(165, 270, 12):
+		plate.draw_line(Vector2(x, 0), Vector2(x, 108), Color(col, 0.07), 0.7)
+	for y in range(6, 108, 12):
+		plate.draw_line(Vector2(159, y), Vector2(268, y), Color(col, 0.07), 0.7)
+	var model: Dictionary = Art.MODELS[chosen["id"]]
+	var tex: Texture2D = model["texture"]
+	var src := Rect2(Vector2.ZERO, Vector2(tex.get_width(), tex.get_height() * 0.77))
+	var scale_factor := minf(103.0 / src.size.x, 101.0 / src.size.y)
+	var extent := src.size * scale_factor
+	plate.draw_texture_rect_region(tex, Rect2(viewport.get_center() - extent * 0.5, extent), src)

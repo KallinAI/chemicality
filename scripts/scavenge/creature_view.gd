@@ -7,7 +7,8 @@ const CrawlerView = preload("res://scripts/scavenge/crawler_view.gd")
 const RiggedHostile = preload("res://scripts/scavenge/rigged_hostile.gd")
 # Narrow the larger forms slightly without moving the reactor targets vertically.
 const BODY_WIDTH := {"crawler": 0.92, "brute": 0.96, "titan": 0.90}
-const FALL_TIME := {"crawler": 0.33, "skitter": 0.29, "brute": 0.52, "titan": 0.74}
+const IMPACT_PHASE := 0.62
+const FALL_TIME := {"crawler": 0.86, "skitter": 0.78, "brute": 1.05, "titan": 1.45}
 
 var rig := Node3D.new()
 var crawler: CrawlerView
@@ -17,6 +18,8 @@ var kind: String
 var at: Vector2
 var last_time := -1.0
 var last_rig_time := -1.0
+var fall_side := 1.0
+var landing: Vector2
 var strike_at := -10.0
 var shield_parts: Array[Node] = []
 var shield_material: ShaderMaterial
@@ -121,10 +124,37 @@ func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length:
 		hostile.pose(enemy, pose_dt, tension, recoil)
 
 
-func fall(progress: float) -> void:
+func begin_fall(hit_position: Vector2, observer: Vector3, id: int) -> void:
+	landing = hit_position
+	var away := global_position - observer
+	var across := away.normalized().dot(rig.global_basis.x.normalized())
+	fall_side = -signf(across) if absf(across) > 0.15 else (-1.0 if id % 2 == 0 else 1.0)
 	if shield_until >= 0.0:
 		_clear_shield()
+
+
+func fall(progress: float) -> void:
+	# The simulation has already resolved the killing shot's knockback against
+	# the walls. Carry the light chassis to that same landing point.
+	if landing != at and level != null:
+		var point := at.lerp(landing, smoothstep(0.0, 0.30, progress))
+		position = level.on_floor(point)
+		basis = level.floor_basis(point)
+		if progress >= 0.30:
+			at = landing
 	if crawler != null:
-		crawler.collapse(progress)
+		crawler.collapse(progress, fall_side)
 	else:
-		hostile.collapse(progress)
+		hostile.collapse(progress, fall_side)
+		if kind == "skitter":
+			# Tuck the legs, tip onto the flank, then bounce off the shell.
+			var tip := smoothstep(0.07, 0.62, progress)
+			var rebound := sin(PI * smoothstep(0.62, 0.93, progress))
+			rig.rotation.z = fall_side * (1.35 * tip - 0.24 * rebound)
+			rig.position.y = 0.28 * sin(PI * tip) + 0.10 * rebound + 0.08 * tip
+		elif kind == "brute":
+			# The tracks stay together as the dozer rocks onto its blade.
+			var pitch := sin(PI * smoothstep(0.0, 0.62, progress))
+			var rebound := sin(PI * smoothstep(0.62, 1.0, progress))
+			rig.rotation.x = 0.20 * pitch - 0.075 * rebound
+			rig.position.y = 0.12 * pitch + 0.043 * rebound

@@ -15,15 +15,12 @@ const SpitView = preload("res://scripts/scavenge/spit_view.gd")
 const CompanionReveal = preload("res://scripts/screens/companion_reveal.gd")
 
 const NIGHT_SKY = preload("res://assets/art/scavenge/night-sky-v1.png")
-const PISTOL_ART = preload("res://assets/art/scavenge/arc-pistol-v3.png")
+const Armory = preload("res://scripts/scavenge/field_armory.gd")
+const RoundsView = preload("res://scripts/scavenge/rounds_view.gd")
+const WeaponArt = preload("res://scripts/scavenge/weapon_art.gd")
 const SCREEN_SIZE := Vector2(640, 360)
 const CROSSHAIR := SCREEN_SIZE * 0.5
-# Landmarks on the three-quarter painting, measured in texture UVs.
-const MUZZLE_UV := Vector2(0.125, 0.056)
-const REAR_SIGHT_UV := Vector2(0.500, 0.325)
-const COIL_UVS := [Vector2(0.355, 0.249), Vector2(0.547, 0.254)]
 const SHOT_COLOR := Color("#8ff5ff")
-const FLASH_TIME := 0.11
 const RECOIL_TIME := 0.17
 const MOUSE_TURN := 0.0020
 const STEP_LENGTH := 1.30
@@ -44,6 +41,13 @@ var params := {}
 var paused := false
 
 var sim: Sim
+var run_seed: int
+var weapon_model: Dictionary
+var shot_color: Color
+var aim_zoom := 0.0
+var scope_shade: Array[PackedVector2Array] = []
+var rotor_phase := 0.0
+var round_view: RoundsView
 var sfx
 var region := ""
 var region_col := Color.WHITE
@@ -56,6 +60,9 @@ var pickup_nodes := {}
 var spit_nodes := {}
 ## Short-lived particles and falling creature views.
 var effects: Array = []
+# Settled chassis are scenery. Only the newest few need to remain on the map.
+const MAX_WRECKS := 6
+var wrecks: Array[CreatureView] = []
 var hud: Control
 var effects_layer: Control
 var minimap: Control
@@ -123,13 +130,22 @@ func _ready() -> void:
 	var reg := Game.region(region)
 	var tid := String(reg.get("type", ""))
 	region_col = Game.type_color(tid) if tid != "" else UI.ACCENT
-	var seed_value: int = int(params.get("seed", Time.get_ticks_usec() % 2147483647))
-	var wild := String(params.get("wild", Game.roll_sighting(region, seed_value)))
-	sim = Sim.new(Game.scavenge, seed_value, tid, Game.region_tier(region), wild)
+	run_seed = int(params.get("seed", Time.get_ticks_usec() % 2147483647))
+	var wild := String(params.get("wild", Game.roll_sighting(region, run_seed)))
+	sim = Sim.new(Game.scavenge, run_seed, tid, Game.region_tier(region), wild)
+	weapon_model = WeaponArt.MODELS[sim.weapon["id"]]
+	shot_color = Color(sim.weapon["color"])
 	seen.resize(sim.level.size * sim.level.size)
 	sfx = Sfx.new()
 	add_child(sfx)
-	_build_world(tid, seed_value)
+	_build_world(tid, run_seed)
+	if sim.weapon.has("round_speed"):
+		var offset := (_weapon_pose().origin - CROSSHAIR) * Vector2(1, -1) / CROSSHAIR.y
+		offset *= 0.56 * tan(deg_to_rad(BASE_FOV) * 0.5)
+		var max_flight := float(sim.weapon["range"]) / float(sim.weapon["round_speed"])
+		var capacity := (ceili(max_flight / float(sim.weapon["cooldown"])) + 2) * (3 if sim.weapon.has("spread_degrees") else 1)
+		round_view = RoundsView.new(sim.weapon["id"], offset, capacity)
+		world.add_child(round_view)
 	_build_hud()
 	_sync_world(0.0)
 	_intro()
@@ -276,6 +292,16 @@ func _warm_web_combat() -> void:
 	warmup.add_child(SpitView.new({"id": 0, "kind": "crawler", "pos": Vector2(-0.6, 1.5), "vel": Vector2.RIGHT}))
 	warmup.add_child(_spark_burst(Vector3(0.6, 0.7, 1.5), SHOT_COLOR, 3, 0.06, 1.0))
 	warmup.add_child(_charge_lane())
+	# A corridor can hide both shaders until the first turn. Give each a
+	# visible surface in the prewarm even on a run without a field companion.
+	var skin := ShaderMaterial.new()
+	skin.shader = WildView.SKIN
+	for material: ShaderMaterial in [skin, beacon_signal]:
+		var sample := MeshInstance3D.new()
+		sample.mesh = BoxMesh.new()
+		sample.material_override = material
+		sample.position = Vector3(-0.6 if material == skin else 0.6, 1.3, 1.0)
+		warmup.add_child(sample)
 	await RenderingServer.frame_post_draw
 	_web_combat_warmed = true
 	warmup.queue_free()
@@ -381,6 +407,19 @@ func _burst(at: Vector3, col: Color, amount: int, size: float, speed: float) -> 
 	var particles := _spark_burst(at, col, amount, size, speed)
 	world.add_child(particles)
 	effects.append({"node": particles, "life": 0.6, "total": 0.6})
+
+
+func _round_impact(at: Vector3, rock: bool, crit: bool) -> void:
+	match sim.weapon["id"]:
+		"ferrite":
+			_burst(at, Color("#d5d5bd") if rock else Color("#ffdb85"), 9, 0.027, 3.7)
+		"neon":
+			_burst(at, Color("#ff9bd6"), 8, 0.046, 2.0)
+		"cinder":
+			_burst(at, Color("#ffa55c"), 4, 0.043, 2.6)
+		_:
+			var col := Color("#d5bc9c") if rock else (UI.WARN if crit else shot_color)
+			_burst(at, col, 11 if crit else 5, 0.034, 1.45)
 
 
 func _spark_burst(at: Vector3, col: Color, amount: int, size: float, speed: float) -> CPUParticles3D:
@@ -509,6 +548,8 @@ func _build_hud() -> void:
 	toast = UI.outlined(UI.label("", 9, UI.CHARGE), 2)
 	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud.add_child(UI.place(toast, 170, 204, 300, 14))
+	if OS.has_feature("web"):
+		_prepare_notice_font()
 	minimap_tiles = Control.new()
 	minimap_tiles.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	minimap_tiles.draw.connect(_draw_minimap_tiles)
@@ -527,11 +568,26 @@ func _hud_panel(bounds: Rect2, accent: Color) -> void:
 	hud.add_child(UI.place(panel, bounds.position.x, bounds.position.y, bounds.size.x, bounds.size.y))
 
 
+## Cache the outlined notice glyphs at the HUD's actual pixel scale before
+## movement starts. An unattached canvas item keeps this out of the briefing.
+func _prepare_notice_font() -> void:
+	var line := TextLine.new()
+	line.add_string("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,!?'+%-",
+		toast.get_theme_font("font"), toast.get_theme_font_size("font_size"))
+	var canvas := RenderingServer.canvas_item_create()
+	var scale_factor := get_viewport().get_oversampling()
+	line.draw_outline(canvas, Vector2.ZERO, toast.get_theme_constant("outline_size"), Color.WHITE, scale_factor)
+	line.draw(canvas, Vector2.ZERO, Color.WHITE, scale_factor)
+	RenderingServer.free_rid(canvas)
+
+
 ## Crosshair, hit markers, the health bar, extraction progress, and red edges when hurt (strongest
 ## on the side the hit came from).
 func _draw_effects() -> void:
 	var c := CROSSHAIR
 	var cross_col := Color(UI.TEXT, 0.92)
+	if aim_zoom > 0.0:
+		_draw_scope()
 	for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
 		effects_layer.draw_line(c + d * 3, c + d * 7, Color("#081018"), 3.0)
 		effects_layer.draw_line(c + d * 3, c + d * 7, cross_col, 1.0)
@@ -565,6 +621,29 @@ func _draw_effects() -> void:
 		effects_layer.draw_rect(Rect2(0, 0, 640, 360), Color(0.8, 0.05, 0.05, 0.08 * pulse), false, 10.0)
 
 
+func _draw_scope() -> void:
+	const RADIUS := 92.0
+	if scope_shade.is_empty():
+		for side in [Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1), Vector2(1, -1)]:
+			var sector := PackedVector2Array()
+			for i in 25:
+				sector.append(CROSSHAIR + Vector2.from_angle(i * PI / 48.0) * RADIUS * side)
+			sector.append(CROSSHAIR + Vector2(0, CROSSHAIR.y) * side)
+			sector.append(CROSSHAIR + CROSSHAIR * side)
+			sector.append(CROSSHAIR + Vector2(CROSSHAIR.x, 0) * side)
+			scope_shade.append(sector)
+	for sector in scope_shade:
+		effects_layer.draw_colored_polygon(sector, Color(0.02, 0.035, 0.05, aim_zoom * 0.56))
+	var ink := Color(shot_color, aim_zoom * 0.82)
+	effects_layer.draw_arc(CROSSHAIR, RADIUS, 0.0, TAU, 96, Color("#091420", aim_zoom), 3.5, true)
+	effects_layer.draw_arc(CROSSHAIR, RADIUS - 1.5, 0.0, TAU, 96, ink, 0.8, true)
+	for side in [-1, 1]:
+		effects_layer.draw_line(CROSSHAIR + Vector2(side * 15, 0), CROSSHAIR + Vector2(side * RADIUS, 0), ink, 0.85)
+		for n in range(1, 6):
+			var at := CROSSHAIR + Vector2(side * n * 11, 0)
+			effects_layer.draw_line(at - Vector2(0, 2), at + Vector2(0, 2), ink, 0.85)
+
+
 func _draw_vitals() -> void:
 	var frac := clampf(sim.hp / sim.max_hp, 0.0, 1.0)
 	var fill := UI.GOOD.lerp(UI.BAD, 1.0 - frac)
@@ -577,18 +656,19 @@ func _draw_vitals() -> void:
 
 
 func _weapon_size() -> Vector2:
-	return PISTOL_ART.get_size() * (156.0 / PISTOL_ART.get_height())
+	var tex: Texture2D = weapon_model["texture"]
+	return tex.get_size() * (float(weapon_model["height"]) / tex.get_height())
 
 
 ## Keep the painted bore aimed at the crosshair even while the hand sways or kicks back.
 func _weapon_pose() -> Transform2D:
 	var size := _weapon_size()
 	var roll := sin(step_phase * PI) * 0.029 * sway + strafe_lean * 0.025
-	var axis := ((MUZZLE_UV - REAR_SIGHT_UV) * size).normalized().rotated(roll)
+	var axis := ((Vector2(weapon_model["muzzle"]) - Vector2(weapon_model["rear"])) * size).normalized().rotated(roll)
 	var kick := pow(clampf(recoil / RECOIL_TIME, 0.0, 1.0), 2.0)
 	# A quick dip at footfall and a slower rise as weight transfers to the other foot.
 	var plant := pow(0.5 + 0.5 * cos(step_phase * TAU), 2.4)
-	var distance := 71.0 + (plant * 3.2 - 1.0) * sway + kick * 7.0
+	var distance := float(weapon_model["offset"]) + (plant * 3.2 - 1.0) * sway + kick * float(weapon_model["kick"])
 	return Transform2D(roll, CROSSHAIR - axis * distance)
 
 
@@ -597,42 +677,81 @@ func _draw_gun() -> void:
 	var pose := _weapon_pose()
 	var muzzle := pose.origin
 	gun.draw_set_transform_matrix(pose)
-	gun.draw_texture_rect(PISTOL_ART, Rect2(-MUZZLE_UV * size, size), false)
+	var muzzle_uv: Vector2 = weapon_model["muzzle"]
+	var rear_uv: Vector2 = weapon_model["rear"]
+	gun.draw_texture_rect(weapon_model["texture"], Rect2(-muzzle_uv * size, size), false, Color(1.0, 1.0, 1.0, 1.0 - aim_zoom))
 	# The heat cue sits on the painted coil windows above the frame.
-	var heat_color := SHOT_COLOR.lerp(DANGER, smoothstep(0.35, 0.90, sim.heat))
+	var heat_color := shot_color.lerp(DANGER, smoothstep(0.35, 0.90, sim.heat))
 	var heat_glow := smoothstep(0.25, 0.92, sim.heat)
-	for uv in COIL_UVS:
-		var coil: Vector2 = (uv - MUZZLE_UV) * size
-		for i in range(4, 0, -1):
-			gun.draw_circle(coil, i * 1.7, Color(heat_color, heat_glow * 0.10), true, -1, true)
-		if vent > 0.0:
+	for uv: Vector2 in weapon_model["vents"]:
+		var coil: Vector2 = (uv - muzzle_uv) * size
+		if heat_glow > 0.0 and aim_zoom < 0.5:
+			for i in range(4, 0, -1):
+				gun.draw_circle(coil, i * 1.7, Color(heat_color, heat_glow * 0.10), true, -1, true)
+		if vent > 0.0 and aim_zoom < 0.5:
 			for i in 5:
 				var u := fposmod(sim.time * 1.25 + i * 0.21, 1.0)
-				var steam: Vector2 = coil + Vector2((uv.x - REAR_SIGHT_UV.x) * u * 55, -u * 29)
+				var steam: Vector2 = coil + Vector2((uv.x - rear_uv.x) * u * 55, -u * 29)
 				gun.draw_circle(steam, 1.0 + 4.0 * u, Color("#d7e1e0", vent * sin(u * PI) * 0.19), true, -1, true)
+	if sim.spool > 0.0:
+		_draw_rotor(size)
 	gun.draw_set_transform(Vector2.ZERO)
 	_draw_heat(heat_color)
 	if flash <= 0.0:
 		return
-	var strength := clampf(flash / FLASH_TIME, 0.0, 1.0)
-	if not camera.is_position_behind(shot_at):
-		var impact := camera.unproject_position(shot_at) * SCREEN_SIZE / world_view.get_visible_rect().size
-		var span := impact - muzzle
-		var bolt := PackedVector2Array([muzzle])
-		for i in range(1, 11):
-			var u := float(i) / 11.0
-			var jitter := sin(i * 17.2 + flash * 75.0) * sin(u * PI) * 2.2 * strength
-			bolt.append(muzzle + span * u + span.normalized().orthogonal() * jitter)
-		bolt.append(impact)
-		gun.draw_polyline(bolt, Color(SHOT_COLOR, strength * 0.36), 3.2, true)
-		gun.draw_polyline(bolt, Color(0.91, 1.0, 1.0, strength * 0.95), 1.0, true)
+	var strength := clampf(flash / float(weapon_model["flash"]), 0.0, 1.0)
+	if aim_zoom >= 0.8:
+		gun.draw_arc(CROSSHAIR, 2.0 + 8.0 * (1.0 - strength), 0.0, TAU, 24, Color(shot_color, strength * 0.67), 1.0, true)
+		return
+	match sim.weapon["id"]:
+		"arc":
+			if not camera.is_position_behind(shot_at):
+				var impact := camera.unproject_position(shot_at) * SCREEN_SIZE / world_view.get_visible_rect().size
+				var span := impact - muzzle
+				var bolt := PackedVector2Array([muzzle])
+				for i in range(1, 11):
+					var u := float(i) / 11.0
+					var jitter := sin(i * 17.2 + flash * 75.0) * sin(u * PI) * 2.2 * strength
+					bolt.append(muzzle + span * u + span.normalized().orthogonal() * jitter)
+				bolt.append(impact)
+				gun.draw_polyline(bolt, Color(shot_color, strength * 0.36), 3.2, true)
+				gun.draw_polyline(bolt, Color(0.91, 1.0, 1.0, strength * 0.95), 1.0, true)
+		"cinder":
+			for side in [-1, 1]:
+				var port := muzzle + pose.basis_xform(Vector2(0, side * 0.104 * size.y))
+				var axis := (CROSSHAIR - port).normalized()
+				gun.draw_circle(port + axis * (1.0 - strength) * 10.0, 6.0 * strength, Color("#ff9c51", strength * 0.65), true, -1, true)
+				gun.draw_circle(port, 2.4 * strength, Color("#ffedbb", strength), true, -1, true)
+			return
+		"neon":
+			gun.draw_arc(muzzle, 5.0 + 7.5 * (1.0 - strength), 0, TAU, 24, Color(shot_color, strength), 1.6, true)
+			return
+		"ferrite":
+			var smoke := 1.0 - strength
+			for i in 3:
+				var at := muzzle + Vector2(-5.0 - i * 5.2, -3.0 - i * 2.2) * smoke
+				gun.draw_circle(at, 1.5 + 3.0 * smoke, Color("#d8d5c2", strength * 0.30), true, -1, true)
+			return
 	var axis := (CROSSHAIR - muzzle).normalized()
 	var fan := axis.orthogonal()
 	var flare := PackedVector2Array([muzzle - axis * 3.0, muzzle + fan * 10.0 + axis * 4.0,
 		muzzle + fan * 3.0 + axis * 8.0, muzzle + axis * 23.0, muzzle - fan * 2.0 + axis * 8.0,
 		muzzle - fan * 10.0 + axis * 6.0])
-	gun.draw_colored_polygon(flare, Color(SHOT_COLOR, strength * 0.92))
+	gun.draw_colored_polygon(flare, Color(shot_color, strength * 0.92))
 	gun.draw_circle(muzzle + axis * 3.0, 3.0, Color(0.94, 1.0, 1.0, strength))
+
+
+## Six running lights follow the tilted ring of the painted cyclotron.
+func _draw_rotor(weapon_size: Vector2) -> void:
+	var radius := weapon_size * Vector2(0.22, 0.197)
+	for i in 6:
+		var theta := rotor_phase + i * TAU / 6.0
+		var trail := PackedVector2Array()
+		for j in 7:
+			var point := Vector2.from_angle(theta + j * 0.046) * radius
+			trail.append(point.rotated(0.50))
+		gun.draw_polyline(trail, Color(shot_color, 0.33 * sim.spool), 2.8, true)
+		gun.draw_circle(trail[-1], 0.9 + sim.spool, Color(shot_color.lightened(0.65), 0.85 * sim.spool), true, -1, true)
 
 
 func _draw_heat(col: Color) -> void:
@@ -653,10 +772,17 @@ func _draw_minimap_tiles() -> void:
 	var lv = sim.level
 	var px: float = 84.0 / lv.size
 	minimap_tiles.draw_rect(Rect2(0, 0, 84, 84), Color(0, 0, 0, 0.55))
+	var ink := Color(region_col, 0.45)
 	for y in lv.size:
-		for x in lv.size:
-			if seen[y * lv.size + x] == 1:
-				minimap_tiles.draw_rect(Rect2(x * px, y * px, px, px), Color(region_col, 0.45))
+		var x := 0
+		while x < lv.size:
+			if seen[y * lv.size + x] == 0:
+				x += 1
+				continue
+			var start := x
+			while x < lv.size and seen[y * lv.size + x] == 1:
+				x += 1
+			minimap_tiles.draw_rect(Rect2(start * px, y * px, (x - start) * px, px), ink)
 
 
 func _draw_minimap() -> void:
@@ -813,9 +939,14 @@ func _play(dt: float) -> void:
 	var recharging := sim.dash_ready > 0.0
 	sim.step(dt, move, turn, lift, _down(KEY_MOUSE_FIRE), dash_queued)
 	dash_queued = false
+	if sim.spool > 0.0:
+		rotor_phase = fmod(rotor_phase + dt * sim.spool * 15.0, TAU)
 	if recharging and sim.dash_ready <= 0.0:
 		dash_pulse_until = sim.time + 0.24
-	camera.fov = lerpf(camera.fov, BASE_FOV + (DASH_FOV if sim.dash_time > 0.0 else 0.0), minf(1.0, dt * 18.0))
+	var sighted := sim.weapon.has("scope_fov") and _down(MOUSE_BUTTON_RIGHT) and sim.dash_time <= 0.0
+	aim_zoom = move_toward(aim_zoom, 1.0 if sighted else 0.0, dt * 7.5)
+	var fov := lerpf(BASE_FOV, float(sim.weapon.get("scope_fov", BASE_FOV)), aim_zoom)
+	camera.fov = lerpf(camera.fov, fov + (DASH_FOV if sim.dash_time > 0.0 else 0.0), minf(1.0, dt * 18.0))
 	_walk_feedback(dt)
 	for ev in sim.events:
 		_react(ev)
@@ -826,11 +957,16 @@ func _play(dt: float) -> void:
 	var here: Vector2i = sim.level.cell_at(sim.pos)
 	if here != minimap_cell:
 		minimap_cell = here
+		var revealed := false
 		for y in range(here.y - 3, here.y + 4):
 			for x in range(here.x - 3, here.x + 4):
 				if sim.level.is_open(Vector2i(x, y)):
-					seen[y * sim.level.size + x] = 1
-		minimap_tiles.queue_redraw()
+					var index: int = y * sim.level.size + x
+					if seen[index] == 0:
+						seen[index] = 1
+						revealed = true
+		if revealed:
+			minimap_tiles.queue_redraw()
 	if sim.state != "playing":
 		if sim.state == "extracted":
 			sfx.play("extract")
@@ -855,9 +991,9 @@ func _react(ev: Dictionary) -> void:
 	match ev["type"]:
 		"shot":
 			shot_at = ev["at"]
-			flash = FLASH_TIME
+			flash = float(weapon_model["flash"])
 			recoil = RECOIL_TIME
-			sfx.play("shot", 0.8)
+			sfx.play("shot" if sim.weapon["id"] == "arc" else "shot_" + String(sim.weapon["id"]), 0.8)
 		"hit":
 			marker_crit = bool(ev.get("crit", false))
 			marker_shield = bool(ev.get("shielded", false))
@@ -866,7 +1002,7 @@ func _react(ev: Dictionary) -> void:
 			sfx.play("crit" if marker_crit else "hit", 0.8)
 			marker = 0.18 if marker_crit else 0.12
 			marker_kill = false
-			_burst(ev["at"], UI.WARN if marker_crit else SHOT_COLOR, 11 if marker_crit else 5, 0.034, 1.45)
+			_round_impact(ev["at"], false, marker_crit)
 		"kill":
 			sfx.play("kill")
 			marker = 0.2
@@ -875,7 +1011,7 @@ func _react(ev: Dictionary) -> void:
 			var at: Vector2 = ev["pos"]
 			_burst(sim.level.on_floor(at,0.4), region_col.lightened(0.2), 11, 0.062, 2.6)
 		"miss":
-			_burst(ev["at"], Color("#d5bc9c"), 5, 0.035, 1.5)
+			_round_impact(ev["at"], true, false)
 		"hurt":
 			sfx.play("hurt")
 			if not sim.wild.is_empty() and not sim.wild["calmed"]:
@@ -1037,8 +1173,22 @@ func _dying(ev: Dictionary) -> void:
 		return
 	var actor: CreatureView = sprites[ev["id"]]
 	sprites.erase(ev["id"])
+	actor.begin_fall(ev["pos"], camera.global_position, ev["id"])
 	var duration: float = CreatureView.FALL_TIME[actor.kind]
 	effects.append({"node": actor, "life": duration, "total": duration, "defeated": true})
+
+
+func _keep_wreck(actor: CreatureView) -> void:
+	wrecks.append(actor)
+	if wrecks.size() <= MAX_WRECKS:
+		return
+	for old in wrecks:
+		if camera.global_basis.z.dot(old.global_position - camera.global_position) > float(sim.cfg["kinds"][old.kind]["height"]) + 1.0:
+			wrecks.erase(old)
+			old.queue_free()
+			return
+	var oldest := wrecks.pop_front() as CreatureView
+	effects.append({"node": oldest, "life": 0.6, "total": 0.6, "retiring": true})
 
 
 func _down(code: int) -> bool:
@@ -1046,6 +1196,8 @@ func _down(code: int) -> bool:
 
 
 func _sync_world(dt: float) -> void:
+	if round_view != null:
+		round_view.sync(sim.volleys, aim_zoom)
 	if arc_bolt != null and arc_bolt.visible and sim.time >= arc_until:
 		arc_bolt.visible = false
 	for fuse: Dictionary in sim.fuses:
@@ -1080,7 +1232,14 @@ func _sync_world(dt: float) -> void:
 		if p["kind"] == "cell":
 			var gem: MeshInstance3D = pickup_nodes[p["id"]].get_child(0)
 			gem.rotation.y = sim.time * 2.2
-			gem.position.y = 0.36 + sin(sim.time * 3.0 + p["id"]) * 0.075
+			var lift := 0.0
+			if p.has("source_kind"):
+				var kind: String = p["source_kind"]
+				var age: float = sim.time - p["dropped_at"] - CreatureView.FALL_TIME[kind] * CreatureView.IMPACT_PHASE
+				pickup_nodes[p["id"]].visible = age >= 0.0
+				var rise := smoothstep(0.0, 0.38, age)
+				lift = float(sim.cfg["kinds"][kind]["height"]) * 0.75 * rise + 0.16 * sin(PI * rise)
+			gem.position.y = 0.36 + lift + sin(sim.time * 3.0 + p["id"]) * 0.075
 	for id in pickup_nodes.keys():
 		if not present.has(id):
 			pickup_nodes[id].queue_free()
@@ -1109,7 +1268,22 @@ func _sync_world(dt: float) -> void:
 	for fx in effects.duplicate():
 		fx["life"] -= dt
 		if fx.get("defeated", false):
-			fx["node"].fall(1.0 - clampf(float(fx["life"]) / float(fx["total"]), 0.0, 1.0))
+			var actor: CreatureView = fx["node"]
+			var progress := 1.0 - clampf(float(fx["life"]) / float(fx["total"]), 0.0, 1.0)
+			actor.fall(progress)
+			if progress >= CreatureView.IMPACT_PHASE and not fx.has("landed"):
+				fx["landed"] = true
+				var heavy := actor.kind in ["brute", "titan"]
+				var distance := actor.global_position.distance_to(camera.global_position)
+				sfx.play("chassis_land", (0.85 if heavy else 0.32) / (1.0 + distance * 0.12))
+				_burst(actor.global_position + actor.global_basis.y * 0.08, Color("#ae927c"),
+					10 if heavy else 5, 0.055 if heavy else 0.028, 1.4 if heavy else 0.9)
+			if progress >= 1.0:
+				_keep_wreck(actor)
+				effects.erase(fx)
+			continue
+		if fx.get("retiring", false):
+			fx["node"].scale = Vector3.ONE * maxf(0.001, smoothstep(0.0, 0.6, fx["life"]))
 		if fx["life"] <= 0.0:
 			fx["node"].queue_free()
 			effects.erase(fx)
@@ -1137,8 +1311,11 @@ func _input(event: InputEvent) -> void:
 		return
 	elif event is InputEventMouseMotion:
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not paused:
-			var motion: Vector2 = event.screen_relative.limit_length(160.0) * MOUSE_TURN * Game.look_speed()
+			var motion: Vector2 = event.screen_relative.limit_length(160.0) * MOUSE_TURN * Game.look_speed() * lerpf(1.0, 0.52, aim_zoom)
 			sim.look(motion.x, -motion.y)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and sim.weapon.has("scope_fov") and not paused:
+		keys[MOUSE_BUTTON_RIGHT] = event.pressed
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not paused:
 		if event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
@@ -1171,30 +1348,28 @@ func _panel(title: String, color: Color) -> Control:
 
 
 func _intro() -> void:
-	var box := _panel("SCAVENGE RUN", region_col)
-	var reg := Game.region(region)
-	box.add_child(UI.place(UI.label(String(reg.get("name", "The wilds")).to_upper(), 8, region_col.lightened(0.3)), 172, 130, 200, 12))
-	var choices := Game.scavenge_regions()
-	if choices.size() > 1:
-		var at := choices.find(region)
-		var prev_region := String(choices[(at - 1 + choices.size()) % choices.size()])
-		var next_region := String(choices[(at + 1) % choices.size()])
-		box.add_child(UI.place(UI.button("<", func(): main.goto("scavenge", {"region": prev_region}), 8), 400, 127, 30, 16))
-		box.add_child(UI.place(UI.button(">", func(): main.goto("scavenge", {"region": next_region}), 8), 438, 127, 30, 16))
-	box.add_child(UI.place(UI.wrap_label("Gather cells from crates and hostiles. Defend the beacon to keep them all. Fall or turn back and keep a quarter.", 296, 8, UI.DIM), 172, 144, 296, 32))
-	if not sim.rule.is_empty():
-		box.add_child(UI.place(UI.wrap_label("%s   ·   %s" % [String(sim.rule["name"]).to_upper(), String(sim.rule["tip"])], 296, 7, UI.WARN), 172, 176, 296, 18))
-	box.add_child(UI.place(UI.wrap_label("WASD move  /  Mouse aim  /  Click fire  /  Space dash  /  Esc pause", 296, 7, UI.DIM), 172, 198, 296, 12))
-	_look_control(box, 215)
-	box.add_child(UI.place(UI.button("Back", _leave, 9), 172, 242, 100, 22))
-	box.add_child(UI.place(UI.primary(UI.button("SET OUT", _begin, 10), region_col), 348, 240, 120, 24))
+	var armory := Armory.new()
+	armory.weapons = sim.cfg["weapons"]
+	armory.weapon = sim.weapon
+	armory.region = region
+	armory.rule = sim.rule
+	armory.elapsed_at_entry = float(params.get("armory_elapsed", 0.0))
+	armory.launch.connect(_begin)
+	armory.back.connect(_leave)
+	armory.sound.connect(sfx.play)
+	armory.change_region.connect(func(next: String):
+		main.goto("scavenge", {"region": next, "seed": run_seed, "armory_elapsed": armory.wheel.elapsed}))
+	overlay = armory
+	hud.hide()
+	add_child(UI.place(armory, 0, 0, 640, 360))
+	_look_control(armory, 277, 350, 213)
 
 
-func _look_control(box: Control, y: float) -> void:
-	box.add_child(UI.place(UI.label("Mouse sensitivity", 8, UI.DIM), 172, y, 95, 15))
+func _look_control(box: Control, y: float, x := 172.0, width := 296.0) -> void:
+	box.add_child(UI.place(UI.label("Mouse sensitivity", 8, UI.DIM), x, y, 91, 15))
 	var readout := UI.label("%.2fx" % Game.look_speed(), 8, UI.TEXT)
 	readout.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	box.add_child(UI.place(readout, 423, y, 45, 15))
+	box.add_child(UI.place(readout, x + width - 33, y, 33, 15))
 	var slider := HSlider.new()
 	slider.min_value = 0.25
 	slider.max_value = 2.5
@@ -1204,10 +1379,13 @@ func _look_control(box: Control, y: float) -> void:
 		Game.set_look_speed(value)
 		UI.set_text(readout, "%.2fx" % value)
 	)
-	box.add_child(UI.place(slider, 275, y, 142, 15))
+	box.add_child(UI.place(slider, x + 94, y, width - 132, 15))
 
 
 func _begin() -> void:
+	if not (overlay is Armory) or overlay.deploy.disabled:
+		return
+	hud.show()
 	started = true
 	_close_overlay()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED

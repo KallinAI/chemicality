@@ -35,6 +35,9 @@ var _body_bone: int
 var _to_bone_parent: Transform3D
 var _bone_axes: Transform3D
 var _body: Transform3D
+var _lens_paint: Array[Color] = []
+var _fall_start: Transform3D
+var _collapsing := false
 var _ride_height: float
 var _phase := 0.0
 var _floor_pose := Transform3D.IDENTITY
@@ -121,16 +124,33 @@ func pose(enemy: Dictionary, dt: float, tension: float, recoil: float) -> void:
 	_set_optic(1.0 + 0.85 * brace + 1.4 * recoil + 2.5 * float(enemy["flash"]), spit)
 
 
-func collapse(progress: float) -> void:
-	var drop := smoothstep(0.0, 0.82, progress)
-	_pose_body(Vector3(-0.15, 0.0, -0.28) * drop, _ride_height - 0.235 * drop)
+func collapse(progress: float, side: float) -> void:
+	if not _collapsing:
+		for lens in _optic:
+			_lens_paint.append(lens.albedo_color)
+		_fall_start = _body
+		_collapsing = true
+	var kick := sin(PI * smoothstep(0.0, 0.32, progress))
+	var drop := smoothstep(0.18, 0.62, progress)
+	var bounce := sin(PI * smoothstep(0.62, 0.83, progress))
+	var rest := Transform3D(Basis.from_euler(Vector3(-0.22, 0.0, side * 0.43)),
+		Vector3(0.0, _ride_height - 0.24, 0.0))
+	_body = _fall_start.interpolate_with(rest, drop)
+	_body.origin.y += 0.09 * kick + 0.04 * bounce
+	_body.basis *= Basis(Vector3.RIGHT, 0.22 * kick)
+	_pose_bone(_body_bone, _body)
 	var floor_to_local := _floor_pose.affine_inverse()
 	for i in _legs.size():
 		var foot := _home(i)
 		var previous := floor_to_local * _legs[i].contact if _has_floor_pose else foot
-		foot.x *= 1.0 + 0.18 * drop
-		_pose_linkage(i, previous.lerp(foot, drop))
-	_set_optic((1.0 - drop) * (0.85 + 0.15 * sin(progress * 34.0)))
+		var fold := smoothstep(0.12 + 0.06 * (i % 3), 0.69, progress)
+		foot.x *= 0.72 if _side(i) == side else 1.23
+		foot.z += 0.09 * drop
+		foot.y += 0.12 * sin(PI * fold)
+		_pose_linkage(i, previous.lerp(foot, fold))
+	for i in _optic.size():
+		_optic[i].albedo_color = _lens_paint[i].lerp(Color("#16232a"), smoothstep(0.25, 0.86, progress))
+	_set_optic((1.0 - smoothstep(0.16, 0.84, progress)) * (1.0 + 2.4 * kick))
 
 
 func _pose_body(rotation_in: Vector3, height: float) -> void:

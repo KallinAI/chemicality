@@ -45,6 +45,31 @@ func _initialize() -> void:
 			return 0.63 * heel + 0.46 * grit)
 	streams["empty"] = _clip(0.05, func(t, d): return _noise() * 0.1 * _env(t, d, 0.001, 3.0))
 	bank.playback_rng_state = rng.state
+	# Body contact followed by two short rattles from the loosened plates.
+	streams["chassis_land"] = _clip(0.29, func(t, _duration):
+		var thump := (0.67 * sin(TAU * 67.0 * t) + 0.30 * _noise()) * exp(-26.0 * t)
+		var plates := 0.0
+		for onset: float in [0.034, 0.084]:
+			var age: float = t - onset
+			if age >= 0.0:
+				plates += (0.20 * sin(TAU * 790.0 * age) + 0.12 * _noise()) * exp(-71.0 * age)
+		return thump + plates)
+	# Short, dry ratchet clicks slow with the physical wheel. A low latch and
+	# two ringing notes mark the draw settling into its detent.
+	streams["armory_tick"] = _clip(0.043, func(t, _d):
+		return (0.32 * _noise() + 0.32 * sin(TAU * 1650.0 * t)) * exp(-106.0 * t))
+	streams["armory_latch"] = _clip(0.32, func(t, _d):
+		var ring := 0.27 * sin(TAU * 659.0 * t) + 0.15 * sin(TAU * 988.0 * t)
+		return 0.51 * _noise() * exp(-55.0 * t) + ring * exp(-13.0 * t))
+	streams["shot_ferrite"] = _clip(0.28, func(t, d):
+		var slug := 0.67 * sin(TAU * (160.0 - 280.0 * t) * t)
+		return (slug + 0.22 * _noise()) * _env(t, d, 0.002, 2.6) + 0.19 * sin(TAU * 790.0 * t) * exp(-24.0 * t))
+	streams["shot_neon"] = _clip(0.105, func(t, d):
+		var chirp := sin(TAU * (1090.0 - 5100.0 * t) * t) + 0.32 * sin(TAU * 1720.0 * t)
+		return (chirp * 0.48 + _noise() * 0.18) * _env(t, d, 0.001, 2.3))
+	streams["shot_cinder"] = _clip(0.29, func(t, d):
+		var blast := 0.61 * _noise() + 0.34 * sin(TAU * (108.0 - 170.0 * t) * t)
+		return blast * _env(t, d, 0.002, 2.1))
 	var err := ResourceSaver.save(bank, "res://assets/audio/scavenge.res", ResourceSaver.FLAG_COMPRESS)
 	quit(0 if err == OK else 1)
 

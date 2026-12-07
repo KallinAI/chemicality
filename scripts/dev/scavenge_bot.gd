@@ -188,15 +188,4 @@ func _path_length(goal: Vector2) -> int:
 func _next_waypoint(goal: Vector2) -> Vector2:
 	if sim.level.line_of_sight(sim.pos, goal):
 		return goal
-	var field := _field(goal)
-	var c: Vector2i = sim.level.cell_at(sim.pos)
-	var best := c
-	var best_d: int = field[c.y * sim.level.size + c.x]
-	for d in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
-		var n: Vector2i = c + d
-		if sim.level.is_open(n):
-			var nd: int = field[n.y * sim.level.size + n.x]
-			if nd >= 0 and nd < best_d:
-				best = n
-				best_d = nd
-	return sim.level.center_of(best)
+	return sim.level.downhill(sim.level.cell_at(sim.pos), _field(goal))

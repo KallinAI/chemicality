@@ -1475,6 +1475,14 @@ func _check_scavenge() -> void:
 			maps_ok = false
 	_check(maps_ok, "42 scavenge maps across all provinces have connected rooms, an open route around the lander, and a distant exit")
 
+	# Consecutive array indices across a row boundary are not adjacent cells.
+	var edges := ScavengeSim.Level.new()
+	edges.size = 3
+	edges.grid = PackedByteArray([0, 0, 1, 1, 1, 1, 0, 0, 0])
+	edges.lander_cells[Vector2i(1, 1)] = true
+	_check(edges.distances(Vector2i(2, 0)) == PackedInt32Array([-1, -1, 0, -1, -1, 1, -1, -1, -1]),
+		"pursuit cannot wrap across row ends or pass through the lander")
+
 	var apron = ScavengeSim.new(cfg, 7)
 	apron.level.grid.fill(1)
 	var ship: Vector2 = apron.level.lander_at
@@ -1487,6 +1495,7 @@ func _check_scavenge() -> void:
 		"a creature can pass the same lander on its open apron")
 
 	var s = ScavengeSim.new(cfg, 7, "alkali", 0)
+	s.weapon = cfg["weapons"][0]
 	s.enemies.clear()
 	var f: Vector2 = s.forward()
 	var wall: float = s.level.ray_to_wall(s.pos, f, 40.0)
@@ -1497,6 +1506,8 @@ func _check_scavenge() -> void:
 	_check(near["hp"] < near["max_hp"] and far["hp"] == far["max_hp"], "a shot hits the creature in front and not one behind a wall")
 	_check(not s.shoot(), "the weapon has to cool down between shots")
 	_check_scavenge_aim(cfg)
+	_check_scavenge_armory(cfg)
+	_check_round_flight(cfg)
 	s.enemies.erase(far)
 	for i in 20:
 		s.shot_cooldown = 0.0
@@ -1581,6 +1592,18 @@ func _check_scavenge() -> void:
 	_check(walker.walk_delta.x > 0.0 and is_zero_approx(walker.walk_delta.y) and walker.velocity.y == 0.0,
 		"diagonal movement slides along a wall without retaining blocked velocity")
 
+	# These pursuits used to oscillate against a canyon wall or the tip of the ship.
+	for chase in [[0, "noble", Vector2(33, 49), 0.9], [33, "alkaline", Vector2(35, 29), -0.9]]:
+		var pursuit := ScavengeSim.new(cfg, chase[0], chase[1])
+		pursuit.enemies.clear()
+		var skitter := pursuit._spawn("skitter", chase[2], true)
+		skitter["flank"] = chase[3]
+		for tick in 1200:
+			pursuit._update_enemies(1.0 / 30.0)
+			if skitter["windup"] > 0.0:
+				break
+		_check(skitter["windup"] > 0.0, "a skitter flanks around cover and reaches the survivor on map %d" % chase[0])
+
 	_check_scavenge_combat(cfg)
 	_check_scavenge_rules(cfg)
 
@@ -1603,8 +1626,9 @@ func _check_scavenge() -> void:
 ## creatures shrug off stagger, the guardian slams and charges, wide creatures round corridor corners,
 ## and reinforcements turn up out of sight.
 func _check_scavenge_combat(cfg: Dictionary) -> void:
-	var w: Dictionary = cfg["weapon"]
 	var g = ScavengeSim.new(cfg, 7, "alkali", 0)
+	g.weapon = cfg["weapons"][0]
+	var w: Dictionary = g.weapon
 	g.enemies.clear()
 	var shots := 0
 	while g.can_fire() and shots < 50:
@@ -1617,6 +1641,7 @@ func _check_scavenge_combat(cfg: Dictionary) -> void:
 	_check(not g.overheated and g.heat == 0.0 and g.can_fire(), "an overheated pistol vents and fires again")
 
 	var c = ScavengeSim.new(cfg, 7, "alkali", 0)
+	c.weapon = w
 	c.enemies.clear()
 	var ahead: float = c.level.ray_to_wall(c.pos, c.forward(), 40.0)
 	var dummy: Dictionary = c._spawn("brute", c.pos + c.forward() * minf(3.0, ahead - 0.6), true)
@@ -1847,8 +1872,116 @@ func _check(ok: bool, what: String) -> void:
 		fails += 1
 
 
+func _check_scavenge_armory(cfg: Dictionary) -> void:
+	var s := ScavengeSim.new(cfg, 144, "noble")
+	var other := ScavengeSim.new(cfg, 144, "alkali")
+	_check(s.weapon == other.weapon, "browsing provinces keeps the same seeded armory draw")
+	s.level.grid.fill(1)
+	s.level.grade_axis = Vector2.ZERO
+	s.pos = Vector2(10, 10)
+	s.yaw = 0.0
+	s.pitch = 0.0
+	s.enemies.clear()
+	var guns := {}
+	for w: Dictionary in cfg["weapons"]:
+		guns[w["id"]] = w
+	s.weapon = guns["cinder"]
+	var center := s._spawn("brute", s.pos + Vector2(12, 0), false)
+	var wing := s._spawn("brute", s.pos + Vector2(12, 1.02), false)
+	s.shoot()
+	s._advance_rounds(0.5)
+	var hits := s.events.filter(func(e): return e["type"] == "hit")
+	_check(hits.size() == 2 and center["shield"] < center["max_shield"] and wing["shield"] < wing["max_shield"],
+		"separate scatter bolts can strike two shielded targets")
+	s.enemies.clear()
+	s.events.clear()
+	s.rule = {}
+	s.shot_cooldown = 0.0
+	var near := s._spawn("brute", s.pos + Vector2(2, 0), false)
+	s.pitch = atan2(0.4 - ScavengeSim.EYE_HEIGHT, 2.0)
+	s.shoot()
+	s._advance_rounds(0.5)
+	_check(is_equal_approx(near["max_hp"] - near["hp"], 3.0 * float(s.weapon["damage"])) and near["hits"] == 1,
+		"all three close-range bolts damage one chassis with one impact reaction")
+	s.enemies.clear()
+	s.events.clear()
+	s.shot_cooldown = 0.0
+	near = s._spawn("brute", s.pos + Vector2(2, 0), false)
+	near["hp"] = 1.0
+	s.shoot()
+	s._advance_rounds(0.5)
+	_check(s.kills == 1 and s.events.filter(func(e): return e["type"] == "kill").size() == 1,
+		"a scatter volley awards a single kill and cell drop per target")
+	s.weapon = guns["neon"]
+	s.shot_cooldown = 0.0
+	s.heat = 0.0
+	s.shoot()
+	var cold := s.shot_cooldown
+	for i in 30:
+		s.step(1.0 / 30.0, Vector2.ZERO, 0, 0, true)
+	s.shot_cooldown = 0.0
+	s.shoot()
+	_check(s.spool == 1.0 and s.shot_cooldown < cold * 0.6, "holding the rotary trigger spins the emitters up to full cadence")
+	for i in 20:
+		s.step(1.0 / 30.0, Vector2.ZERO)
+	_check(s.spool == 0.0, "releasing the rotary trigger spins it down")
+
+
+func _check_round_flight(cfg: Dictionary) -> void:
+	var s := ScavengeSim.new(cfg, 7)
+	s.level.grade_axis = Vector2.ZERO
+	s.level.grid.fill(1)
+	s.pos = Vector2(12, 12)
+	s.yaw = 0.0
+	s.pitch = 0.0
+	var start := s.pos
+	# This cover plane is six metres ahead. Instrument the world query to
+	# make sure advancing a slow shot never retraces the scenery.
+	var queries := [0]
+	s.static_impact = func(_o, _ray, _limit):
+		queries[0] += 1
+		return 6.0
+	for w: Dictionary in cfg["weapons"]:
+		s.weapon = w
+		s.enemies.clear()
+		s.pos = start
+		s.yaw = 0.0
+		s.shot_cooldown = 0.0
+		s.heat = 0.0
+		s.events.clear()
+		var dummy := s._spawn("brute", start + Vector2(4, 0), false)
+		var behind := s._spawn("brute", start + Vector2(8, 0), false)
+		var initial := int(queries[0])
+		s.shoot()
+		if not w.has("round_speed"):
+			_check(s.volleys.is_empty() and dummy["hp"] < dummy["max_hp"], "the arc pistol strikes on the trigger frame")
+			continue
+		_check(dummy["hp"] == dummy["max_hp"] and s.volleys.size() == 1, "%s launches before it deals damage" % w["name"])
+		# The first creature leaves the ray. Another can cross into the
+		# flight path after launch, even if the shooter turns and walks away.
+		dummy["pos"] += Vector2(0, 4)
+		s.pos += Vector2(0, 4)
+		s.yaw = PI
+		s._advance_rounds(1.0 / float(w["round_speed"]))
+		var crossing := s._spawn("brute", start + Vector2(4, 0), false)
+		s._advance_rounds(6.0 / float(w["round_speed"]))
+		_check(dummy["hp"] == dummy["max_hp"] and crossing["hp"] < crossing["max_hp"] and behind["hp"] == behind["max_hp"]
+			and s.volleys.is_empty(), "%s sweeps its original path and hits the creature there at impact" % w["name"])
+		_check(int(queries[0]) - initial == (3 if w.has("spread_degrees") else 1), "%s traces static cover once per round" % w["name"])
+		s.enemies.erase(crossing)
+		s.pos = start
+		s.yaw = 0.0
+		s.events.clear()
+		s.shot_cooldown = 0.0
+		s.shoot()
+		s._advance_rounds(0.5)
+		_check(s.volleys.is_empty() and behind["hp"] == behind["max_hp"] and s.events.any(func(e): return e["type"] == "miss"),
+			"%s stops on cover even when a frame spans the entire flight" % w["name"])
+
+
 func _check_scavenge_aim(cfg: Dictionary) -> void:
 	var s := ScavengeSim.new(cfg, 42, "transition")
+	s.weapon = cfg["weapons"][0]
 	s.enemies.clear()
 	# This lane isolates wall and body intersections on a flat shelf. First exercise
 	# a real uphill shot against the grade used by the generated floor mesh.
