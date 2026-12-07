@@ -1609,6 +1609,16 @@ func _check_scavenge() -> void:
 
 	var tough = ScavengeSim.new(cfg, 7, "alkali", 3)
 	_check(tough.enemies[0]["max_hp"] > ScavengeSim.new(cfg, 7, "alkali", 0).enemies[0]["max_hp"], "regions taken on later have tougher creatures")
+	var haul := func(run) -> int:
+		var total := 0
+		for p in run.pickups:
+			if p["kind"] == "cache":
+				total += int(p["amount"])
+		for e in run.enemies:
+			total += int(e["cells"])
+		return total
+	var rich = ScavengeSim.new(cfg, 7, "alkali", 7)
+	_check(haul.call(rich) > haul.call(ScavengeSim.new(cfg, 7, "alkali", 0)), "regions taken on later hold more reactor cells")
 
 	Game.new_game(["A", "B", "C"])
 	var stake := int(cfg["stage_cost"]["start_cells"])
@@ -1839,6 +1849,9 @@ func _check_stage_costs(stake: int) -> void:
 	Game.new_game(["A", "B", "C"])
 	var cost := Game.stage_cost(first)
 	_check(Game.pay_stage(first) and Game.cells() == stake - cost, "launching a stage spends its cost")
+	# Plenty banked for the rest, so each payment below goes through.
+	var banked := 10 * cost
+	Game.save["cells"] = banked - cost
 	var res := Game.apply_results({"stage": first, "victory": false, "rows": [], "leftover": 0,
 		"points": {}, "core_hp": 0, "core_max": 20, "waves_cleared": 0, "waves_total": 10})
 	var low := int(res["refund"])
@@ -1846,7 +1859,7 @@ func _check_stage_costs(stake: int) -> void:
 	res = Game.apply_results({"stage": first, "victory": false, "rows": [], "leftover": 0,
 		"points": {}, "core_hp": 0, "core_max": 20, "waves_cleared": 9, "waves_total": 10})
 	var high := int(res["refund"])
-	_check(low > 0 and high > low and high < cost and Game.cells() == stake - 2 * cost + low + high, "a lost stage hands back part of its cost, more the longer the reactor held")
+	_check(low > 0 and high > low and high < cost and Game.cells() == banked - 2 * cost + low + high, "a lost stage hands back part of its cost, more the longer the reactor held")
 	var before := Game.cells()
 	Game.pay_stage(first)
 	res = _win("nw1")

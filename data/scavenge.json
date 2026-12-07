@@ -231,13 +231,13 @@
   "death_keep": 0.25,
   "stage_cost": {
     "ring": [
-      40,
-      60,
-      80
+      90,
+      110,
+      130
     ],
     "boss_mult": 1.25,
-    "finale": 120,
-    "start_cells": 100,
+    "finale": 220,
+    "start_cells": 180,
     "refund_min": 0.25,
     "refund_max": 0.5
   },
@@ -362,5 +362,6 @@
       "tip": "Pace your shots. Weapons heat faster here.",
       "heat_mult": 1.35
     }
-  }
+  },
+  "tier_cell_step": 0.1
 }
