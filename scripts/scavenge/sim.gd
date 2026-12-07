@@ -1,7 +1,7 @@
 extends RefCounted
 ## A scavenge run's rules, separate from how it's drawn (scripts/screens/scavenge.gd), so tests can
 ## play it headlessly. The survivor walks a generated map (level.gd), shoots the region's creatures
-## with a hitscan weapon, collects reactor cells, and keeps them by reaching the extraction beacon,
+## with an issued weapon, collects reactor cells, and keeps them by reaching the extraction beacon,
 ## which a guardian watches over. Dying or abandoning the run keeps only a share (death_keep).
 ##
 ## Some runs hold a wild creature (`wild`). Standing beside it for a moment calms it, though the
@@ -21,6 +21,7 @@ const EYE_HEIGHT := 1.15
 const MAX_PITCH := PI * 0.29
 
 var cfg: Dictionary
+var weapon: Dictionary
 var level: Level
 var static_impact: Callable
 var rng := RandomNumberGenerator.new()
@@ -43,7 +44,10 @@ var velocity := Vector2.ZERO
 ## Intentional movement after collision, excluding knockback and beacon correction.
 var walk_delta := Vector2.ZERO
 var shot_cooldown := 0.0
-## The arc pistol heats with every shot and cools when it rests; at 1.0 it overheats and vents,
+var spool := 0.0
+## Player volleys keep their original sight line and the distance to static cover.
+var volleys: Array[Dictionary] = []
+## The weapon heats with every shot and cools when it rests; at 1.0 it overheats and vents,
 ## firing nothing until it has cooled all the way.
 var heat := 0.0
 var overheated := false
@@ -94,6 +98,10 @@ var _flow_from := Vector2i(-1, -1)
 func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wild_model := "") -> void:
 	cfg = config
 	rng.seed = seed_value
+	# A separate draw keeps all map, creature and loot rolls reproducible.
+	var armory_rng := RandomNumberGenerator.new()
+	armory_rng.seed = hash("armory/%d" % seed_value)
+	weapon = cfg["weapons"][armory_rng.randi_range(0, cfg["weapons"].size() - 1)]
 	etype = enemy_type
 	hp_mult = 1.0 + float(cfg.get("tier_hp_step", 0.0)) * tier
 	damage_mult = 1.0 + float(cfg.get("tier_damage_step", 0.0)) * tier
@@ -215,9 +223,11 @@ func _spawn(kind: String, at: Vector2, awake: bool) -> Dictionary:
 	return e
 
 
-func _add_pickup(kind: String, at: Vector2, amount: int) -> void:
+func _add_pickup(kind: String, at: Vector2, amount: int) -> Dictionary:
 	_next_id += 1
-	pickups.append({"id": _next_id, "kind": kind, "pos": at, "amount": amount})
+	var pickup := {"id": _next_id, "kind": kind, "pos": at, "amount": amount}
+	pickups.append(pickup)
+	return pickup
 
 
 ## `move` is (strafe right, forward). Look and movement apply before a shot in the same step.
@@ -231,10 +241,17 @@ func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false, req
 		dash(move)
 	shot_cooldown = maxf(0.0, shot_cooldown - dt)
 	_cool(dt)
+	if weapon.has("spin_up"):
+		if fire and not overheated:
+			spool = move_toward(spool, 1.0, dt / float(weapon["spin_up"]))
+		else:
+			spool = move_toward(spool, 0.0, dt / float(weapon["spin_down"]))
 	hurt_time = maxf(0.0, hurt_time - dt)
 	dash_ready = maxf(0.0, dash_ready - dt)
 	_untouchable = maxf(0.0, _untouchable - dt)
 	_walk(dt, move.limit_length())
+	if not volleys.is_empty():
+		_advance_rounds(dt)
 	if fire:
 		shoot()
 	_update_enemies(dt)
@@ -394,15 +411,14 @@ func _blocked(p: Vector2, radius: float) -> bool:
 ## Heat bleeds off once the weapon has rested a moment; an overheated weapon vents faster but stays
 ## locked until it is cold.
 func _cool(dt: float) -> void:
-	var w: Dictionary = cfg["weapon"]
 	_since_shot += dt
 	if overheated:
-		heat = maxf(0.0, heat - float(w.get("vent_rate", 0.6)) * dt)
+		heat = maxf(0.0, heat - float(weapon.get("vent_rate", 0.6)) * dt)
 		if heat <= 0.0:
 			overheated = false
 			events.append({"type": "vented"})
-	elif _since_shot >= float(w.get("cool_delay", 0.3)):
-		heat = maxf(0.0, heat - float(w.get("cool_rate", 0.34)) * dt)
+	elif _since_shot >= float(weapon.get("cool_delay", 0.3)):
+		heat = maxf(0.0, heat - float(weapon.get("cool_rate", 0.34)) * dt)
 
 
 ## Whether pulling the trigger now would fire.
@@ -411,12 +427,22 @@ func can_fire() -> bool:
 
 
 ## The first visible surface or hostile along the same ray the camera uses.
-func trace_shot() -> Dictionary:
-	var f := forward()
+func trace_shot(yaw_offset := 0.0) -> Dictionary:
 	var eye := eye_position()
-	var ray := sight_direction()
-	var planar_scale := cos(pitch)
-	var limit := float(cfg["weapon"]["range"])
+	var ray := sight_direction().rotated(Vector3.UP, -yaw_offset)
+	var stop := _static_stop(eye, ray)
+	var trace := _enemy_trace(eye, ray, stop["distance"])
+	if trace["target"].is_empty():
+		trace["surface"] = stop["surface"]
+	return trace
+
+
+## Static scenery cannot move during a shot. Trace it once at launch, even
+## for a slow orb that spends several seconds crossing the room.
+func _static_stop(eye: Vector3, ray: Vector3) -> Dictionary:
+	var flat := Vector2(ray.x, ray.z)
+	var planar_scale := flat.length()
+	var limit := float(weapon["range"])
 	var distance := limit
 	var surface := ""
 	if static_impact.is_valid():
@@ -426,7 +452,7 @@ func trace_shot() -> Dictionary:
 			var at := eye + ray*distance
 			surface = "floor" if absf(level.floor_height(Vector2(at.x,at.z))-at.y) < 0.035 else "wall"
 	else:
-		var wall := level.ray_to_wall(pos, f, limit * planar_scale, eye.y, ray.y / planar_scale)
+		var wall := level.ray_to_wall(Vector2(eye.x, eye.z), flat / planar_scale, limit * planar_scale, eye.y, ray.y / planar_scale)
 		if wall < limit * planar_scale:
 			distance = wall / planar_scale
 			surface = "wall"
@@ -434,32 +460,39 @@ func trace_shot() -> Dictionary:
 		if floor_distance < distance:
 			distance = floor_distance
 			surface = "floor"
+	return {"distance": distance, "surface": surface}
+
+
+func _enemy_trace(origin: Vector3, ray: Vector3, distance: float) -> Dictionary:
+	var flat := Vector2(ray.x, ray.z)
+	var planar_scale := flat.length()
+	var forward_dir := flat / planar_scale
 	var target := {}
-	for enemy in enemies:
-		var hit := _body_entry(enemy, f, planar_scale, ray.y)
+	for enemy: Dictionary in enemies:
+		var hit := _body_entry(enemy, origin, forward_dir, planar_scale, ray.y, distance)
 		if hit < distance:
 			distance = hit
 			target = enemy
-	if not target.is_empty():
-		surface = "creature"
-	return {"at": eye + ray * distance, "surface": surface, "target": target}
+	return {"at": origin + ray * distance, "surface": "" if target.is_empty() else "creature", "target": target, "ray": ray}
 
 
 ## Intersect the enemy's upright body cylinder. Choose the first surface, including when
 ## a wide creature is in front of the center of a narrower one.
-func _body_entry(enemy: Dictionary, forward_dir: Vector2, planar_scale: float, rise: float) -> float:
-	var delta: Vector2 = enemy["pos"] - pos
+func _body_entry(enemy: Dictionary, origin: Vector3, forward_dir: Vector2, planar_scale: float, rise: float, limit: float) -> float:
+	var delta: Vector2 = enemy["pos"] - Vector2(origin.x, origin.z)
 	var side := delta.cross(forward_dir)
 	var radius := hit_radius(enemy)
 	var disc := radius * radius - side * side
 	if disc < 0.0:
 		return INF
 	var along := delta.dot(forward_dir)
+	if along < -radius or along > limit * planar_scale + radius:
+		return INF
 	var reach := sqrt(disc)
 	var entry := maxf(0.0, (along - reach) / planar_scale)
 	var exit := (along + reach) / planar_scale
 	var height := hit_height(enemy)
-	var relative_eye := eye_position().y - level.floor_height(enemy["pos"])
+	var relative_eye := origin.y - level.floor_height(enemy["pos"])
 	if is_zero_approx(rise):
 		if relative_eye > height or relative_eye < 0.0:
 			return INF
@@ -474,13 +507,16 @@ func _body_entry(enemy: Dictionary, forward_dir: Vector2, planar_scale: float, r
 func shoot() -> bool:
 	if not can_fire():
 		return false
-	var w: Dictionary = cfg["weapon"]
-	shot_cooldown = float(w["cooldown"])
-	heat = minf(1.0, heat + float(w.get("heat_per_shot", 0.0)) * (float(rule["heat_mult"]) if rule_is("magnetic") else 1.0))
+	shot_cooldown = lerpf(float(weapon.get("cold_cooldown", weapon["cooldown"])), float(weapon["cooldown"]), spool)
+	heat = minf(1.0, heat + float(weapon["heat_per_shot"]) * (float(rule["heat_mult"]) if rule_is("magnetic") else 1.0))
 	_since_shot = 0.0
-	var trace := trace_shot()
-	var target: Dictionary = trace["target"]
-	events.append({"type": "shot", "at": trace["at"]})
+	var origin := eye_position()
+	var trace := {}
+	if weapon.has("round_speed"):
+		_launch_volley(origin)
+	else:
+		trace = trace_shot()
+		events.append({"type": "shot", "at": trace["at"]})
 	if heat >= 0.999:
 		heat = 1.0
 		overheated = true
@@ -489,29 +525,97 @@ func shoot() -> bool:
 	for e in enemies:
 		if not e["awake"] and pos.distance_to(e["pos"]) < float(cfg["sight"]) * 0.6 and level.line_of_sight(pos, e["pos"]):
 			e["awake"] = true
-	if target.is_empty():
-		if trace["surface"] != "":
-			events.append({"type": "miss", "at": trace["at"] - sight_direction() * 0.035})
-		return true
-	var center: Vector2 = target["pos"]
+	if not trace.is_empty():
+		_resolve_impacts([trace], origin)
+	return true
+
+
+func _launch_volley(origin: Vector3) -> void:
+	var directions := [sight_direction()]
+	var spread := deg_to_rad(float(weapon.get("spread_degrees", 0.0)))
+	if spread > 0.0:
+		for offset: float in [-spread, spread]:
+			directions.append(sight_direction().rotated(Vector3.UP, offset))
+	var rounds: Array[Dictionary] = []
+	for ray: Vector3 in directions:
+		var terrain := _static_stop(origin, ray)
+		rounds.append({"ray": ray, "limit": terrain["distance"], "surface": terrain["surface"], "port": rounds.size()})
+	var volley := {"origin": origin, "basis": Basis.looking_at(directions[0]), "distance": 0.0, "rounds": rounds}
+	volleys.append(volley)
+	events.append({"type": "shot", "at": origin + directions[0] * rounds[0]["limit"]})
+
+
+func _advance_rounds(dt: float) -> void:
+	var stride := float(weapon["round_speed"]) * dt
+	for i in range(volleys.size() - 1, -1, -1):
+		var volley := volleys[i]
+		var origin: Vector3 = volley["origin"]
+		var traveled: float = volley["distance"]
+		var rounds: Array = volley["rounds"]
+		var impacts := []
+		for j in range(rounds.size() - 1, -1, -1):
+			var round_data: Dictionary = rounds[j]
+			var ray: Vector3 = round_data["ray"]
+			var remaining := float(round_data["limit"]) - traveled
+			var trace := _enemy_trace(origin + ray * traveled, ray, minf(stride, remaining))
+			if trace["target"].is_empty():
+				if remaining > stride:
+					continue
+				trace["surface"] = round_data["surface"]
+			rounds.remove_at(j)
+			impacts.append(trace)
+		volley["distance"] = traveled + stride
+		if not impacts.is_empty():
+			_resolve_impacts(impacts, origin)
+		if rounds.is_empty():
+			volleys.remove_at(i)
+
+
+func _resolve_impacts(traces: Array, origin: Vector3) -> void:
+	var hits := {}
+	for trace: Dictionary in traces:
+		var target: Dictionary = trace["target"]
+		if target.is_empty():
+			if trace["surface"] != "":
+				events.append({"type": "miss", "at": trace["at"] - trace["ray"] * 0.035})
+			continue
+		if not hits.has(target["id"]):
+			hits[target["id"]] = []
+		hits[target["id"]].append(trace)
+	for group: Array in hits.values():
+		if group[0]["target"]["hp"] > 0.0:
+			_hit(group, origin)
+
+
+func _hit(traces: Array, origin: Vector3) -> void:
+	var trace: Dictionary = traces[0]
+	var target: Dictionary = trace["target"]
 	var height := hit_height(target)
-	var vital := level.on_floor(center, height * 0.70)
-	var ray := sight_direction()
-	var offset := vital - eye_position()
-	var aim_error := (offset - ray * maxf(0.0, offset.dot(ray))).length()
-	var crit := aim_error <= minf(hit_radius(target), height * 0.65) * float(w.get("weak_spot", 0.0))
-	var dealt := float(w["damage"]) * (float(w.get("weak_mult", 1.0)) if crit else 1.0)
-	if rule_is("armored") and pos.distance_to(target["pos"]) > float(rule["range"]):
-		dealt *= float(rule["mult"])
-	var shielded := _damage(target, dealt, crit)
+	var vital := level.on_floor(target["pos"], height * 0.70) - origin
+	var weak_radius := minf(hit_radius(target), height * 0.65) * float(weapon["weak_spot"])
+	var base_damage := float(weapon["damage"])
+	if rule_is("armored") and Vector2(origin.x, origin.z).distance_to(target["pos"]) > float(rule["range"]):
+		base_damage *= float(rule["mult"])
+	var crit := false
+	var shielded := false
+	var dealt := 0.0
+	for bolt: Dictionary in traces:
+		var ray: Vector3 = bolt["ray"]
+		var weak := (vital - ray * maxf(0.0, vital.dot(ray))).length() <= weak_radius
+		var damage := base_damage * (float(weapon["weak_mult"]) if weak else 1.0)
+		shielded = _damage(target, damage, weak) or shielded
+		crit = crit or weak
+		dealt += damage
 	target["flash"] = 0.1
 	target["awake"] = true
 	target["hits"] += 1
 	# A hit staggers light creatures: knocked back, their wind-up spoiled. Heavy ones barely flinch.
 	if not target["poise"]:
-		target["stagger"] = float(w.get("stagger", 0.15))
+		target["stagger"] = float(weapon.get("stagger", 0.15))
 		target["windup"] = 0.0
-		target["pos"] = _slide(target["pos"], forward() * float(w.get("knockback", 0.3)) / (target["radius"] / 0.35), target["radius"] * 0.8)
+		var ray: Vector3 = trace["ray"]
+		var push := Vector2(ray.x, ray.z).normalized()
+		target["pos"] = _slide(target["pos"], push * float(weapon.get("knockback", 0.3)) / (target["radius"] / 0.35), target["radius"] * 0.8)
 	var rush: Dictionary = target["rush"]
 	if not rush.is_empty() and target["hits"] >= int(rush["after_hits"]) and target["rush_ready"] <= 0.0 and target["windup"] <= 0.0:
 		target["rush_time"] = float(rush["seconds"])
@@ -537,7 +641,6 @@ func shoot() -> bool:
 				_kill(next)
 	if target["hp"] <= 0.0:
 		_kill(target)
-	return true
 
 
 ## Takes `amount` off a creature, through its shield first if it has one: a shield shrugs off most of
@@ -561,7 +664,9 @@ func _kill(e: Dictionary) -> void:
 	enemies.erase(e)
 	kills += 1
 	events.append({"type": "kill", "id": e["id"], "pos": e["pos"], "kind": e["kind"]})
-	_add_pickup("cell", e["pos"], int(e["cells"]))
+	var cell := _add_pickup("cell", e["pos"], int(e["cells"]))
+	cell["source_kind"] = e["kind"]
+	cell["dropped_at"] = time
 	if rule_is("volatile"):
 		fuses.append({"id": e["id"], "pos": e["pos"], "fuse": float(rule["fuse"])})
 		events.append({"type": "fuse", "id": e["id"], "at": e["pos"], "radius": float(rule["radius"]), "fuse": float(rule["fuse"])})
@@ -687,9 +792,13 @@ func _update_enemies(dt: float) -> void:
 		if not clear and not _clear_path(at, goal, radius):
 			goal = level.center_of(level.cell_at(at))
 		var dir := (goal - at).normalized()
-		# Flankers come in at an angle, closing straight only at the last moment.
+		# Keep the flank only if the side step and the approach from there
+		# both fit. Otherwise it can alternate between a wall and the flow field.
 		if clear and e["flank"] != 0.0 and dist > 2.0:
-			dir = dir.rotated(e["flank"] * clampf((dist - 2.0) / 5.0, 0.0, 1.0))
+			var flank := dir.rotated(e["flank"] * clampf((dist - 2.0) / 5.0, 0.0, 1.0))
+			var ahead := at + flank * 0.8
+			if _clear_path(at, ahead, radius) and _clear_path(ahead, pos, radius):
+				dir = flank
 		# Keep a little space from other creatures so packs spread out.
 		for o in enemies:
 			var away: Vector2 = at - o["pos"]
@@ -804,22 +913,17 @@ func _splat(projectile: Dictionary, at: Vector2) -> void:
 		events.append({"type": "puddle", "puddle": puddle})
 
 
-## The next cell center toward the survivor along the flow field.
-func _downhill(from: Vector2, here: Vector2i) -> Vector2:
+## Pursuit and reinforcements use the same distances from the survivor.
+func _distances_from(here: Vector2i) -> PackedInt32Array:
 	if here != _flow_from:
 		_flow = level.distances(here)
 		_flow_from = here
-	var c: Vector2i = level.cell_at(from)
-	var best := c
-	var best_d: int = _flow[c.y * level.size + c.x] if level.is_open(c) else 1 << 30
-	for d in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
-		var n: Vector2i = c + d
-		if level.is_open(n):
-			var nd: int = _flow[n.y * level.size + n.x]
-			if nd >= 0 and (best_d < 0 or nd < best_d):
-				best = n
-				best_d = nd
-	return level.center_of(best)
+	return _flow
+
+
+## The next cell center toward the survivor along the flow field.
+func _downhill(from: Vector2, here: Vector2i) -> Vector2:
+	return level.downhill(level.cell_at(from), _distances_from(here))
 
 
 func _collect() -> void:
@@ -854,7 +958,7 @@ func _reinforce(dt: float) -> void:
 ## Where reinforcements appear: an open cell out of sight and `reinforce_behind` steps away on foot,
 ## preferring ones behind the survivor; failing that, any far room out of sight.
 func _reinforce_spot(walk_band = null):
-	var flow := level.distances(level.cell_at(pos))
+	var flow := _distances_from(level.cell_at(pos))
 	var band: Array = walk_band if walk_band != null else cfg.get("reinforce_behind", [6, 14])
 	var behind := []
 	var aside := []

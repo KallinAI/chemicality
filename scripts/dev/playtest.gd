@@ -612,12 +612,29 @@ func _reactor_and_core_recovery() -> void:
 ## A scavenge run from the command center: set out, walk, fire, pause, turn back, bank the share.
 func _scavenge_run() -> void:
 	var cells_before := Game.cells()
+	var cleared: Dictionary = Game.save["cleared"].duplicate()
+	Game.save["cleared"]["nw1"] = true
+	Game.save["cleared"]["n1"] = true
 	var button: Button = main.current.scavenge_button
 	await click(button.global_position + button.size / 2.0)
 	check(_screen() == "scavenge" and main.current.overlay != null, "SCAVENGE opens a run with its briefing")
 	await shot("scavenge_intro")
-	await click(Vector2(408, 252)) # SET OUT
 	var run = main.current
+	var board = run.overlay
+	check(board.deploy.disabled and run.sim.time == 0.0, "the armory spins automatically before combat")
+	var issued: Dictionary = run.sim.weapon
+	var old_region: String = run.region
+	var elapsed: float = board.wheel.elapsed
+	await click(Vector2(550, 46))
+	run = main.current
+	board = run.overlay
+	check(run.region != old_region and run.sim.weapon == issued and board.wheel.elapsed >= elapsed,
+		"browsing to another province keeps the draw and its progress")
+	Game.save["cleared"] = cleared
+	await frames(85)
+	check(not board.deploy.disabled and board.chosen == run.sim.weapon and not board.wheel.is_processing(),
+		"the wheel settles on the equipped weapon and stops animating")
+	await click(board.deploy.global_position + board.deploy.size / 2.0)
 	check(run.started and run.overlay == null, "SET OUT starts the run")
 	var sim = run.sim
 	var start: Vector2 = sim.pos
@@ -644,7 +661,7 @@ func _scavenge_run() -> void:
 		and run.camera.project_ray_origin(viewport_center).distance_to(sim.eye_position()) < 0.001,
 		"the camera center and the simulated shot use the same origin and direction")
 	var weapon: Transform2D = run._weapon_pose()
-	var bore: Vector2 = weapon.basis_xform((run.MUZZLE_UV - run.REAR_SIGHT_UV) * run._weapon_size()).normalized()
+	var bore: Vector2 = weapon.basis_xform((Vector2(run.weapon_model["muzzle"]) - Vector2(run.weapon_model["rear"])) * run._weapon_size()).normalized()
 	check(bore.dot((Vector2(320, 180) - weapon.origin).normalized()) > 0.9999,
 		"the painted front and rear sights line up with the crosshair after walking")
 	await click(Vector2(320, 180))
@@ -658,6 +675,9 @@ func _scavenge_run() -> void:
 	var held: float = sim.time
 	await frames(5)
 	check(sim.time == held, "the run holds still while paused")
+	await click(Vector2(408, 252)) # RESUME
+	check(run.overlay == null and sim.weapon == issued, "resuming keeps the issued weapon")
+	await key(KEY_ESCAPE)
 	await click(Vector2(232, 253)) # Turn back
 	check(sim.state == "abandoned" and Game.cells() == cells_before + floori(9 * float(Game.scavenge["death_keep"])), "turning back banks a share of the cells")
 	await shot("scavenge_done")
@@ -667,8 +687,9 @@ func _scavenge_run() -> void:
 
 func _scavenge_rescue() -> void:
 	main.goto("scavenge", {"region": "nw", "seed": 99, "wild": "Ti"})
-	await frames(2)
-	await click(Vector2(408, 252))
+	await frames(85)
+	var board = main.current.overlay
+	await click(board.deploy.global_position + board.deploy.size / 2.0)
 	var run = main.current
 	var sim = run.sim
 	check(run.world.find_children("*","Sprite3D",true,false).is_empty() and run.wild_actor.joints.size() > 0,

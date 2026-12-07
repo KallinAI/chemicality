@@ -14,6 +14,8 @@ const LANDER_BOUND := 2.4
 var lander_at := Vector2.INF
 var lander_bow := Vector2.RIGHT
 var lander_cells := {}
+const NEIGHBORS := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
+var hull_edges: Dictionary[int, int] = {}
 var grid := PackedByteArray()
 var rooms: Array[Rect2i] = []
 var start := Vector2i.ZERO
@@ -249,6 +251,32 @@ func place_lander(heading: Vector2) -> void:
 			for dx in range(-1,2):
 				_carve(cell + Vector2i(dx,dy))
 
+	_index_hull_edges(center)
+
+
+## Two open cell centers can still have a wing tip between them.
+func _index_hull_edges(center: Vector2i) -> void:
+	hull_edges.clear()
+	var steps := ceili(cell_size / 0.2)
+	for y in range(center.y - 2, center.y + 3):
+		for x in range(center.x - 2, center.x + 3):
+			var cell := Vector2i(x, y)
+			if not is_open(cell) or lander_cells.has(cell):
+				continue
+			for side in [1, 3]: # right and down, with the reverse link marked below
+				var neighbor: Vector2i = cell + NEIGHBORS[side]
+				if not is_open(neighbor) or lander_cells.has(neighbor):
+					continue
+				var start_point := center_of(cell)
+				var end_point := center_of(neighbor)
+				for i in range(1, steps):
+					if lander_blocks(start_point.lerp(end_point, float(i) / steps), 0.45):
+						var a := _index(cell)
+						var b := _index(neighbor)
+						hull_edges[a] = hull_edges.get(a, 0) | (1 << side)
+						hull_edges[b] = hull_edges.get(b, 0) | (1 << (side - 1))
+						break
+
 
 func lander_blocks(p: Vector2, radius: float) -> bool:
 	var delta := p-lander_at
@@ -340,18 +368,53 @@ func distances(from: Vector2i) -> PackedInt32Array:
 	dist.fill(-1)
 	if not is_open(from):
 		return dist
-	dist[_index(from)] = 0
-	var queue: Array[Vector2i] = [from]
+	# Keep the flood in flat cell indices. It runs while walking, whenever the
+	# player's cell changes and a pursuing creature needs a way around cover.
+	var unvisited := grid.duplicate()
+	for cell: Vector2i in lander_cells:
+		if is_open(cell):
+			unvisited[_index(cell)] = 0
+	var start_index := _index(from)
+	dist[start_index] = 0
+	unvisited[start_index] = 0
+	var queue := PackedInt32Array([start_index])
+	var offsets := PackedInt32Array([-1, 1, -size, size])
 	var head := 0
 	while head < queue.size():
-		var c := queue[head]
+		var cell := queue[head]
 		head += 1
-		for d in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
-			var n: Vector2i = c + d
-			if is_open(n) and not lander_cells.has(n) and dist[_index(n)] < 0:
-				dist[_index(n)] = dist[_index(c)] + 1
-				queue.append(n)
+		var x := cell % size
+		var next_distance := dist[cell] + 1
+		var clipped: int = hull_edges.get(cell, 0)
+		for side in 4:
+			if clipped & (1 << side):
+				continue
+			var offset := offsets[side]
+			if (offset == -1 and x == 0) or (offset == 1 and x == size - 1):
+				continue
+			var next := cell + offset
+			if next >= 0 and next < unvisited.size() and unvisited[next] == 1:
+				unvisited[next] = 0
+				dist[next] = next_distance
+				queue.append(next)
 	return dist
+
+
+## Use the same passable links to follow a field as to build it.
+func downhill(cell: Vector2i, field: PackedInt32Array) -> Vector2:
+	var index := _index(cell)
+	var clipped: int = hull_edges.get(index, 0)
+	var best := cell
+	var distance := field[index] if is_open(cell) else -1
+	for side in 4:
+		var neighbor: Vector2i = cell + NEIGHBORS[side]
+		if clipped & (1 << side) or not is_open(neighbor):
+			continue
+		var steps := field[_index(neighbor)]
+		if steps >= 0 and (distance < 0 or steps < distance):
+			best = neighbor
+			distance = steps
+	return center_of(best)
 
 
 ## Distance to a wall, in ground-plane meters. A pitched shot crosses a low rim only when

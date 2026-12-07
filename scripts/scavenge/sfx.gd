@@ -10,6 +10,12 @@ var rng := RandomNumberGenerator.new()
 func _ready() -> void:
 	if bank == null:
 		bank = load("res://assets/audio/scavenge.res")
+		# Web sample playback uploads the PCM on first use. Prepare it before
+		# walking so footsteps and first encounters only have to start a voice.
+		if OS.has_feature("web"):
+			for clip: AudioStreamWAV in bank.clips.values():
+				if not AudioServer.is_stream_registered_as_sample(clip):
+					AudioServer.register_stream_as_sample(clip)
 	rng.state = bank.playback_rng_state
 	for i in VOICES:
 		var p := AudioStreamPlayer.new()

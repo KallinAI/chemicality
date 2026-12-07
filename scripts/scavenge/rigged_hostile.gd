@@ -56,6 +56,8 @@ var _skitter_bank := 0.0
 var _floor_pose := Transform3D.IDENTITY
 var _has_floor_pose := false
 var _phase := 0.0
+var _lamp_paint: Array[Color] = []
+var _loose_links: Array[Transform3D] = []
 var _collapse_start: Transform3D
 var _collapsing := false
 
@@ -339,32 +341,66 @@ func slam_contacts() -> PackedVector3Array:
 	return PackedVector3Array([_legs[0].contact, _legs[1].contact])
 
 
-func collapse(progress: float) -> void:
+func collapse(progress: float, side: float) -> void:
 	if not _collapsing:
+		for lamp in _emitter:
+			_lamp_paint.append(lamp.albedo_color)
+		if _kind == "brute":
+			var belt := _treads[0 if side > 0 else 1]
+			for link in 6:
+				_loose_links.append(belt.get_instance_transform(link))
 		_collapse_start = _body
 		_collapsing = true
-	var drop := smoothstep(0.0, 0.84, progress)
-	var weight := 0.46 if _kind == "titan" else 0.16
-	var rest := Transform3D(Basis.from_euler(Vector3(-0.17, 0.0, -0.31)), _chassis_rest.origin - Vector3.UP * weight)
-	if _kind == "brute":
-		rest.basis = Basis.from_euler(Vector3(-0.032, 0.025, -0.020))
-		rest.origin.y = _chassis_rest.origin.y - 0.038
+	var kick := sin(PI * smoothstep(0.0, 0.26, progress))
+	var drop := smoothstep(0.15, 0.62, progress)
+	var bounce := sin(PI * smoothstep(0.62, 0.85, progress))
+	var rest := _chassis_rest
+	match _kind:
+		"skitter":
+			rest.origin.y -= 0.13
+			rest.basis = Basis.from_euler(Vector3(-0.21, 0.18 * side, 0))
+		"brute":
+			rest.origin += Vector3(-0.11 * side, -0.11, -0.09)
+			rest.basis = Basis.from_euler(Vector3(-0.21, 0.13 * side, 0.30 * side))
+		"titan":
+			rest.origin += Vector3(-0.37 * side, -0.82, -0.27)
+			rest.basis = Basis.from_euler(Vector3(-0.56, 0.14 * side, 0.88 * side))
 	_body = _collapse_start.interpolate_with(rest, drop)
+	_body.basis *= Basis(Vector3.RIGHT, 0.21 * kick + 0.09 * bounce)
+	_body.origin.y += 0.08 * (kick + bounce)
 	_set_bone(_chassis, _body)
 	var to_local_floor := _floor_pose.affine_inverse()
 	for leg in _legs:
 		var foot := leg.rest_foot.origin
 		var start := to_local_floor * leg.contact if _has_floor_pose else foot
-		foot.x *= 1.17
-		_place_leg(leg, start.lerp(foot, drop))
-	for i in _appendages.size():
-		if _kind == "brute":
-			_set_appendage(i, Vector3(lerpf(-0.079 * _brute_load, -0.023, drop), 0.0, 0.0))
-		elif _kind == "titan":
-			_set_appendage(i, Vector3(-0.26 * drop, 0.0, 0.0))
+		var fold := smoothstep(0.08 if foot.x * side < 0.0 else 0.28, 0.73, progress)
+		if _kind == "skitter":
+			foot.x *= 0.68
+			foot.y += 0.18 + 0.20 * sin(fold * PI)
 		else:
-			_set_appendage(i, Vector3(-0.18, 0.0, (-1.0 if i == 0 else 1.0) * 0.18) * drop)
-	_pulse((1.0 - drop) * (0.75 + 0.25 * sin(progress * 51.0)))
+			foot.x *= 1.25
+			foot.z += 0.26 * side * signf(foot.x)
+		_place_leg(leg, start.lerp(foot, fold))
+	for i in _appendages.size():
+		match _kind:
+			"brute":
+				_set_appendage(i, Vector3(-0.41 * drop + 0.18 * kick, 0, side * 0.07 * drop))
+			"titan":
+				_set_appendage(i, Vector3(-0.46 * drop + 0.31 * kick, 0, 0))
+			"skitter":
+				_set_appendage(i, Vector3(0.49 * kick - 0.57 * drop, 0, -side * 0.27 * drop))
+	if _kind == "brute":
+		var belt := _treads[0 if side > 0 else 1]
+		for i in _loose_links.size():
+			var peel := smoothstep(0.16 + i * 0.046, 0.66 + i * 0.046, progress)
+			var link := _loose_links[i]
+			var spread := 0.28 + 0.33 * sin(PI * (i + 1) / 7.0)
+			link.origin += Vector3(-side * spread * peel, 0.23 * sin(PI * peel), (i - 2.5) * peel * 0.07)
+			link.basis = Basis(Vector3.UP, side * (i - 2.5) * 0.25 * peel) * link.basis
+			belt.set_instance_transform(i, link)
+	for i in _emitter.size():
+		_emitter[i].albedo_color = _lamp_paint[i].lerp(Color("#231d1b"), smoothstep(0.28, 0.87, progress))
+	_pulse((1.0 + 3.0 * kick) * (1.0 - smoothstep(0.26, 0.88, progress)))
 
 
 func _set_body(angles: Vector3, offset: Vector3) -> void:
