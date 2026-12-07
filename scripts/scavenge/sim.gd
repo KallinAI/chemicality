@@ -28,6 +28,8 @@ var rng := RandomNumberGenerator.new()
 var etype := ""
 var hp_mult := 1.0
 var damage_mult := 1.0
+## Regions taken on later pay more: crates and creature drops scale by tier (tier_cell_step).
+var cell_mult := 1.0
 
 var pos := Vector2.ZERO
 var yaw := 0.0
@@ -105,6 +107,7 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 	etype = enemy_type
 	hp_mult = 1.0 + float(cfg.get("tier_hp_step", 0.0)) * tier
 	damage_mult = 1.0 + float(cfg.get("tier_damage_step", 0.0)) * tier
+	cell_mult = 1.0 + float(cfg.get("tier_cell_step", 0.0)) * tier
 	rule = (cfg.get("region_rules", {}) as Dictionary).get(enemy_type, {})
 	if rule_is("swarm"):
 		hp_mult *= float(rule.get("hp_mult", 1.0))
@@ -136,7 +139,7 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 	for p in level.pickups:
 		var amount := 0
 		if p["kind"] == "cache":
-			amount = rng.randi_range(int(cfg["cache_cells"][0]), int(cfg["cache_cells"][1]))
+			amount = roundi(rng.randi_range(int(cfg["cache_cells"][0]), int(cfg["cache_cells"][1])) * cell_mult)
 		else:
 			amount = int(cfg["medkit_hp"])
 		_add_pickup(String(p["kind"]), level.center_of(p["cell"]), amount)
@@ -208,7 +211,7 @@ func _spawn(kind: String, at: Vector2, awake: bool) -> Dictionary:
 	var e := {"id": _next_id, "kind": kind, "pos": at, "hp": float(k["hp"]) * hp_mult, "max_hp": float(k["hp"]) * hp_mult,
 		"awake": awake, "cooldown": rng.randf_range(0.0, 0.6), "windup": 0.0, "stagger": 0.0, "flash": 0.0,
 		"speed": float(k["speed"]), "damage": float(k["damage"]) * damage_mult, "attack_every": float(k["attack_every"]),
-		"reach": float(k["reach"]), "cells": int(k["cells"]), "height": float(k["height"]), "radius": float(k["radius"]),
+		"reach": float(k["reach"]), "cells": roundi(int(k["cells"]) * cell_mult), "height": float(k["height"]), "radius": float(k["radius"]),
 		"spit": k.get("spit", {}), "spit_timer": rng.randf_range(0.5, 1.5), "guardian": false,
 		# Heavy creatures shrug off shots: no stagger, and a hit doesn't spoil their wind-up.
 		"poise": bool(k.get("poise", false)), "slam": k.get("slam", {}), "slamming": false,
