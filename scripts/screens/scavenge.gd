@@ -17,6 +17,7 @@ const CompanionReveal = preload("res://scripts/screens/companion_reveal.gd")
 const NIGHT_SKY = preload("res://assets/art/scavenge/night-sky-v1.png")
 const REACTOR_CELL = preload("res://assets/art/scavenge/field/reactor-cell.glb")
 const Armory = preload("res://scripts/scavenge/field_armory.gd")
+const FieldPreparation = preload("res://scripts/scavenge/field_preparation.gd")
 const RoundsView = preload("res://scripts/scavenge/rounds_view.gd")
 const WeaponArt = preload("res://scripts/scavenge/weapon_art.gd")
 const SCREEN_SIZE := Vector2(640, 360)
@@ -55,6 +56,8 @@ var region_col := Color.WHITE
 var camera: Camera3D
 var world_view: SubViewport
 var world: Node3D
+var preparation: FieldPreparation
+var preparing_optics := false
 var _rendering_world := true
 var sprites := {}
 var pickup_nodes := {}
@@ -126,6 +129,8 @@ var beacon_ring: MeshInstance3D
 var seen := PackedByteArray()
 static var _burst_mesh: BoxMesh
 static var _web_combat_warmed := false
+static var _web_shield_warmed := false
+static var _web_wild_warmed := false
 
 
 func _ready() -> void:
@@ -139,9 +144,58 @@ func _ready() -> void:
 	weapon_model = WeaponArt.MODELS[sim.weapon["id"]]
 	shot_color = Color(sim.weapon["color"])
 	seen.resize(sim.level.size * sim.level.size)
+	var armory := _intro()
+	preparation = FieldPreparation.new()
+	add_child(preparation)
+	preparation.progress.connect(armory.field_status.set_text)
+	_prepare_field(tid, armory)
+
+
+func _prepare_field(tid: String, armory: Armory) -> void:
+	# A click can arrive before this frame's process pass. Give the armory a
+	# full frame to paint before creating any 3D resources or Web audio samples.
+	if not await preparation.next_frame():
+		return
+	if not await preparation.next_frame():
+		return
 	sfx = Sfx.new()
 	add_child(sfx)
-	_build_world(tid, run_seed)
+	armory.sound.connect(sfx.play)
+	if not await preparation.checkpoint():
+		return
+	var play_size := _build_world_view(tid)
+	preparation.viewport = world_view
+	for i in sim.enemies.size():
+		preparation.progress.emit("Locating hostiles  %d / %d" % [i + 1, sim.enemies.size()])
+		if not await preparation.checkpoint():
+			return
+		_enemy_sprite(sim.enemies[i])
+	_beacon()
+	if not sim.wild.is_empty():
+		_wild_node()
+	# The field builder can work on the next terrain slice between shader draws.
+	if OS.has_feature("web"):
+		_warm_web_combat()
+	if not await preparation.checkpoint():
+		return
+	var terrain := Node3D.new()
+	world.add_child(terrain)
+	await Terrain.populate(terrain, sim.level, tid, run_seed, preparation)
+	if preparation.cancelled:
+		return
+	preparation.progress.emit("Mapping cover…")
+	terrain_faces = preparation.terrain_faces
+	for group in ["GroundedLander", "Outcrops"]:
+		for piece: MeshInstance3D in terrain.get_node(group).find_children("*","MeshInstance3D",true,false):
+			if not await preparation.checkpoint():
+				return
+			_trace_mesh(piece)
+	sim.static_impact = _trace_static
+	preparation.progress.emit("Preparing field equipment…")
+	for p in sim.pickups:
+		if not await preparation.checkpoint():
+			return
+		_pickup_node(p)
 	if sim.weapon.has("round_speed"):
 		var offset := (_weapon_pose().origin - CROSSHAIR) * Vector2(1, -1) / CROSSHAIR.y
 		offset *= 0.56 * tan(deg_to_rad(BASE_FOV) * 0.5)
@@ -150,15 +204,27 @@ func _ready() -> void:
 		round_view = RoundsView.new(sim.weapon["id"], offset, capacity)
 		world.add_child(round_view)
 	_build_hud()
+	hud.hide()
+	if preparing_optics:
+		preparation.progress.emit("Preparing field optics…")
+		while preparing_optics:
+			if not await preparation.next_frame():
+				return
+	preparation.progress.emit("Opening the field…")
 	_sync_world(0.0)
-	_intro()
-	if OS.has_feature("web") and not _web_combat_warmed:
-		_warm_web_combat()
+	world_view.size = play_size
+	world_view.get_parent().show()
+	_set_world_rendering(false)
+	if not await preparation.next_frame():
+		return
+	armory.finish_preparation()
+	preparation.queue_free()
+	preparation = null
 
 
 # --- 3D world -----------------------------------------------------------------
 
-func _build_world(tid: String, seed_value: int) -> void:
+func _build_world_view(tid: String) -> Vector2i:
 	var container := SubViewportContainer.new()
 	# Sample the 3D view finely enough to resolve shale edges and narrow foliage
 	# beside the full-resolution HUD. Gameplay coordinates stay in logical pixels.
@@ -169,12 +235,16 @@ func _build_world(tid: String, seed_value: int) -> void:
 	container.scale = SCREEN_SIZE / Vector2(render_size)
 	container.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	container.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	container.hide()
 	add_child(UI.place(container, 0, 0, render_size.x, render_size.y))
+	move_child(container, 0)
 	world_view = SubViewport.new()
-	world_view.size = render_size
+	# Only shader preparation draws here until the first playable view is ready.
+	world_view.size = Vector2i(160, 90)
 	world_view.msaa_3d = Viewport.MSAA_2X
 	world_view.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
 	container.add_child(world_view)
+	world_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	world = Node3D.new()
 	world_view.add_child(world)
 	var env := Environment.new()
@@ -196,6 +266,8 @@ func _build_world(tid: String, seed_value: int) -> void:
 	var horizon := sim.forward().rotated([1.19,-0.72,0.29,1.82,-1.08,2.13,-0.81,1.57][climate])
 	panorama.set_shader_parameter("moon_dir",Vector3(horizon.x,0.39,horizon.y).normalized())
 	var sky := Sky.new()
+	if OS.has_feature("web"):
+		sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	sky.sky_material = panorama
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
@@ -229,25 +301,8 @@ func _build_world(tid: String, seed_value: int) -> void:
 	camera.near = 0.05
 	camera.far = 134.0
 	world.add_child(camera)
-	var terrain := Terrain.build(sim.level, tid, seed_value)
-	world.add_child(terrain)
-	# Generated surfaces use canyon world coordinates, so every sector shares
-	# the same shot segment. Props below have their own local transforms.
-	terrain_faces.append(terrain.get_node("Canyon").mesh.generate_triangle_mesh())
-	for ridge: MeshInstance3D in terrain.get_node("Escarpments").get_children():
-		terrain_faces.append(ridge.mesh.generate_triangle_mesh())
-	for piece: MeshInstance3D in terrain.get_node("GroundedLander").find_children("*","MeshInstance3D",true,false):
-		_trace_mesh(piece)
-	for piece: MeshInstance3D in terrain.get_node("Outcrops").find_children("*","MeshInstance3D",true,false):
-		_trace_mesh(piece)
-	sim.static_impact = _trace_static
-	for e in sim.enemies:
-		_enemy_sprite(e)
-	for p in sim.pickups:
-		_pickup_node(p)
-	_beacon()
-	if not sim.wild.is_empty():
-		_wild_node()
+	_aim_camera()
+	return render_size
 
 
 func _trace_mesh(piece: MeshInstance3D) -> void:
@@ -279,35 +334,70 @@ func _unshaded(col: Color) -> StandardMaterial3D:
 	return m
 
 
-## WebGL links the shader variants at first draw. Draw the combat models and
-## effects once in a tiny private viewport while the briefing is up.
+## WebGL links these variants on first draw. Use the existing field, camera and
+## rigs, with the small briefing render target, before restoring the spawn view.
 func _warm_web_combat() -> void:
-	var warmup := SubViewport.new()
-	warmup.size = Vector2i(96, 64)
-	warmup.own_world_3d = true
-	warmup.render_target_update_mode = SubViewport.UPDATE_ONCE
-	add_child(warmup)
-	for child in world.get_children():
-		if child is DirectionalLight3D or child is WorldEnvironment:
-			warmup.add_child(child.duplicate())
-	var view := Camera3D.new()
-	view.position = Vector3(0.0, 1.20, 4.2)
-	warmup.add_child(view)
-	view.look_at(Vector3(0.0, 0.92, 0.0))
-	var kinds := ["crawler", "skitter", "brute", "titan"]
-	for i in kinds.size():
-		var kind: String = kinds[i]
-		var actor := CreatureView.new({"kind": kind, "radius": Game.scavenge["kinds"][kind]["radius"],
-			"pos": Vector2(-2.4 + i * 1.55, 0.0)})
-		warmup.add_child(actor)
-		if i == 0:
+	var warm_shield := sim.rule_is("shielded") and not _web_shield_warmed
+	var warm_wild := wild_actor != null and not _web_wild_warmed
+	if _web_combat_warmed and not warm_shield and not warm_wild:
+		return
+	preparing_optics = true
+	var samples := Node3D.new()
+	samples.position.y = 256.0
+	world.add_child(samples)
+	camera.position = samples.position + Vector3(0.0, 1.20, 4.2)
+	camera.look_at(samples.position + Vector3.UP * 0.92)
+	var roster: Dictionary[String, CreatureView] = {}
+	for actor: CreatureView in sprites.values():
+		roster[actor.kind] = actor
+	var kinds := ["crawler", "skitter", "brute", "titan"] if not _web_combat_warmed else []
+	if _web_combat_warmed and warm_shield:
+		kinds.append("crawler")
+	for kind: String in kinds:
+		var actor: CreatureView = roster.get(kind)
+		if actor == null:
+			actor = CreatureView.new({"kind": kind, "radius": Game.scavenge["kinds"][kind]["radius"], "pos": Vector2.ZERO})
+			samples.add_child(actor)
+		var origin := actor.global_position
+		actor.global_position = samples.position
+		if kind == "crawler" and warm_shield:
 			actor.flash_shield(actor.global_position + Vector3.UP * 0.4, 0.0)
-	warmup.add_child(SpitView.new({"id": 0, "kind": "crawler", "pos": Vector2(-0.6, 1.5), "vel": Vector2.RIGHT}))
+		preparation.refresh_view()
+		if not await preparation.next_frame():
+			return
+		if kind == "crawler" and warm_shield:
+			actor.clear_shield()
+			_web_shield_warmed = true
+		actor.global_position = origin
+		if not roster.has(kind):
+			actor.queue_free()
+	if not _web_combat_warmed:
+		_add_web_effect_samples(samples)
+	if warm_wild:
+		var origin := wild_actor.position
+		wild_actor.position = samples.position
+		preparation.refresh_view()
+		if not await preparation.next_frame():
+			return
+		wild_actor.position = origin
+		_web_wild_warmed = true
+	elif not _web_combat_warmed:
+		preparation.refresh_view()
+		if not await preparation.next_frame():
+			return
+	_web_combat_warmed = true
+	samples.queue_free()
+	_aim_camera()
+	preparing_optics = false
+
+
+func _add_web_effect_samples(samples: Node3D) -> void:
+	samples.add_child(SpitView.new({"id": 0, "kind": "crawler", "pos": Vector2(-0.6, 1.5), "vel": Vector2.RIGHT}))
 	var cell := Terrain.instrument(REACTOR_CELL)
 	cell.position = Vector3(0.0, 0.7, 1.5)
-	warmup.add_child(cell)
-	warmup.add_child(_spark_burst(Vector3(0.6, 0.7, 1.5), SHOT_COLOR, 3, 0.06, 1.0))
-	warmup.add_child(_charge_lane())
+	samples.add_child(cell)
+	samples.add_child(_spark_burst(Vector3(0.6, 0.7, 1.5), SHOT_COLOR, 3, 0.06, 1.0))
+	samples.add_child(_charge_lane())
 	# A corridor can hide these shaders until the first turn. Give each a
 	# visible surface in the prewarm even on a run without a field companion.
 	var skin := ShaderMaterial.new()
@@ -320,10 +410,7 @@ func _warm_web_combat() -> void:
 		sample.mesh = BoxMesh.new()
 		sample.material_override = materials[i]
 		sample.position = Vector3((i - 1) * 1.1, 1.3, 1.0)
-		warmup.add_child(sample)
-	await RenderingServer.frame_post_draw
-	_web_combat_warmed = true
-	warmup.queue_free()
+		samples.add_child(sample)
 
 
 func _enemy_sprite(e: Dictionary) -> void:
@@ -930,6 +1017,8 @@ func _say(text: String, col := UI.CHARGE) -> void:
 # --- Frames and input -----------------------------------------------------------
 
 func _process(dt: float) -> void:
+	if preparation != null:
+		return
 	var playing := sim.state == "playing" and started and not paused and overlay == null
 	if playing:
 		# The browser drops the pointer lock itself when Esc is pressed; treat losing it as pausing.
@@ -1237,6 +1326,11 @@ func _down(code: int) -> bool:
 	return bool(keys.get(code, false))
 
 
+func _aim_camera() -> void:
+	camera.position = sim.eye_position()
+	camera.look_at(camera.position + sim.sight_direction())
+
+
 func _sync_world(dt: float) -> void:
 	if round_view != null:
 		round_view.sync(sim.volleys, aim_zoom)
@@ -1247,8 +1341,7 @@ func _sync_world(dt: float) -> void:
 		if mark != null:
 			var material := mark.mesh.material as ShaderMaterial
 			material.set_shader_parameter("fuse_remaining", clampf(float(fuse["fuse"]) / float(sim.rule["fuse"]), 0.0, 1.0))
-	camera.position = sim.eye_position()
-	camera.look_at(camera.position + sim.sight_direction())
+	_aim_camera()
 	var frustum := camera.get_frustum()
 	var alive := {}
 	for e in sim.enemies:
@@ -1370,7 +1463,7 @@ func _panel(title: String, color: Color) -> Control:
 	return overlay
 
 
-func _intro() -> void:
+func _intro() -> Armory:
 	var armory := Armory.new()
 	armory.weapons = sim.cfg["weapons"]
 	armory.weapon = sim.weapon
@@ -1379,13 +1472,12 @@ func _intro() -> void:
 	armory.elapsed_at_entry = float(params.get("armory_elapsed", 0.0))
 	armory.launch.connect(_begin)
 	armory.back.connect(_leave)
-	armory.sound.connect(sfx.play)
 	armory.change_region.connect(func(next: String):
 		main.goto("scavenge", {"region": next, "seed": run_seed, "armory_elapsed": armory.wheel.elapsed}))
 	overlay = armory
-	hud.hide()
 	add_child(UI.place(armory, 0, 0, 640, 360))
 	_look_control(armory, 277, 350, 213)
+	return armory
 
 
 func _look_control(box: Control, y: float, x := 172.0, width := 296.0) -> void:

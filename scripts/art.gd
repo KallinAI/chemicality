@@ -7,6 +7,8 @@ const Motion = preload("res://scripts/creature_motion.gd")
 const CreatureFX = preload("res://scripts/creature_fx.gd")
 const DrawnAnimation = preload("res://scripts/creature_animation.gd")
 const BODY_R := 6.0
+const PORTRAIT_AIM := Vector2(0.7, 0.1)
+static var portrait_bounds: Dictionary = {}
 
 var mode := "backdrop"
 var machine_type := "alkali"
@@ -35,23 +37,120 @@ func _draw() -> void:
 		for x in range(0, int(size.x), 6):
 			draw_line(Vector2(x, 0), Vector2(x, size.y), Color(accent, 0.045))
 		draw_arc(size / 2, size.x * 0.4, 0, TAU, 32, Color(accent, 0.2))
-		if creature_id != "" and Game.models.has(creature_id):
+		var id := creature_id if Game.models.has(creature_id) else Game.default_model(machine_type)
+		if id != "":
+			var cd := Game.model(id)
 			var age := fmod(t, 3.0)
-			var fit := maxf(1.0, float(Evolution.appearance(Game.model(creature_id), creature_level).get("size", 1.0)))
-			creature(self, size / 2 + Vector2(0, 2), Game.model(creature_id), size.x / (32.0 * fit), Vector2(0.7, 0.1), t, 0, 1, creature_level,
-				clampf((age - 1.0) / 0.25, 0, 1) if demo_attack and age < 1.25 else 0.0,
-				(age - 1.25) / 0.6 if demo_attack and age >= 1.25 and age < 1.85 else -1.0)
+			var windup := clampf((age - 1.0) / 0.25, 0, 1) if demo_attack and age < 1.25 else 0.0
+			var strike := (age - 1.25) / 0.6 if demo_attack and age >= 1.25 and age < 1.85 else -1.0
+			_draw_portrait_creature(cd, t, windup, strike)
 			if demo_attack and age >= 1.25 and age < 1.65:
 				var fly := (age - 1.25) / 0.4
-				CreatureFX.motif(self, CreatureFX.style(Game.model(creature_id)), size * Vector2(0.56 + fly * 0.35, 0.5), 0,
-					maxf(1.2, size.x * 0.035), CreatureFX.color(Game.model(creature_id)), t)
-		else:
-			var representative := Game.default_model(machine_type)
-			if representative != "":
-				creature(self, size / 2 + Vector2(0, 2), Game.model(representative), size.x / 30.0, Vector2(0.5, 0.6), t)
+				CreatureFX.motif(self, CreatureFX.style(cd), size * Vector2(0.56 + fly * 0.35, 0.5), 0,
+					maxf(1.2, size.x * 0.035), CreatureFX.color(cd), t)
 		draw_rect(Rect2(Vector2.ZERO, size), Color(accent, 0.3), false)
 		return
 	_backdrop(t)
+
+
+func _draw_portrait_creature(cd: Dictionary, t: float, windup: float, strike: float) -> void:
+	var look := Evolution.appearance(cd, creature_level)
+	var side := minf(size.x, size.y)
+	var base_scale := side / (32.0 * maxf(1.0, float(look.get("size", 1.0))))
+	if DrawnAnimation.available(cd):
+		var tex := Visuals.texture(String(cd["animation"]["atlas"]))
+		if tex != null:
+			var regions: Array[Rect2] = []
+			for cel in (8 if demo_attack else 1):
+				regions.append(DrawnAnimation.region(cd, creature_level, cel))
+			var bounds := _atlas_bounds(tex, regions)
+			var idle: Rect2 = bounds.idle
+			var center := idle.get_center()
+			var motion: Rect2 = bounds.motion if demo_attack else idle
+			var extent := (motion.end - center).max(center - motion.position)
+			var span := minf(DrawnAnimation.scale_for(cd, creature_level, base_scale) * 28.0,
+				side * 0.42 / maxf(extent.x, extent.y))
+			var cel := DrawnAnimation.frame(windup, strike, false, 0.0, t)
+			_draw_portrait_shadow(idle, span)
+			draw_texture_rect_region(tex, Rect2(size / 2 - center * span, Vector2.ONE * span), regions[cel])
+			return
+	var tex := Visuals.texture(String(look.get("atlas", "")))
+	if tex != null:
+		var bounds := _atlas_bounds(tex, [Motion.region(tex, look)])
+		var idle: Rect2 = bounds.idle
+		# Leave room around the idle sprite for lunges and mesh deformation.
+		var limit := 0.29 if demo_attack else 0.4
+		var span := minf(base_scale * clampf(float(look.get("size", 1.0)), 0.6, 1.5) * 28.0,
+			side * limit * 2.0 / maxf(idle.size.x, idle.size.y))
+		var zoom := span / 28.0
+		var pose := Motion.pose(look, PORTRAIT_AIM, t, windup, strike, false, 0.0, true)
+		var facing := 1.0 if bool(look.get("faces_right", false)) else -1.0
+		var scale := Vector2(facing, 1) * zoom * (pose.scale as Vector2)
+		var angle := float(pose.angle)
+		var pivot := (Motion.vertex(idle.get_center(), pose) * scale).rotated(angle)
+		_draw_portrait_shadow(idle, span)
+		draw_set_transform(size / 2 + (pose.offset as Vector2) * zoom - pivot, angle, scale)
+		Motion.draw_sprite(self, look, pose, Color.WHITE)
+		draw_set_transform(Vector2.ZERO)
+		return
+	creature(self, size / 2, cd, base_scale, PORTRAIT_AIM, t, 0, 1, creature_level, windup, strike)
+
+
+func _draw_portrait_shadow(bounds: Rect2, span: float) -> void:
+	var side := minf(size.x, size.y)
+	var y := bounds.size.y * span / 2.0 + side * 0.04
+	draw_colored_polygon(_oval(size / 2 + Vector2(0, y),
+		bounds.size.x * span * 0.32, side * 0.035), Color(0, 0, 0, 0.35))
+
+
+## Cache normalized alpha bounds for the idle sprite and the complete attack.
+## A fixed idle pivot preserves movement between authored cels.
+static func _atlas_bounds(tex: Texture2D, regions: Array[Rect2]) -> Dictionary:
+	var key := Vector3i(tex.get_instance_id(), int(regions[0].position.x), int(regions[0].position.y))
+	var cached: Dictionary = portrait_bounds.get(key, {})
+	if not cached.is_empty() and int(cached["count"]) >= regions.size():
+		return cached
+	var image := tex.get_image()
+	var idle := _alpha_bounds(image, regions[0])
+	var motion := idle
+	for i in range(1, regions.size()):
+		motion = motion.merge(_alpha_bounds(image, regions[i]))
+	cached = {"idle": idle, "motion": motion, "count": regions.size()}
+	portrait_bounds[key] = cached
+	return cached
+
+
+static func _alpha_bounds(image: Image, region: Rect2) -> Rect2:
+	if image == null or image.is_empty():
+		return Rect2(Vector2.ZERO, Vector2.ONE)
+	var cell := image.get_region(Rect2i(region))
+	cell.convert(Image.FORMAT_RGBA8)
+	var pixels := cell.get_data()
+	var width := cell.get_width()
+	var left := width
+	var right := -1
+	var top := cell.get_height()
+	var bottom := -1
+	for y in cell.get_height():
+		var alpha_start := y * width * 4 + 3
+		var first := 0
+		# Disregard near-transparent speckles in the atlas gutters.
+		while first < width and pixels[alpha_start + first * 4] < 8:
+			first += 1
+		if first == width:
+			continue
+		top = mini(top, y)
+		bottom = y
+		left = mini(left, first)
+		for x in range(width - 1, right, -1):
+			if pixels[alpha_start + x * 4] >= 8:
+				right = x
+				break
+	if bottom < 0:
+		return Rect2(Vector2.ZERO, Vector2.ONE)
+	var pixel_origin := Vector2(Rect2i(region).position)
+	return Rect2((Vector2(left, top) + pixel_origin - region.position) / region.size,
+		Vector2(right - left + 1, bottom - top + 1) / region.size)
 
 
 func _backdrop(t: float) -> void:
