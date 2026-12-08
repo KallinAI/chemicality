@@ -15,6 +15,7 @@ const SpitView = preload("res://scripts/scavenge/spit_view.gd")
 const CompanionReveal = preload("res://scripts/screens/companion_reveal.gd")
 
 const NIGHT_SKY = preload("res://assets/art/scavenge/night-sky-v1.png")
+const REACTOR_CELL = preload("res://assets/art/scavenge/field/reactor-cell.glb")
 const Armory = preload("res://scripts/scavenge/field_armory.gd")
 const RoundsView = preload("res://scripts/scavenge/rounds_view.gd")
 const WeaponArt = preload("res://scripts/scavenge/weapon_art.gd")
@@ -57,6 +58,7 @@ var world: Node3D
 var _rendering_world := true
 var sprites := {}
 var pickup_nodes := {}
+var falling_cells: Dictionary[int, Dictionary] = {}
 var spit_nodes := {}
 ## Short-lived particles and falling creature views.
 var effects: Array = []
@@ -115,6 +117,7 @@ var wild_actor: WildView
 var beacon_dish: Node3D
 var beacon_signal: ShaderMaterial
 var solid_meshes: Dictionary[MeshInstance3D, TriangleMesh] = {}
+var terrain_faces: Array[TriangleMesh] = []
 var wild_ring: MeshInstance3D
 var wild_glow: Color
 var startled_until := 0.0
@@ -228,8 +231,11 @@ func _build_world(tid: String, seed_value: int) -> void:
 	world.add_child(camera)
 	var terrain := Terrain.build(sim.level, tid, seed_value)
 	world.add_child(terrain)
-	_trace_mesh(terrain.get_node("Canyon"))
-	_trace_mesh(terrain.get_node("Escarpments"))
+	# Generated surfaces use canyon world coordinates, so every sector shares
+	# the same shot segment. Props below have their own local transforms.
+	terrain_faces.append(terrain.get_node("Canyon").mesh.generate_triangle_mesh())
+	for ridge: MeshInstance3D in terrain.get_node("Escarpments").get_children():
+		terrain_faces.append(ridge.mesh.generate_triangle_mesh())
 	for piece: MeshInstance3D in terrain.get_node("GroundedLander").find_children("*","MeshInstance3D",true,false):
 		_trace_mesh(piece)
 	for piece: MeshInstance3D in terrain.get_node("Outcrops").find_children("*","MeshInstance3D",true,false):
@@ -250,10 +256,17 @@ func _trace_mesh(piece: MeshInstance3D) -> void:
 
 func _trace_static(origin: Vector3, direction: Vector3, limit: float) -> float:
 	var nearest := limit
-	for piece: MeshInstance3D in solid_meshes:
-		var hit := solid_meshes[piece].intersect_segment(piece.to_local(origin),piece.to_local(origin + direction*nearest))
+	var end := origin + direction * nearest
+	for faces in terrain_faces:
+		var hit := faces.intersect_segment(origin, end)
 		if not hit.is_empty():
-			nearest = origin.distance_to(piece.to_global(hit["position"]))
+			end = hit["position"]
+			nearest = origin.distance_to(end)
+	for piece: MeshInstance3D in solid_meshes:
+		var hit := solid_meshes[piece].intersect_segment(piece.to_local(origin), piece.to_local(end))
+		if not hit.is_empty():
+			end = piece.to_global(hit["position"])
+			nearest = origin.distance_to(end)
 	return nearest
 
 
@@ -290,6 +303,9 @@ func _warm_web_combat() -> void:
 		if i == 0:
 			actor.flash_shield(actor.global_position + Vector3.UP * 0.4, 0.0)
 	warmup.add_child(SpitView.new({"id": 0, "kind": "crawler", "pos": Vector2(-0.6, 1.5), "vel": Vector2.RIGHT}))
+	var cell := Terrain.instrument(REACTOR_CELL)
+	cell.position = Vector3(0.0, 0.7, 1.5)
+	warmup.add_child(cell)
 	warmup.add_child(_spark_burst(Vector3(0.6, 0.7, 1.5), SHOT_COLOR, 3, 0.06, 1.0))
 	warmup.add_child(_charge_lane())
 	# A corridor can hide both shaders until the first turn. Give each a
@@ -313,7 +329,7 @@ func _enemy_sprite(e: Dictionary) -> void:
 	sprites[e["id"]] = view
 
 
-func _pickup_node(p: Dictionary) -> void:
+func _pickup_node(p: Dictionary, kill := {}) -> void:
 	var node := Node3D.new()
 	var at: Vector2 = p["pos"]
 	node.position = sim.level.on_floor(at)
@@ -325,20 +341,39 @@ func _pickup_node(p: Dictionary) -> void:
 		"medkit":
 			node.add_child(Terrain.instrument(Terrain.MEDICAL))
 			node.add_child(Terrain.ground_light(Vector2.ZERO, 0.41, Color(UI.GOOD, 0.4), false))
-		_:
-			var mi := MeshInstance3D.new()
-			var gem := PrismMesh.new()
-			gem.size = Vector3(0.23, 0.36, 0.23)
-			var material := _unshaded(Color("#a7fdff"))
-			material.emission_enabled = true
-			material.emission = UI.CHARGE
-			gem.material = material
-			mi.mesh = gem
-			mi.position.y = 0.38
-			node.add_child(mi)
-			node.add_child(Terrain.ground_light(Vector2.ZERO, 0.40, Color(UI.CHARGE, 0.5), false))
+		"cell":
+			node.add_child(Terrain.instrument(REACTOR_CELL))
+			if not kill.is_empty():
+				var kind: String = kill["kind"]
+				var from: Vector2 = kill["pos"]
+				falling_cells[p["id"]] = {"from": from, "to": at,
+					"release": sim.time + CreatureView.FALL_TIME[kind] * CreatureView.IMPACT_PHASE,
+					"height": float(sim.cfg["kinds"][kind]["height"]) * 0.46,
+					"yaw": -(at - from).angle() + 0.36 * sin(float(p["id"]))}
+				node.hide()
 	world.add_child(node)
 	pickup_nodes[p["id"]] = node
+
+
+func _sync_falling_cells() -> void:
+	for id: int in falling_cells.keys():
+		var drop := falling_cells[id]
+		var age: float = sim.time - drop["release"]
+		if age < 0.0:
+			continue
+		var flight := clampf(age / 0.42, 0.0, 1.0)
+		var bounce := clampf((age - 0.42) / 0.18, 0.0, 1.0)
+		var travel := 0.86 * flight + 0.14 * bounce
+		var from: Vector2 = drop["from"]
+		var at := from.lerp(drop["to"], travel)
+		var lift := (1.0 - flight) * (float(drop["height"]) + 0.62 * flight) + 0.32 * bounce * (1.0 - bounce)
+		var roll := (1.0 - travel) * (4.2 if id % 2 == 0 else -4.2)
+		var cell: Node3D = pickup_nodes[id]
+		cell.show()
+		cell.position = sim.level.on_floor(at, lift)
+		cell.basis = sim.level.floor_basis(at) * Basis(Vector3.UP, drop["yaw"]) * Basis(Vector3.BACK, roll)
+		if bounce >= 1.0:
+			falling_cells.erase(id)
 
 
 ## The physical relay, its transmission, and the landing circle share one extraction point.
@@ -402,7 +437,7 @@ func _wild_name() -> String:
 	return Game.model_name(id) if Game.has_met(id) or sim.wild["calmed"] else "an unknown %s creature" % String(Game.model(id)["rarity"])
 
 
-## A quick burst of small bits, for kills and shots hitting rock.
+## A short spray at a weapon or chassis impact.
 func _burst(at: Vector3, col: Color, amount: int, size: float, speed: float) -> void:
 	var particles := _spark_burst(at, col, amount, size, speed)
 	world.add_child(particles)
@@ -430,6 +465,7 @@ func _spark_burst(at: Vector3, col: Color, amount: int, size: float, speed: floa
 		material.vertex_color_use_as_albedo = true
 		_burst_mesh.material = material
 	var p := CPUParticles3D.new()
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	p.one_shot = true
 	p.emitting = true
 	p.amount = amount
@@ -1008,8 +1044,7 @@ func _react(ev: Dictionary) -> void:
 			marker = 0.2
 			marker_kill = true
 			_dying(ev)
-			var at: Vector2 = ev["pos"]
-			_burst(sim.level.on_floor(at,0.4), region_col.lightened(0.2), 11, 0.062, 2.6)
+			_pickup_node(ev["drop"], ev)
 		"miss":
 			_round_impact(ev["at"], true, false)
 		"hurt":
@@ -1017,6 +1052,10 @@ func _react(ev: Dictionary) -> void:
 			if not sim.wild.is_empty() and not sim.wild["calmed"]:
 				startled_until = sim.time + 0.42
 		"pickup":
+			var id: int = ev["id"]
+			pickup_nodes[id].queue_free()
+			pickup_nodes.erase(id)
+			falling_cells.erase(id)
 			if ev["kind"] == "medkit":
 				sfx.play("medkit")
 				_say("+%d HP" % int(ev["amount"]), UI.GOOD)
@@ -1207,14 +1246,14 @@ func _sync_world(dt: float) -> void:
 			material.set_shader_parameter("fuse_remaining", clampf(float(fuse["fuse"]) / float(sim.rule["fuse"]), 0.0, 1.0))
 	camera.position = sim.eye_position()
 	camera.look_at(camera.position + sim.sight_direction())
-	var rear_plane := Plane(camera.basis.z, camera.position)
+	var frustum := camera.get_frustum()
 	var alive := {}
 	for e in sim.enemies:
 		alive[e["id"]] = true
 		if not sprites.has(e["id"]):
 			_enemy_sprite(e)
 		var actor: CreatureView = sprites[e["id"]]
-		actor.update_pose(e, sim.time, sim.pos, float(sim.cfg["windup"]), rear_plane)
+		actor.update_pose(e, sim.time, sim.pos, float(sim.cfg["windup"]), frustum)
 		_sync_warning(e)
 	for id in warnings.keys():
 		if not alive.has(id):
@@ -1224,26 +1263,7 @@ func _sync_world(dt: float) -> void:
 		if not alive.has(id):
 			sprites[id].queue_free()
 			sprites.erase(id)
-	var present := {}
-	for p in sim.pickups:
-		present[p["id"]] = true
-		if not pickup_nodes.has(p["id"]):
-			_pickup_node(p)
-		if p["kind"] == "cell":
-			var gem: MeshInstance3D = pickup_nodes[p["id"]].get_child(0)
-			gem.rotation.y = sim.time * 2.2
-			var lift := 0.0
-			if p.has("source_kind"):
-				var kind: String = p["source_kind"]
-				var age: float = sim.time - p["dropped_at"] - CreatureView.FALL_TIME[kind] * CreatureView.IMPACT_PHASE
-				pickup_nodes[p["id"]].visible = age >= 0.0
-				var rise := smoothstep(0.0, 0.38, age)
-				lift = float(sim.cfg["kinds"][kind]["height"]) * 0.75 * rise + 0.16 * sin(PI * rise)
-			gem.position.y = 0.36 + lift + sin(sim.time * 3.0 + p["id"]) * 0.075
-	for id in pickup_nodes.keys():
-		if not present.has(id):
-			pickup_nodes[id].queue_free()
-			pickup_nodes.erase(id)
+	_sync_falling_cells()
 	if wild_actor != null:
 		_sync_wild(dt)
 	var beacon_mat := beacon_ring.mesh.material as ShaderMaterial

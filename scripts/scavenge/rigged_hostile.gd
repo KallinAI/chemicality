@@ -414,7 +414,9 @@ func _set_appendage(index: int, angles: Vector3) -> void:
 
 
 func _set_bone(bone: int, transform_in: Transform3D) -> void:
-	_skeleton.set_bone_pose(bone, _frame_inverse * transform_in * _bone_axes)
+	var next := _frame_inverse * transform_in * _bone_axes
+	if not _skeleton.get_bone_pose(bone).is_equal_approx(next):
+		_skeleton.set_bone_pose(bone, next)
 
 
 func _pulse(multiplier: float) -> void:

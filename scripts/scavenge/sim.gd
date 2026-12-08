@@ -666,13 +666,24 @@ func _damage(target: Dictionary, amount: float, crit: bool) -> bool:
 func _kill(e: Dictionary) -> void:
 	enemies.erase(e)
 	kills += 1
-	events.append({"type": "kill", "id": e["id"], "pos": e["pos"], "kind": e["kind"]})
-	var cell := _add_pickup("cell", e["pos"], int(e["cells"]))
-	cell["source_kind"] = e["kind"]
-	cell["dropped_at"] = time
+	var cell := _add_pickup("cell", _cell_landing(e), int(e["cells"]))
+	events.append({"type": "kill", "id": e["id"], "pos": e["pos"], "kind": e["kind"], "drop": cell})
 	if rule_is("volatile"):
 		fuses.append({"id": e["id"], "pos": e["pos"], "fuse": float(rule["fuse"])})
 		events.append({"type": "fuse", "id": e["id"], "at": e["pos"], "radius": float(rule["radius"]), "fuse": float(rule["fuse"])})
+
+
+## Eject the cell clear of the chassis along an open path. Collection uses the
+## same landing point the survivor sees, including on ramps and beside walls.
+func _cell_landing(e: Dictionary) -> Vector2:
+	var at: Vector2 = e["pos"]
+	var travel := (pos - at).limit_length(hit_radius(e) + 0.4 * hit_height(e) + 0.2)
+	var beacon := exit_pos()
+	for angle: float in [0.0, PI * 0.5, -PI * 0.5, PI]:
+		var landing := at + travel.rotated(angle)
+		if landing.distance_to(beacon) > BEACON_RADIUS + 0.28 and _clear_path(at, landing, 0.28):
+			return landing
+	return at
 
 
 ## Damage to the survivor. A dash slips past blows and spit; `hazard` damage (puddles, radiation)
@@ -701,7 +712,7 @@ func _hurt(amount: float, from: Vector2, hazard := false) -> void:
 func _update_enemies(dt: float) -> void:
 	var here := level.cell_at(pos)
 	var player_radius := float(cfg["player"]["radius"])
-	for e in enemies.duplicate():
+	for e in enemies:
 		if state != "playing":
 			return
 		e["flash"] = maxf(0.0, e["flash"] - dt)
@@ -930,17 +941,18 @@ func _downhill(from: Vector2, here: Vector2i) -> Vector2:
 
 
 func _collect() -> void:
-	for p in pickups.duplicate():
-		if pos.distance_to(p["pos"]) > 0.9:
+	var i := 0
+	while i < pickups.size():
+		var p: Dictionary = pickups[i]
+		if pos.distance_squared_to(p["pos"]) > 0.9 * 0.9 or (p["kind"] == "medkit" and hp >= max_hp):
+			i += 1
 			continue
 		if p["kind"] == "medkit":
-			if hp >= max_hp:
-				continue
 			hp = minf(max_hp, hp + p["amount"])
 		else:
 			cells += int(p["amount"])
-		pickups.erase(p)
-		events.append({"type": "pickup", "kind": p["kind"], "amount": p["amount"]})
+		pickups.remove_at(i)
+		events.append({"type": "pickup", "id": p["id"], "kind": p["kind"], "amount": p["amount"]})
 
 
 ## The longer a run goes, the more creatures home in on the survivor: out of sight, a short walk
