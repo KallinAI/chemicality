@@ -1,15 +1,17 @@
 extends RefCounted
 ## Eroded towers and natural windows. All near formations sit on solid ground behind the rim.
 const Level = preload("res://scripts/scavenge/level.gd")
+const FieldPreparation = preload("res://scripts/scavenge/field_preparation.gd")
 
 
-static func build(level: Level, seed_value: int, material: Material, province: String) -> Node3D:
+static func populate(ridges: Node3D, level: Level, seed_value: int, material: Material, province: String, prep: FieldPreparation) -> void:
 	var sectors: Dictionary[Vector2i, SurfaceTool] = {}
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + 18487
 	var span := level.size * level.cell_size
 	var center := Vector2.ONE * span * 0.5
 	var marks: Array[Vector2] = []
+	prep.progress.emit("Surveying ridges…")
 	for i in 200:
 		var cell := Vector2i(rng.randi_range(1,level.size-2),rng.randi_range(1,level.size-2))
 		var at := level.center_of(cell)
@@ -25,9 +27,14 @@ static func build(level: Level, seed_value: int, material: Material, province: S
 		if marks.size() >= 11:
 			break
 		marks.append(at)
+		if not await prep.checkpoint():
+			return
 		var height := rng.randf_range(3.1,7.1) + level.rim_height(cell) * 0.75
 		_formation(province, _sector(sectors, at), at, Vector2(rng.randf_range(1.25,2.35),rng.randf_range(1.0,2.0)), height, rng)
 	for i in 23:
+		prep.progress.emit("Surveying the horizon  %d / 23" % (i + 1))
+		if not await prep.checkpoint():
+			return
 		var angle := (i + rng.randf_range(-0.28,0.28)) * TAU / 23.0
 		var radial := Vector2.from_angle(angle)
 		var radius := span * 0.5 / maxf(absf(radial.x),absf(radial.y))
@@ -43,12 +50,17 @@ static func build(level: Level, seed_value: int, material: Material, province: S
 	var skyline := SurfaceTool.new()
 	skyline.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for band in 2:
-		_range(skyline,center,span,band,rng.randf_range(0.0,TAU),province)
+		await _range(skyline,center,span,band,rng.randf_range(0.0,TAU),province,prep)
+		if prep.cancelled:
+			return
 	var surfaces := sectors.values()
 	surfaces.append(skyline)
-	var ridges := Node3D.new()
-	ridges.name = "Escarpments"
 	for surface: SurfaceTool in surfaces:
+		if not await prep.checkpoint():
+			return
+		prep.add_terrain_faces(surface.commit_to_arrays()[Mesh.ARRAY_VERTEX])
+		if not await prep.checkpoint():
+			return
 		surface.generate_normals()
 		surface.index()
 		surface.set_material(material)
@@ -56,7 +68,6 @@ static func build(level: Level, seed_value: int, material: Material, province: S
 		ridge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		ridge.mesh = surface.commit()
 		ridges.add_child(ridge)
-	return ridges
 
 
 static func _sector(sectors: Dictionary[Vector2i, SurfaceTool], at: Vector2) -> SurfaceTool:
@@ -69,16 +80,15 @@ static func _sector(sectors: Dictionary[Vector2i, SurfaceTool], at: Vector2) -> 
 
 
 static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, face: Vector3, value: float, distant := false) -> void:
-	var n := (c-a).cross(b-a).normalized()
-	if n.dot(face) < 0:
+	if (c-a).cross(b-a).dot(face) < 0:
 		var swap := b
 		b = c
 		c = swap
-		n = -n
-	for p in [a,b,c]:
-		st.set_normal(n)
-		st.set_color(Color(value,value,0.15 if distant else value))
-		st.add_vertex(p)
+	# All three vertices share this shade. Normals are generated per sector.
+	st.set_color(Color(value,value,0.15 if distant else value))
+	st.add_vertex(a)
+	st.add_vertex(b)
+	st.add_vertex(c)
 
 
 ## (Height, radius) sections for the exposed bedrock of each province.
@@ -160,25 +170,26 @@ static func _stack(st: SurfaceTool, at: Vector2, radii: Vector2, h: float, rng: 
 	var previous := PackedVector3Array()
 	for k in 31:
 		var t := k / 30.0
+		var bed_angle := t * beds * TAU
+		var bed_width := lerpf(1.0,blunt,pow(t,0.52)) + 0.24*pow(1.0-t,5.0)
+		var taper := 1.0 - 0.48*smoothstep(0.90,1.0,t)
 		var row := PackedVector3Array()
 		for i in count:
 			var a := TAU*i/count
 			var radial := Vector2.from_angle(a)
 			var groove := 0.5+0.5*cos(8*a+0.92*sin(3*a+phase)+t*0.71)
 			var shoulder := 0.94+0.15*sin(3*a+phase)+0.10*cos(5*a-wind)
-			var seam := smoothstep(-0.34,0.39,sin(t*beds*TAU+0.49*cos(2*a+wind)))
-			var width := lerpf(1.0,blunt,pow(t,0.52)) + 0.24*pow(1.0-t,5.0)
-			width += 0.049*seam - groove*groove*0.082
-			width *= 1.0 - 0.48*smoothstep(0.90,1.0,t)
+			var seam := smoothstep(-0.34,0.39,sin(bed_angle+0.49*cos(2*a+wind)))
+			var width := (bed_width + (0.049*seam - groove*groove*0.082)) * taper
 			var offset := radial*radii*shoulder*width+lean*t
 			# Dip, cross-cutting gullies, and a rounded crown break up the tabletop.
 			var top := t*(0.98 + pitch*radial.x + 0.045*sin(3*a+wind) + 0.028*cos(7*a+phase))
 			row.append(Vector3(at.x+offset.x,(top-0.035)*h,at.y+offset.y))
 		if k > 0:
+			var light := 0.92-0.10*maxf(0.0,cos(bed_angle))
 			for i in count:
 				var j := (i+1)%count
 				var out := Vector3(row[i].x-at.x,0,row[i].z-at.y).normalized()
-				var light := 0.92-0.10*maxf(0.0,cos(t*beds*TAU))
 				_tri(st,previous[i],previous[j],row[j],out,light)
 				_tri(st,previous[i],row[j],row[i],out,light)
 		previous = row
@@ -213,9 +224,12 @@ static func _arch(st: SurfaceTool, at: Vector2, across: Vector2, rng: RandomNumb
 				_tri(st,previous[j],ring[k],ring[j],normal,0.87)
 		previous = ring
 
-static func _range(st: SurfaceTool, center: Vector2, span: float, band: int, phase: float, province: String) -> void:
+static func _range(st: SurfaceTool, center: Vector2, span: float, band: int, phase: float, province: String, prep: FieldPreparation) -> void:
 	var previous := PackedVector3Array()
 	for i in 321:
+		if i % 16 == 0:
+			if not await prep.checkpoint():
+				return
 		var a := TAU*(i%320)/320.0
 		var ray := Vector2.from_angle(a)
 		var fold := a*7.0+sin(a*3.0+phase)*1.9+phase
