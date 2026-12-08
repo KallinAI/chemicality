@@ -2,17 +2,12 @@ extends Control
 ## Illustrated battlefield. Decoration is deterministic and separate from simulation RNG.
 
 const Art = preload("res://scripts/art.gd")
-const Icons = preload("res://scripts/icons.gd")
 const Visuals = preload("res://scripts/visuals.gd")
 const CreatureFX = preload("res://scripts/creature_fx.gd")
 const Evolution = preload("res://scripts/evolution.gd")
 const ReactorView = preload("res://scripts/battle/reactor_view.gd")
 const BattlefieldTrail = preload("res://scripts/battle/battlefield_trail.gd")
-const PAINTED_HOSTILES := {
-	"brute": preload("res://assets/art/expedition/brute-v2.png"),
-	"skitter": preload("res://assets/art/expedition/skitter-v2.png"),
-	"titan": preload("res://assets/art/expedition/titan-v2.png"),
-}
+const EnemyView = preload("res://scripts/battle/enemy_view.gd")
 
 signal cell_clicked(cell: Vector2i)
 signal creature_dropped(unit_id: int, cell: Vector2i)
@@ -32,6 +27,7 @@ var reactor := ReactorView.new()
 
 
 func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	font = ThemeDB.fallback_font
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
@@ -262,89 +258,12 @@ func _draw_unit_body(pos: Vector2, u, alpha: float) -> void:
 
 
 func _draw_enemy(b, e) -> void:
-	var col := Game.type_color(e.etype)
-	var sprite: Texture2D = PAINTED_HOSTILES.get(e.kind)
-	var r: float = e.radius
-	var p: Vector2 = e.pos
-	var tick := Time.get_ticks_msec() / 1000.0
-	var step := sin(tick * e.speed * 0.3 + e.dist * 0.1)
-	draw_circle(p + Vector2(1, 3), r + 1, Color(0, 0, 0, 0.35))
-	if e.elite or e.boss:
-		var glow := 0.5 + 0.5 * sin(tick * 6.0 + e.uid)
-		draw_circle(p, r + 6.0, Color(1, 0.82, 0.4, 0.10 + 0.10 * glow))
-		draw_arc(p, r + 5.0, 0, TAU, 24, Color(1, 0.82, 0.4, 0.55 + 0.3 * glow), 1.0)
-	var side := maxf(19, r * 2.9)
-	var tint := Color.WHITE.lerp(col, 0.2)
-	var health_y := p.y - r - 4.0
-	var badge_y := p.y - r - 15.0
-	if sprite != null:
-		var bob := step * 0.55
-		var longest_side := side + 1.5
-		match e.kind:
-			"brute":
-				bob = step * 0.18
-				longest_side = side + 3.0
-			"titan":
-				bob = step * 0.27
-				longest_side = side + 5.0
-		var art_size := sprite.get_size()
-		var footprint := art_size * (longest_side / maxf(art_size.x, art_size.y))
-		var at := p + Vector2(-footprint.x * 0.5, -footprint.y * 0.58 + bob)
-		draw_texture_rect(sprite, Rect2(at, footprint), false, tint)
-		if e.kind in ["skitter", "titan"]:
-			health_y = minf(health_y, at.y - 2.5)
-		if e.kind == "titan":
-			badge_y = health_y - 11.0
-	else:
-		var outline := col.darkened(0.65)
-		for leg_side in [-1, 1]:
-			for k in [-1, 1]:
-				var knee := p + Vector2(leg_side * (r + 2), k * 3 + step * k)
-				draw_line(p + Vector2(leg_side * r * 0.5, k * 2), knee, Color("#4d6266"), 1.5)
-				draw_line(knee, knee + Vector2(leg_side, 2), outline, 1.5)
-		var sprite_id := 0
-		match e.kind:
-			"warden", "colossus": sprite_id = 3
-		var bob := Vector2(0, step * 0.55)
-		Visuals.sprite(self, "props-v3.png", sprite_id,
-			Rect2(p + bob - Vector2(side / 2, side * 0.65), Vector2(side, side)), tint)
-	# Element collars preserve matchup information on the painted silhouettes.
-	draw_arc(p + Vector2(0, 2), r + 3, 0.15, PI - 0.15, 16, Color(col, 0.9), 1.5)
-	if sprite == null:
-		draw_circle(p + Vector2(0, -2), 1.1, col.lightened(0.3))
-	if e.flash > 0:
-		draw_circle(p, r + 2, Color(1, 1, 1, minf(0.45, e.flash * 2)))
-	if e.armor > 0.0:
-		draw_arc(p, r + 2.0, 0, TAU, 16, Color(0.75, 0.8, 0.9, 0.35 + 0.1 * e.armor), 1.0)
-	if not e.dots.is_empty():
-		draw_circle(p + Vector2(r, -r), 1.5, Color("#8fdc5a"))
-	if not e.tracer.is_empty():
-		var site: Vector2 = p + Vector2(0, -r - 4)
-		draw_arc(site, 4.0, 0, TAU, 16, Color("#f6ffa6"), 1.0)
-		draw_circle(site, 1.0, Color("#f6ffa6"))
-	if not e.residue.is_empty():
-		var k := 0
-		for cls in e.residue:
-			var a := tick * 4.0 + k * TAU / maxf(1.0, e.residue.size())
-			draw_circle(p + Vector2.from_angle(a) * (r + 4.0), 1.6, Game.type_color(String(cls)).lightened(0.2))
-			k += 1
-	if e.boss or e.elite:
-		var mark_tex: Texture2D = Icons.tex("skull" if e.boss else "crown")
-		draw_texture(mark_tex, Vector2(p.x - 4, badge_y), Color("#ff8a7a") if e.boss else Color("#ffd166"))
-	if e.shield > 0.0:
-		draw_arc(p, r + 3.0, -PI / 2, -PI / 2 + TAU * e.shield / maxf(1.0, e.max_shield), 20, Color("#7fd3ff"), 1.5)
-	if e.regen > 0.0:
-		draw_line(p + Vector2(r + 1, r - 3), p + Vector2(r + 5, r - 3), Color("#7bd88f"))
-		draw_line(p + Vector2(r + 3, r - 5), p + Vector2(r + 3, r - 1), Color("#7bd88f"))
-	if e.stun_time > 0.0:
-		draw_arc(p, r + 1.5, 0, TAU, 12, Color(1.0, 1.0, 0.6, 0.9), 1.5)
-	elif e.slow_time > 0.0:
-		draw_arc(p, r + 1.0, 0, TAU, 12, Color(0.6, 0.85, 1.0, 0.6), 1.0)
-	if e.hp < e.max_hp:
-		var w := 12.0 if not (e.elite or e.boss) else 2.0 * r + 8.0
-		var top := Vector2(p.x - w / 2.0, health_y)
-		draw_rect(Rect2(top, Vector2(w, 2)), Color(0, 0, 0, 0.7))
-		draw_rect(Rect2(top, Vector2(w * e.hp / e.max_hp, 2)), Color("#7bd88f").lerp(Color("#ff6b6b"), 1.0 - e.hp / e.max_hp))
+	EnemyView.draw(self, b, e, _hovering_enemy(e))
+
+
+func _hovering_enemy(e) -> bool:
+	var reach: float = e.radius + 3.0
+	return e.alive and e.pos.distance_squared_to(hover_pos) <= reach * reach
 
 
 func _draw_puddles(b, _t: float) -> void:
@@ -355,7 +274,7 @@ func _draw_puddles(b, _t: float) -> void:
 func _draw_hover_info(b) -> void:
 	var lines := []
 	for e in b.enemies:
-		if e.alive and e.pos.distance_to(hover_pos) <= e.radius + 3.0:
+		if _hovering_enemy(e):
 			var d: Dictionary = Game.enemies[e.kind]
 			var s := "%s  %s  %d/%d HP" % [d["name"], Game.type_name(e.etype).to_upper(), ceili(e.hp), ceili(e.max_hp)]
 			if e.armor > 0.0:
@@ -363,6 +282,17 @@ func _draw_hover_info(b) -> void:
 			if e.shield > 0.0:
 				s += "  shield %d" % ceili(e.shield)
 			lines.append([s, Game.type_color(e.etype)])
+			var effects := PackedStringArray()
+			if e.stun_time > 0.0:
+				effects.append("Stunned")
+			elif e.slow_time > 0.0:
+				effects.append("Slowed")
+			if not e.dots.is_empty():
+				effects.append("Damage over time")
+			if not e.tracer.is_empty():
+				effects.append("Traced")
+			if not effects.is_empty():
+				lines.append([" / ".join(effects), Color("#c7d6d2")])
 			if not e.residue.is_empty():
 				var names := []
 				for cls in e.residue:

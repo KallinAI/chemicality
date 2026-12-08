@@ -2,6 +2,7 @@ extends RefCounted
 ## Bank deposits follow the shoreline of the traversable grid. Small stands share
 ## one draw per species per sector so vegetation behind the player can be culled.
 const Level = preload("res://scripts/scavenge/level.gd")
+const FieldPreparation = preload("res://scripts/scavenge/field_preparation.gd")
 const AGAVE = preload("res://assets/art/scavenge/field/bank-agave.glb")
 const SEDGE = preload("res://assets/art/scavenge/field/bank-sedge.glb")
 const BRACKET = preload("res://assets/art/scavenge/field/bank-bracket.glb")
@@ -21,11 +22,13 @@ const SECONDARY := [3, 1, 3, 3, 2, 2, 1, 3]
 const COVER := [0.20,0.40,0.37,0.31,0.26,0.62,0.46,0.28]
 static var meshes: Array[Mesh] = []
 
-static func populate(scene: Node3D, level: Level, slot: int, seed_value: int) -> void:
+static func populate(scene: Node3D, level: Level, slot: int, seed_value: int, prep: FieldPreparation) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + 60331
 	var stands := {}
 	for y in range(1,level.size-1):
+		if not await prep.checkpoint():
+			return
 		for x in range(1,level.size-1):
 			var cell := Vector2i(x,y)
 			if not level.is_open(cell):
@@ -80,6 +83,8 @@ static func populate(scene: Node3D, level: Level, slot: int, seed_value: int) ->
 		mat.set_shader_parameter("foliage",family < 2)
 		materials.append(mat)
 	for sector: Vector3i in stands:
+		if not await prep.checkpoint():
+			return
 		var transforms: Array = stands[sector]
 		var batch := MultiMesh.new()
 		batch.transform_format = MultiMesh.TRANSFORM_3D
