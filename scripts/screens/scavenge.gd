@@ -308,15 +308,18 @@ func _warm_web_combat() -> void:
 	warmup.add_child(cell)
 	warmup.add_child(_spark_burst(Vector3(0.6, 0.7, 1.5), SHOT_COLOR, 3, 0.06, 1.0))
 	warmup.add_child(_charge_lane())
-	# A corridor can hide both shaders until the first turn. Give each a
+	# A corridor can hide these shaders until the first turn. Give each a
 	# visible surface in the prewarm even on a run without a field companion.
 	var skin := ShaderMaterial.new()
 	skin.shader = WildView.SKIN
-	for material: ShaderMaterial in [skin, beacon_signal]:
+	var sculpt_skin := ShaderMaterial.new()
+	sculpt_skin.shader = WildView.SCULPT_SKIN
+	var materials := [skin, sculpt_skin, beacon_signal]
+	for i in materials.size():
 		var sample := MeshInstance3D.new()
 		sample.mesh = BoxMesh.new()
-		sample.material_override = material
-		sample.position = Vector3(-0.6 if material == skin else 0.6, 1.3, 1.0)
+		sample.material_override = materials[i]
+		sample.position = Vector3((i - 1) * 1.1, 1.3, 1.0)
 		warmup.add_child(sample)
 	await RenderingServer.frame_post_draw
 	_web_combat_warmed = true
