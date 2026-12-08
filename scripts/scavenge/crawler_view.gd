@@ -206,4 +206,6 @@ func _link(bone: int, from: Vector3, to: Vector3, hinge: Vector3) -> void:
 
 
 func _pose_bone(bone: int, local_transform: Transform3D) -> void:
-	_skeleton.set_bone_pose(bone, _to_bone_parent * local_transform * _bone_axes)
+	var next := _to_bone_parent * local_transform * _bone_axes
+	if not _skeleton.get_bone_pose(bone).is_equal_approx(next):
+		_skeleton.set_bone_pose(bone, next)

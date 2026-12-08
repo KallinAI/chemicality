@@ -3,9 +3,8 @@ extends RefCounted
 const Level = preload("res://scripts/scavenge/level.gd")
 
 
-static func build(level: Level, seed_value: int, material: Material, province: String) -> MeshInstance3D:
-	var stone := SurfaceTool.new()
-	stone.begin(Mesh.PRIMITIVE_TRIANGLES)
+static func build(level: Level, seed_value: int, material: Material, province: String) -> Node3D:
+	var sectors: Dictionary[Vector2i, SurfaceTool] = {}
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + 18487
 	var span := level.size * level.cell_size
@@ -27,27 +26,46 @@ static func build(level: Level, seed_value: int, material: Material, province: S
 			break
 		marks.append(at)
 		var height := rng.randf_range(3.1,7.1) + level.rim_height(cell) * 0.75
-		_formation(province,stone, at, Vector2(rng.randf_range(1.25,2.35),rng.randf_range(1.0,2.0)), height, rng)
+		_formation(province, _sector(sectors, at), at, Vector2(rng.randf_range(1.25,2.35),rng.randf_range(1.0,2.0)), height, rng)
 	for i in 23:
 		var angle := (i + rng.randf_range(-0.28,0.28)) * TAU / 23.0
 		var radial := Vector2.from_angle(angle)
 		var radius := span * 0.5 / maxf(absf(radial.x),absf(radial.y))
 		var at := center + radial * (radius + rng.randf_range(6.0,13.0))
 		var height := rng.randf_range(6.0,10.0) if i % 4 != 0 else rng.randf_range(13.0,20.0)
+		var stone := _sector(sectors, at)
 		if (province == "alkaline" and i % 7 == 2) or (province == "transition" and i % 11 == 2):
 			_arch(stone, at - radial * 2.8, radial.orthogonal(), rng)
 		else:
 			_formation(province,stone,at,Vector2(rng.randf_range(5.0,14.5),rng.randf_range(3.9,8.5)),height,rng)
+	# Keep the continuous distant skyline together. Each nearer formation belongs
+	# to one sector so turning away culls its geometry without splitting its normals.
+	var skyline := SurfaceTool.new()
+	skyline.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for band in 2:
-		_range(stone,center,span,band,rng.randf_range(0.0,TAU),province)
-	stone.generate_normals()
-	stone.index()
-	stone.set_material(material)
-	var node := MeshInstance3D.new()
-	node.name = "Escarpments"
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	node.mesh = stone.commit()
-	return node
+		_range(skyline,center,span,band,rng.randf_range(0.0,TAU),province)
+	var surfaces := sectors.values()
+	surfaces.append(skyline)
+	var ridges := Node3D.new()
+	ridges.name = "Escarpments"
+	for surface: SurfaceTool in surfaces:
+		surface.generate_normals()
+		surface.index()
+		surface.set_material(material)
+		var ridge := MeshInstance3D.new()
+		ridge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ridge.mesh = surface.commit()
+		ridges.add_child(ridge)
+	return ridges
+
+
+static func _sector(sectors: Dictionary[Vector2i, SurfaceTool], at: Vector2) -> SurfaceTool:
+	var key := Vector2i((at / 20.0).floor())
+	if not sectors.has(key):
+		var surface := SurfaceTool.new()
+		surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+		sectors[key] = surface
+	return sectors[key]
 
 
 static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, face: Vector3, value: float, distant := false) -> void:

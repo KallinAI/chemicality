@@ -71,7 +71,7 @@ func strike(time: float) -> void:
 	strike_at = time
 
 
-func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length: float, rear_plane: Plane) -> void:
+func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length: float, frustum: Array[Plane]) -> void:
 	if time == last_time:
 		return
 	var first := last_time < 0.0
@@ -99,15 +99,20 @@ func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length:
 		facing = enemy["charge_dir"]
 	if facing.length_squared() > 0.0001 and enemy["awake"]:
 		var weight := 1.0 if first else minf(dt * 12.0, 1.0)
-		rig.rotation.y = lerp_angle(rig.rotation.y, atan2(-facing.x, -facing.y), weight)
+		var yaw := lerp_angle(rig.rotation.y, atan2(-facing.x, -facing.y), weight)
+		if not is_equal_approx(rig.rotation.y, yaw):
+			rig.rotation.y = yaw
 
-	# Keep the whole actor moving every frame. Only decimate bone work when
-	# even its extremities are behind the eye. Its shadow still updates at 20 Hz.
-	var radius := Sim.hit_radius(enemy) + Sim.hit_height(enemy)
-	if not first and rear_plane.distance_to(position) > radius:
-		var offset := (int(enemy["id"]) % 5) * 0.01
-		if floori((time + offset) * 20.0) == floori((last_rig_time + offset) * 20.0):
-			return
+	# Keep roots and visible limbs responsive. Outside the view, articulated
+	# shadows still get a pose at 20 Hz, staggered across the pack.
+	var offset := (int(enemy["id"]) % 5) * 0.01
+	if not first and floori((time + offset) * 20.0) == floori((last_rig_time + offset) * 20.0):
+		var height := Sim.hit_height(enemy)
+		var center := position + basis.y * height * 0.5
+		var radius := Sim.hit_radius(enemy) + height * 0.65
+		for plane in frustum:
+			if plane.distance_to(center) > radius:
+				return
 	var pose_dt := dt if first else clampf(time - last_rig_time, 0.0, 0.075)
 	last_rig_time = time
 	var windup := float(enemy["windup"])

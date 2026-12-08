@@ -703,7 +703,26 @@ func _scavenge_rescue() -> void:
 	var start_eye: Vector3 = sim.eye_position()
 	check(run._trace_static(start_eye,start_eye.direction_to(hull),start_eye.distance_to(hull)+0.1) < start_eye.distance_to(hull),
 		"a shot into the survey lander intersects its hull")
+	# Follow a drop through both the simulation and the world view.
+	var start: Vector2 = sim.pos
+	sim.events.clear()
+	sim._kill(sim.enemies.front())
+	for event in sim.events:
+		run._react(event)
+	var drop: Dictionary = sim.pickups.back()
+	var cell: Node3D = run.pickup_nodes[drop["id"]]
+	check(not cell.visible, "the cartridge waits for the chassis to hit the ground")
 	sim.enemies.clear()
+	for i in 32:
+		run._process(0.05)
+	check(cell.visible and cell.position.is_equal_approx(sim.level.on_floor(drop["pos"]))
+		and cell.basis.y.is_equal_approx(sim.level.floor_basis(drop["pos"]).y),
+		"the ejected cartridge comes to rest on the slope at its collection point")
+	sim.pos = drop["pos"]
+	run._process(0.016)
+	check(not run.pickup_nodes.has(drop["id"]) and cell.is_queued_for_deletion(),
+		"walking over the cartridge removes its model")
+	sim.pos = start
 	sim.wild["pos"] = sim.pos + Vector2(1.0, 0.0)
 	sim.wild["ambushed"] = true
 	sim.wild["calm"] = float(sim.cfg["discovery"]["calm_seconds"]) - 0.02
