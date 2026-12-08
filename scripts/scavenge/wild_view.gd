@@ -15,10 +15,16 @@ const SCULPTS := {
 	"Kr": "miragefox", "Th": "embercap", "U": "glowmoss", "F": "vipersprig",
 	"Au": "auricrow", "Po": "witherwing", "Br": "bogpuffer", "Sb": "hexcap",
 	"Ar": "dreamdrift", "H": "puffjack", "Be": "flashquill", "Al": "foilback",
+	"He": "floatfin", "N": "frostgill", "O": "cinderlung", "P": "wickspine",
+	"S": "sulfurrow", "Sc": "clipclaw", "V": "forkcrest", "Cr": "chrometail",
+	"Mn": "rattlelink", "Co": "blueplume", "Ni": "shieldpecker", "Zn": "flakejaw",
+	"Ga": "meltmidge", "As": "veiladder", "Se": "sunlens", "Rb": "fusehare",
+	"Y": "longfeather", "Zr": "zirconback", "Nb": "arcantler", "Mo": "milljaw",
 }
 const HIDE_ROUGHNESS := {
 	"Li": 0.90, "Na": 0.57, "Ne": 0.48, "Ti": 0.49, "Fe": 0.53, "Xe": 0.56,
 	"Cs": 0.59, "I": 0.57, "Si": 0.32, "B": 0.46, "H": 0.42, "Ar": 0.41,
+	"Sc": 0.70, "Mn": 0.70, "As": 0.55, "Ga": 0.28, "He": 0.42, "N": 0.57, "Cr": 0.46, "Se": 0.48,
 	"Cu": 0.70, "Br": 0.64, "U": 0.61, "F": 0.57, "Fu": 0.54, "Au": 0.55,
 }
 const ANATOMY := {"bird": "bird", "jelly": "jelly", "beetle": "beetle", "serpent": "serpent",
@@ -69,8 +75,8 @@ func _init(model: Dictionary, at: Vector2, ground: Level) -> void:
 		skin.shader = SCULPT_SKIN
 		skin.set_shader_parameter("flame_tail", id == "Li")
 		skin.set_shader_parameter("swimming_disc", id == "Ne")
-		skin.set_shader_parameter("pearl", id in ["H", "Ar"])
-		skin.set_shader_parameter("fur", id in ["Li", "Cf", "Mg", "Ge", "K", "Sr", "Cu", "Nt", "Pu", "Gr", "Dm", "Kr", "Po"])
+		skin.set_shader_parameter("pearl", id in ["H", "Ar", "He", "As", "Se"])
+		skin.set_shader_parameter("fur", id in ["Li", "Cf", "Mg", "Ge", "K", "Sr", "Cu", "Nt", "Pu", "Gr", "Dm", "Kr", "Po", "Rb", "Nb"])
 		skin.set_shader_parameter("amphibian", id in ["Na", "Cs", "Cl", "I", "U", "Br", "F"])
 		skin.set_shader_parameter("surface_detail", preload("res://assets/art/scavenge/armor-wear-v1.png"))
 		skin.set_shader_parameter("hide_roughness", HIDE_ROUGHNESS.get(id, 0.80))
@@ -113,18 +119,29 @@ func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: floa
 	basis = level.floor_basis(at) * Basis(Vector3.UP,facing)
 	first = false
 	var flight := family in ["moth","bird","ray","starwhale","jelly","orb","voidbell","phaseorb","tracewing","glimmermoth","lanternray","anvilwing",
-		"auricrow","witherwing","bogpuffer","dreamdrift","puffjack"]
+		"auricrow","witherwing","bogpuffer","dreamdrift","puffjack","floatfin","sunlens"]
 	rig.position.y = (0.16 + sin(time*2.4)*0.048 if flight else 0.0) + gait*absf(sin(stride))*0.042 + sin(PI*greeting)*0.13
 	rig.rotation.x = startled * -0.085
-	if family in ["dreamdrift", "puffjack"]:
+	if family in ["dreamdrift", "puffjack", "floatfin"]:
 		var pulse := sin(time * 2.4) * 0.039
 		rig.scale = Vector3(1.0 + pulse, 1.0 - pulse, 1.0 + pulse) * rest_scale
+	if family == "fusehare":
+		var spring := maxf(0.0, sin(stride)) * gait
+		rig.position.y += spring * 0.095
+		rig.rotation.x -= spring * 0.10
+	elif family in ["frostgill", "chrometail", "veiladder"]:
+		rig.rotation.z = sin(time * 1.65 + stride * 0.45) * (0.024 + gait * 0.047)
 	for joint in joints:
 		var label := String(joint.name)
 		if label.begins_with("Leg"):
 			var odd := (label.right(1).to_int() % 2 == 1) != label.begins_with("LegL")
 			joint.rotation.x = sin(stride + (PI if odd else 0.0)) * gait * 0.48
 		elif label.begins_with("Wing"):
+			if family in ["longfeather", "blueplume", "forkcrest", "shieldpecker"]:
+				# Folded flight feathers open briefly on a hop or when startled.
+				var lift := 0.023 * sin(time * 2.2) + 0.14 * gait * absf(sin(stride)) + 0.32 * startled
+				joint.rotation.z = lift * (-1.0 if label.ends_with("L") else 1.0)
+				continue
 			var beat := sin(time*(6.9 if family in ["moth","glimmermoth","witherwing"] else 3.7) + gait) * (0.22 + startled*0.19)
 			joint.rotation.z = (beat + 0.08) * (-1.0 if label.ends_with("L") else 1.0)
 		elif label.begins_with("Tendril"):
@@ -136,6 +153,12 @@ func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: floa
 			joint.rotation.x = sin(time * 2.1) * 0.05 - startled * 0.22
 		elif label.begins_with("Flipper"):
 			joint.rotation.z = sin(time * 1.85 + gait) * 0.17 * (-1.0 if label.ends_with("L") else 1.0)
+		elif label.begins_with("Mandible"):
+			var spread := sin(time * 2.7) * 0.055 + startled * 0.19
+			joint.rotation.y = spread * (-1.0 if label.ends_with("L") else 1.0)
+		elif label == "Neck":
+			joint.rotation.z = sin(time * 1.5 + gait) * 0.10
+			joint.rotation.y = sin(time * 1.15) * 0.09
 		elif label == "Cap":
 			joint.rotation.z = sin(time * 2.4 + gait) * (0.035 + gait * 0.06)
 		elif label == "Lure":
