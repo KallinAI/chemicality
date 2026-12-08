@@ -15,6 +15,8 @@ var rule: Dictionary
 var elapsed_at_entry := 0.0
 var wheel := Wheel.new()
 var deploy: Button
+var field_status: Label
+var field_ready := false
 var issue: Label
 var gun_name: Label
 var details: Label
@@ -58,6 +60,9 @@ func _ready() -> void:
 	UI.rule(self, 77, 268, 486, UI.BORDER)
 	add_child(UI.place(UI.label("WASD move   /   Mouse aim & fire   /   Space dash   /   Esc pause", 7, UI.DIM), 78, 278, 294, 14))
 	add_child(UI.place(UI.button("Back", back.emit, 9), 77, 302, 82, 23))
+	field_status = UI.label("Preparing field…", 8, UI.DIM)
+	field_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	add_child(UI.place(field_status, 165, 303, 270, 21))
 	deploy = UI.primary(UI.button("SET OUT", launch.emit, 10))
 	add_child(UI.place(deploy, 442, 301, 121, 25))
 	wheel.configure(weapons, weapon, elapsed_at_entry)
@@ -71,11 +76,17 @@ func _ready() -> void:
 		sound.emit("armory_latch", 0.78))
 
 
-func _set_state(ready_to_go: bool) -> void:
-	deploy.disabled = not ready_to_go
-	deploy.text = "SET OUT" if ready_to_go else "DRAWING…"
-	issue.text = "WEAPON ISSUED" if ready_to_go else "WEAPON DRAW"
-	if ready_to_go:
+func finish_preparation() -> void:
+	field_ready = true
+	field_status.hide()
+	_set_state(wheel.elapsed >= Wheel.SPIN_TIME)
+
+
+func _set_state(issued: bool) -> void:
+	deploy.disabled = not (issued and field_ready)
+	deploy.text = "DRAWING…" if not issued else ("SET OUT" if field_ready else "PREPARING…")
+	issue.text = "WEAPON ISSUED" if issued else "WEAPON DRAW"
+	if issued:
 		details.text = weapon["tip"]
 
 
