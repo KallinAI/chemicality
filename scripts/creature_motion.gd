@@ -5,7 +5,7 @@ extends RefCounted
 const Visuals = preload("res://scripts/visuals.gd")
 
 
-static func pose(look: Dictionary, aim: Vector2, t: float, windup: float, strike: float, channel: bool, active: float) -> Dictionary:
+static func pose(look: Dictionary, aim: Vector2, t: float, windup: float, strike: float, channel: bool, active: float, portrait := false) -> Dictionary:
 	var motion := String(look.get("motion", "pounce"))
 	var phase := float(look.get("sprite", 0)) * 1.71
 	var attack := 0.0
@@ -34,7 +34,8 @@ static func pose(look: Dictionary, aim: Vector2, t: float, windup: float, strike
 			p.gait = 0.15 + w * 2 + attack * 2
 		"flutter":
 			p.flap = sin(t * 11.0 + phase) * (1.1 + w * 1.5 + attack * 3.2 + cast)
-			p.offset += aim * attack * reach + Vector2(0, -1.5 - w * 3 + sin(t * 5 + phase) * 0.9)
+			var hover := 0.0 if portrait else -1.5
+			p.offset += aim * attack * reach + Vector2(0, hover - w * 3 + sin(t * 5 + phase) * 0.9)
 			p.angle = aim.x * attack * 0.12
 			p.bend = 0.4 + cast
 		"coil":
@@ -74,15 +75,19 @@ static func vertex(uv: Vector2, p: Dictionary) -> Vector2:
 	return v
 
 
-static func draw_sprite(c: CanvasItem, look: Dictionary, p: Dictionary, tint: Color) -> void:
-	var tex := Visuals.texture(String(look.get("atlas", "")))
-	if tex == null:
-		return
+static func region(tex: Texture2D, look: Dictionary) -> Rect2:
 	var cols := int(look.get("atlas_columns", 4))
 	var rows := int(look.get("atlas_rows", 2))
 	var cell := tex.get_size() / Vector2(cols, rows)
 	var index := int(look.get("sprite", 0))
-	var region := Rect2(Vector2(index % cols, index / cols) * cell, cell).grow(-1)
+	return Rect2(Vector2(index % cols, index / cols) * cell, cell).grow(-1)
+
+
+static func draw_sprite(c: CanvasItem, look: Dictionary, p: Dictionary, tint: Color) -> void:
+	var tex := Visuals.texture(String(look.get("atlas", "")))
+	if tex == null:
+		return
+	var source := region(tex, look)
 	# Mesh UVs sample only this creature's cell. Neighboring evolution forms never bleed in.
 	for y in 5:
 		for x in 5:
@@ -91,5 +96,5 @@ static func draw_sprite(c: CanvasItem, look: Dictionary, p: Dictionary, tint: Co
 			for corner in [Vector2(x, y), Vector2(x + 1, y), Vector2(x + 1, y + 1), Vector2(x, y + 1)]:
 				var uv: Vector2 = corner / 5.0
 				points.append(vertex(uv, p))
-				uvs.append((region.position + uv * region.size) / tex.get_size())
+				uvs.append((source.position + uv * source.size) / tex.get_size())
 			c.draw_polygon(points, PackedColorArray([tint]), uvs, tex)
