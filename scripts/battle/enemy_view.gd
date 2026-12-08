@@ -2,6 +2,7 @@ extends RefCounted
 ## Enemy poses are derived from distance along the route, so pausing, slowing and replaying
 ## the battle also pauses, slows and replays their gait.
 
+const BossRig = preload("res://scripts/battle/boss_rig.gd")
 const Icons = preload("res://scripts/icons.gd")
 const CHASSIS = preload("res://assets/art/expedition/hostile-chassis-v1.png")
 const TITAN = preload("res://assets/art/expedition/titan-overhead-v1.png")
@@ -53,8 +54,10 @@ static func draw(c: CanvasItem, b, e, hovered: bool) -> void:
 	if e.kind == "brute":
 		c.draw_texture_rect_region(texture, body, source, tint)
 		_draw_treads(c, body, distance)
-	else:
+	elif e.kind == "crawler" or e.kind == "skitter":
 		_draw_rig(c, e.kind, texture, source, body, tint, distance, phase_offset)
+	else:
+		BossRig.draw(c, e.kind, texture, source, body, tint, distance, phase_offset)
 
 	c.draw_set_transform(Vector2.ZERO)
 	# Use a stable screen-space anchor so the readout stays clear of feet and armor as they turn.
@@ -83,32 +86,16 @@ static func _draw_rig(c: CanvasItem, kind: String, texture: Texture2D, source: R
 		tint: Color, distance: float, phase_offset: float) -> void:
 	var vertices := PackedVector2Array()
 	var uvs := PackedVector2Array()
-	var colors := PackedColorArray([tint])
 	var texture_size := texture.get_size()
-	var step_length := 12.0
-	match kind:
-		"crawler": step_length = 10.0
-		"skitter": step_length = 15.0
-		"titan": step_length = 18.0
-		"colossus": step_length = 19.0
-		"warden": step_length = 19.0
-		"behemoth": step_length = 10.0
+	var step_length := 10.0 if kind == "crawler" else 15.0
 	var angle := distance * TAU / step_length + phase_offset
 	var stride := sin(angle)
 	var lift := cos(angle)
-	var has_drill := kind == "behemoth"
-	if has_drill:
-		colors.clear()
 	for uv in mesh_uvs:
 		vertices.append(body.position + _rig_position(kind, uv, stride, lift) * body.size)
 		uvs.append((source.position + uv * source.size) / texture_size)
-		if has_drill:
-			# A narrow reflection rolls across the tapered bit while the chassis stays matte.
-			var bit := smoothstep(0.57, 0.76, uv.y)
-			var glint := 1.0 - smoothstep(0.0, 0.14, absf(uv.x - 0.5 - lift * 0.14))
-			colors.append(tint.darkened(bit * (0.18 - glint * (0.13 + 0.05 * stride))))
 	RenderingServer.canvas_item_add_triangle_array(c.get_canvas_item(), mesh_indices, vertices,
-		colors, uvs, PackedInt32Array(), PackedFloat32Array(), texture.get_rid())
+		PackedColorArray([tint]), uvs, PackedInt32Array(), PackedFloat32Array(), texture.get_rid())
 
 
 static func _rig_position(kind: String, uv: Vector2, stride: float, lift: float) -> Vector2:
@@ -124,28 +111,6 @@ static func _rig_position(kind: String, uv: Vector2, stride: float, lift: float)
 			var foot := hinge * smoothstep(0.30, 0.8, uv.y)
 			return uv + Vector2(-side * (0.025 + maxf(lift * side, 0.0) * 0.13),
 				stride * side * 0.22) * foot
-		"titan":
-			# Diagonal footfalls. The feet travel farther than their articulated knees.
-			var diagonal := side * lerpf(-0.7, 1.0, smoothstep(0.12, 0.88, uv.y))
-			return uv + Vector2(-side * maxf(lift * diagonal, 0.0) * 0.12,
-				stride * diagonal * 0.21) * hinge
-		"colossus":
-			# The rear pair follows a quarter-cycle behind the front legs.
-			var front := smoothstep(0.30, 0.90, uv.y)
-			var reach := side * lerpf(lift, stride, front) * lerpf(0.12, 0.24, front)
-			var tuck := maxf(side * lerpf(-stride, lift, front), 0.0)
-			return uv + Vector2(-side * tuck * 0.13, reach) * hinge
-		"warden":
-			# The outer plates open briefly, then lock into the forward wedge.
-			var brace := smoothstep(0.15, 0.85, lift)
-			var pivot := Vector2(0.5 + side * 0.26, 0.24)
-			var plate := smoothstep(0.13, 0.36, absf(uv.x - 0.5))
-			var swing := (uv - pivot).rotated(-side * brace * 0.24)
-			return uv.lerp(pivot + swing + Vector2(0, brace * 0.025), plate)
-		"behemoth":
-			var bit := smoothstep(0.55, 1.0, uv.y)
-			var rear_drive := (1.0 - smoothstep(0.12, 0.45, uv.y)) * hinge
-			return uv + Vector2(0, bit * (stride + 0.3) * 0.10 + rear_drive * side * lift * 0.07)
 	return uv
 
 
