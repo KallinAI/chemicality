@@ -797,6 +797,14 @@ func _check_discoveries() -> void:
 	for i in ceili(float(cfg["discovery"]["calm_seconds"]) / 0.05) + 2:
 		x.step(0.05, Vector2.ZERO)
 	_check(x.wild["calmed"] and x.calm_progress() == 1.0, "standing beside it for a few seconds calms it")
+	x.yaw = 0
+	x.wild["pos"] = x.pos + x.forward()
+	for turn in 2:
+		for tick in 120:
+			x._update_wild(0.05)
+		var offset: Vector2 = x.wild["pos"] - x.pos
+		_check(offset.dot(x.forward()) < -2.5, "the bonded creature settles behind the player after turn %d" % turn)
+		x.yaw += PI
 	var dead = ScavengeSim.new(cfg, 9, "transition", 0, "Ni")
 	dead.wild["calmed"] = true
 	dead.hp = 1

@@ -16,6 +16,7 @@ const PALETTES = preload("res://data/field_pigments.json")
 
 const Level = preload("res://scripts/scavenge/level.gd")
 var level: Level
+var skin := ShaderMaterial.new()
 var rig: Node3D
 var joints: Array[MeshInstance3D] = []
 var family: String
@@ -43,26 +44,26 @@ func _init(model: Dictionary, at: Vector2, ground: Level) -> void:
 		size *= 1.16
 	rig.scale = Vector3.ONE * size * 1.19
 	add_child(rig)
-	var mat := ShaderMaterial.new()
-	mat.shader = SKIN
+	skin.shader = SKIN
 	var colors: Array = PALETTES.data.get(id, [Game.type_color(model["class"]),Color("#ded0bd"),Color("#d5b277")])
-	mat.set_shader_parameter("hide", Color(colors[0]))
-	mat.set_shader_parameter("belly", Color(colors[1]))
-	mat.set_shader_parameter("crest", Color(colors[2]))
-	mat.set_shader_parameter("marking", ["stripes","spots","rings"].find(look.get("pattern","spots")))
-	mat.set_shader_parameter("coat",preload("res://assets/art/scavenge/field/guard-hair.jpg"))
-	mat.set_shader_parameter("fur",family in ["fox","hare","ferret","ram","stag","bird","moth","tracewing","fissionhorn"])
-	mat.set_shader_parameter("abyssal",family == "voidbell")
-	mat.set_shader_parameter("phase", float(id.hash() % 103) * 0.117)
+	skin.set_shader_parameter("hide", Color(colors[0]))
+	skin.set_shader_parameter("belly", Color(colors[1]))
+	skin.set_shader_parameter("crest", Color(colors[2]))
+	skin.set_shader_parameter("marking", ["stripes","spots","rings"].find(look.get("pattern","spots")))
+	skin.set_shader_parameter("coat",preload("res://assets/art/scavenge/field/guard-hair.jpg"))
+	skin.set_shader_parameter("fur",family in ["fox","hare","ferret","ram","stag","bird","moth","tracewing","fissionhorn"])
+	skin.set_shader_parameter("abyssal",family == "voidbell")
+	skin.set_shader_parameter("phase", float(id.hash() % 103) * 0.117)
 	for piece: MeshInstance3D in rig.find_children("*","MeshInstance3D",true,false):
-		piece.material_override = mat
+		piece.material_override = skin
 		if piece.name != &"Body":
 			joints.append(piece)
 	var shadow := preload("res://scripts/scavenge/terrain.gd").ground_light(Vector2.ZERO, size * 0.52, Color(0.04,0.03,0.05,0.76), false)
 	add_child(shadow)
 
 
-func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: float, greeting: float) -> void:
+func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: float, greeting: float, calmed: bool) -> void:
+	skin.set_shader_parameter("companion", calmed)
 	var delta := at - last_pos
 	last_pos = at
 	position = level.on_floor(at)

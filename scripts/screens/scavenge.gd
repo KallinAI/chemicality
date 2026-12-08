@@ -419,7 +419,7 @@ func _sync_wild(dt: float) -> void:
 	var at: Vector2 = sim.wild["pos"]
 	var startled := clampf((startled_until - sim.time) * 2.2, 0.0, 1.0)
 	var greeting := clampf((settled_at + 0.65 - sim.time) / 0.65, 0.0, 1.0)
-	wild_actor.pose(at, sim.pos, sim.time, dt, startled, greeting)
+	wild_actor.pose(at, sim.pos, sim.time, dt, startled, greeting, sim.wild["calmed"])
 	wild_ring.position = sim.level.on_floor(at,0.015)
 	if sim.wild["calmed"]:
 		var bond := clampf((sim.time - settled_at) / 0.85, 0.0, 1.0)
