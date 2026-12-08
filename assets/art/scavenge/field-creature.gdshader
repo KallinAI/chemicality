@@ -1,11 +1,12 @@
 shader_type spatial;
 
-// The field sculpts carry their own pigment. UV.x selects matte, lens or
+// The field sculpts carry their own pigment. UV.x selects matte, alloy, lens or
 // luminous surfaces. UV.y carries local light intensity within those surfaces.
 uniform bool companion;
 uniform bool flame_tail;
 uniform bool swimming_disc;
 uniform bool fur;
+uniform bool pearl;
 uniform bool amphibian;
 uniform sampler2D surface_detail : filter_linear_mipmap, repeat_enable;
 uniform float hide_roughness = 0.8;
@@ -36,6 +37,7 @@ void fragment() {
 		if (coverage <= threshold) { discard; }
 	}
 	bool matte = UV.x < 0.3;
+	bool alloy = UV.x >= 0.30 && UV.x < 0.43;
 	bool luminous = UV.x > 0.7;
 	vec3 dyed = OUTPUT_IS_SRGB ? pow(COLOR.rgb, vec3(1.0 / 2.2)) : COLOR.rgb;
 	ALBEDO = dyed;
@@ -44,10 +46,11 @@ void fragment() {
 		ALBEDO *= 0.67 + texture(coat, uv * 1.15).r * 0.78;
 	}
 	ROUGHNESS = matte ? hide_roughness : (luminous ? 0.68 : 0.24);
-	METALLIC = matte ? hide_metallic : 0.0;
+	METALLIC = alloy ? 0.47 : (matte ? hide_metallic : 0.0);
+	if (alloy) { ROUGHNESS = 0.39; }
 	SPECULAR = matte ? 0.22 : 0.39;
 	RIM = (fur && matte) ? 0.07 : 0.0;
-	if ((amphibian && matte) || (hide_metallic > 0.0 && !luminous)) {
+	if (alloy || (amphibian && matte) || (hide_metallic > 0.0 && !luminous)) {
 		vec2 grain_uv = vec2(local.x + local.z * 0.72, local.y - local.z * 0.46);
 		float grain = texture(surface_detail, grain_uv * 1.8).r;
 		// Slate feathers carry fine scuffs. The toad has darker mottling on
@@ -56,6 +59,12 @@ void fragment() {
 		float contrast = amphibian ? 0.65 * top : 0.72;
 		ALBEDO *= 1.0 + (grain - 0.47) * contrast;
 		ROUGHNESS = clamp(ROUGHNESS + (grain - 0.45) * 0.35, 0.18, 0.94);
+	}
+	if (pearl && matte) {
+		float edge = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 2.4);
+		ALBEDO = mix(ALBEDO, vec3(0.91, 0.68, 0.85), 0.19 * edge);
+		RIM = 0.17;
+		RIM_TINT = 0.56;
 	}
 	float pulse = 0.07 * sin(TIME * (flame_tail ? 7.0 : 2.4) + local.y * 27.0);
 	float light = flame_tail ? 0.14 + 0.45 * UV.y + pulse : UV.y * (0.65 + pulse);
