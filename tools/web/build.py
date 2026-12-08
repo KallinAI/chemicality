@@ -24,7 +24,8 @@ def export_preset():
     artwork = {
         "title-creatures-v1.png", "biomes-v3.png", "props-v3.png",
         "expedition/elemental-cores-v1.png", "expedition/reactor-v1.png", "expedition/survey-ship-v1.png",
-        "expedition/brute-v2.png", "expedition/skitter-v2.png", "expedition/titan-v2.png",
+        "expedition/brute-v2.png", "expedition/skitter-v2.png",
+        "expedition/hostile-chassis-v1.png", "expedition/titan-overhead-v1.png",
         "scavenge/arc-pistol-v3.png", "scavenge/ferrite-rail-v1.webp", "scavenge/neon-cyclotron-v1.webp",
         "scavenge/cinder-scattergun-v1.webp", "scavenge/night-sky-v1.png",
         "scavenge/expedition-sky.gdshader", "scavenge/grade.gdshaderinc", "scavenge/relay-signal.gdshader",
