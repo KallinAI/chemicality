@@ -3,6 +3,7 @@ uniform vec4 hide : source_color;
 uniform vec4 belly : source_color;
 uniform vec4 crest : source_color;
 uniform sampler2D coat : filter_linear_mipmap, repeat_enable;
+uniform bool companion;
 uniform bool fur;
 uniform bool abyssal;
 uniform int marking;
@@ -16,17 +17,37 @@ void vertex() {
 }
 
 void fragment() {
+	// A bonded animal crossing the view dissolves before it clips the lens.
+	if (companion) {
+		float coverage = smoothstep(1.65, 2.8, length(VERTEX));
+		float threshold = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
+		if (coverage <= threshold) { discard; }
+	}
 	int pigment = int(floor(UV.x * 16.0));
 	vec3 color = hide.rgb;
 	vec3 ink = mix(hide.rgb*0.39,vec3(0.045,0.065,0.09),0.18);
-	float wave = local.z * 35.0 + sin(local.y * 16.0 + phase + abs(local.x) * 8.0) * 1.5;
-	float stripe = smoothstep(0.35, 0.75, cos(wave));
-	if (marking == 1) {
-		stripe *= smoothstep(0.30, 0.68, cos(local.y * 39.0 + local.x * 10.0));
+	// Keep markings broad enough to read across the room. Fade their contrast
+	// once a pixel spans much of a marking to avoid shimmer in motion.
+	vec2 flank = vec2(local.z, local.y + 0.45 * abs(local.x));
+	float wave = flank.x * 24.0 + 1.4 * sin(flank.y * 11.0 + phase);
+	float mask = 0.0;
+	if (marking == 0) {
+		mask = smoothstep(0.25, 0.85, cos(wave));
+	} else if (marking == 1 || marking == 2) {
+		vec2 grid = flank * vec2(6.0, 7.5);
+		grid.x += 0.32 * sin(grid.y * 3.14 + phase);
+		float radius = length(fract(grid + vec2(phase, 0.0)) - 0.5);
+		mask = 1.0 - smoothstep(0.22, 0.33, radius);
+		if (marking == 2) {
+			mask *= smoothstep(0.09, 0.19, radius);
+		}
 	}
-	if (pigment == 0) { float mantle = smoothstep(-0.29,0.52,surface.y);
-		color = mix(hide.rgb, ink, stripe*mantle*0.40);
-		color = mix(color,belly.rgb,(1.0-smoothstep(-0.86,-0.02,surface.y))*0.38); }
+	mask *= 1.0 - smoothstep(0.45, 2.8, fwidth(wave));
+	if (pigment == 0) {
+		float mantle = smoothstep(-0.7, 0.45, surface.y);
+		color = mix(belly.rgb, hide.rgb, 0.45 + 0.55 * mantle);
+		color = mix(color, ink, mask * mantle * 0.66);
+	}
 	if (pigment == 1) { color = belly.rgb; }
 	if (pigment == 2 || pigment == 6) { color = crest.rgb; }
 	if (pigment == 3) { color = mix(hide.rgb * 0.31, vec3(0.055,0.072,0.085),0.55); }
@@ -36,7 +57,7 @@ void fragment() {
 	vec2 uv = vec2(local.z + abs(local.x)*0.63,local.y - abs(local.x)*0.35);
 	if (fur && pigment < 4) {
 		float guard = texture(coat,uv*1.42+vec2(phase*0.11,0.17)).r;
-		color *= 0.57 + guard * 0.96;
+		color *= 0.82 + guard * 0.42;
 	}
 	// Thin mantle tissue picks up cool light at glancing angles. Radial canals continue
 	// across the separately modeled lips, keeping the stacked bells visibly connected.
@@ -52,8 +73,13 @@ void fragment() {
 		color = mix(color,mix(belly.rgb,vec3(0.41,0.77,0.85),0.55),canal*0.27+fringe*0.32);
 		scatter = canal*0.09 + fringe*0.19;
 	}
-	ALBEDO = color;
-	ROUGHNESS = pigment == 4 ? 0.19 : (abyssal ? 0.37 : 0.62);
+	// Paint a soft underside on the coat so the jaw, belly and limbs keep
+	// their volume under the canyon's broad ambient fill.
+	float sky = smoothstep(-0.9, 0.8, surface.y);
+	ALBEDO = color * mix(vec3(0.57, 0.59, 0.64), vec3(0.90), sky);
+	ROUGHNESS = pigment == 4 ? 0.14 : (abyssal ? 0.37 : (fur ? 0.88 : 0.51));
+	RIM = fur ? 0.10 : 0.06;
+	RIM_TINT = 0.72;
 	SPECULAR = pigment == 4 ? 0.66 : 0.31;
-	EMISSION = color * ((pigment == 6 ? 0.32 : 0.055) + scatter);
+	EMISSION = color * ((pigment == 6 ? 0.32 : 0.015) + scatter);
 }
