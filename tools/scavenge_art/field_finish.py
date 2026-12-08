@@ -46,3 +46,16 @@ def shade_recesses(model):
     for p, _, colors, _ in sections:
         colors[:, :3] *= factor[offset:offset+len(p), None] ** 1.65
         offset += len(p)
+
+
+def save_field_sculpt(model, name, *, joint_parents=None, signal=.84):
+    """Encode the field shader finishes and bake the assembled rest-pose shadows."""
+    finish_u = {"matte": .125, "alloy": .36, "lens": .50, "signal": .875}
+    for finishes in model.parts.values():
+        for finish, pieces in finishes.items():
+            for _, _, _, uv, _ in pieces:
+                uv[:, 0] = finish_u[finish]
+                if finish == "signal":
+                    uv[:, 1] = np.maximum(uv[:, 1], signal)
+    shade_recesses(model)
+    model.save("wild-" + name, joint_parents=joint_parents)

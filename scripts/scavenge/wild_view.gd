@@ -10,15 +10,25 @@ const SCULPTS := {
 	"K": "kettlehorn", "Ca": "chalkshell", "Fe": "lodestone", "B": "prismite",
 	"Ge": "echohare", "Si": "glassweaver", "Cs": "sunbelly", "Cl": "mireling",
 	"I": "sporefin", "Xe": "starwhale",
+	"Sr": "rosemane", "Ba": "bellroot", "Cu": "coppercoil", "Nt": "needletail",
+	"Fu": "buckyorb", "Pu": "fissioncub", "Gr": "sootling", "Dm": "crownfang",
+	"Kr": "miragefox", "Th": "embercap", "U": "glowmoss", "F": "vipersprig",
+	"Au": "auricrow", "Po": "witherwing", "Br": "bogpuffer", "Sb": "hexcap",
+	"Ar": "dreamdrift", "H": "puffjack", "Be": "flashquill", "Al": "foilback",
+}
+const HIDE_ROUGHNESS := {
+	"Li": 0.90, "Na": 0.57, "Ne": 0.48, "Ti": 0.49, "Fe": 0.53, "Xe": 0.56,
+	"Cs": 0.59, "I": 0.57, "Si": 0.32, "B": 0.46, "H": 0.42, "Ar": 0.41,
+	"Cu": 0.70, "Br": 0.64, "U": 0.61, "F": 0.57, "Fu": 0.54, "Au": 0.55,
 }
 const ANATOMY := {"bird": "bird", "jelly": "jelly", "beetle": "beetle", "serpent": "serpent",
 	"crystal": "crystal", "orb": "orb", "crawler": "stag", "blob": "slug"}
 const SHAPES := {
 	"voidbell": ["Og"], "phaseorb": ["Cn"], "etchweaver": ["Ts"], "flashquake": ["Fr"], "tracewing": ["Tc"],
-	"fox": ["Kr","Ir","Pd","Gr","Pu","Dm"], "hare": ["Rb"], "ram": ["Sm","Ta","Np"],
-	"stag": ["Sr","Dy","Nb"], "ferret": ["Cu","O","Nt"], "turtle": ["Hf","Pb","Hs"],
-	"pangolin": ["Zr","Fm","Mc"], "crab": ["Sc","Ds"], "toad": ["Br","Ba","U"],
-	"cap": ["Sb","Th","Pm","Bk","Md"], "ray": ["He"], "moth": ["Po","Ga"],
+	"fox": ["Ir","Pd"], "hare": ["Rb"], "ram": ["Sm","Ta","Np"],
+	"stag": ["Dy","Nb"], "ferret": ["O"], "turtle": ["Hf","Pb","Hs"],
+	"pangolin": ["Zr","Fm","Mc"], "crab": ["Sc","Ds"],
+	"cap": ["Pm","Bk","Md"], "ray": ["He"], "moth": ["Ga"],
 }
 const PALETTES = preload("res://data/field_pigments.json")
 
@@ -26,6 +36,7 @@ const Level = preload("res://scripts/scavenge/level.gd")
 var level: Level
 var skin := ShaderMaterial.new()
 var rig: Node3D
+var rest_scale := 1.0
 var joints: Array[MeshInstance3D] = []
 var family: String
 var last_pos: Vector2
@@ -51,17 +62,19 @@ func _init(model: Dictionary, at: Vector2, ground: Level) -> void:
 	var size := clampf(float(look.get("size", 1.0)), 0.78, 1.32)
 	if String(model["rarity"]) == "legendary":
 		size *= 1.16
-	rig.scale = Vector3.ONE * size * 1.19
+	rest_scale = size * 1.19
+	rig.scale = Vector3.ONE * rest_scale
 	add_child(rig)
 	if SCULPTS.has(id):
 		skin.shader = SCULPT_SKIN
 		skin.set_shader_parameter("flame_tail", id == "Li")
 		skin.set_shader_parameter("swimming_disc", id == "Ne")
-		skin.set_shader_parameter("fur", id in ["Li", "Cf", "Mg", "Ge", "K"])
-		skin.set_shader_parameter("amphibian", id in ["Na", "Cs", "Cl", "I"])
+		skin.set_shader_parameter("pearl", id in ["H", "Ar"])
+		skin.set_shader_parameter("fur", id in ["Li", "Cf", "Mg", "Ge", "K", "Sr", "Cu", "Nt", "Pu", "Gr", "Dm", "Kr", "Po"])
+		skin.set_shader_parameter("amphibian", id in ["Na", "Cs", "Cl", "I", "U", "Br", "F"])
 		skin.set_shader_parameter("surface_detail", preload("res://assets/art/scavenge/armor-wear-v1.png"))
-		skin.set_shader_parameter("hide_roughness", {"Li": 0.90, "Na": 0.57, "Ne": 0.48, "Ti": 0.49, "Fe": 0.53, "Xe": 0.56, "Cs": 0.59, "I": 0.57, "Si": 0.32, "B": 0.46}.get(id, 0.80))
-		skin.set_shader_parameter("hide_metallic", 0.36 if id in ["Ti", "Fe"] else 0.0)
+		skin.set_shader_parameter("hide_roughness", HIDE_ROUGHNESS.get(id, 0.80))
+		skin.set_shader_parameter("hide_metallic", 0.36 if id in ["Ti", "Fe", "Fu"] else 0.0)
 	else:
 		skin.shader = SKIN
 		var colors: Array = PALETTES.data.get(id, [Game.type_color(model["class"]),Color("#ded0bd"),Color("#d5b277")])
@@ -99,16 +112,20 @@ func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: floa
 			facing = rotate_toward(facing, angle, dt * (4.6 if moving else 1.9))
 	basis = level.floor_basis(at) * Basis(Vector3.UP,facing)
 	first = false
-	var flight := family in ["moth","bird","ray","starwhale","jelly","orb","voidbell","phaseorb","tracewing","glimmermoth","lanternray","anvilwing"]
+	var flight := family in ["moth","bird","ray","starwhale","jelly","orb","voidbell","phaseorb","tracewing","glimmermoth","lanternray","anvilwing",
+		"auricrow","witherwing","bogpuffer","dreamdrift","puffjack"]
 	rig.position.y = (0.16 + sin(time*2.4)*0.048 if flight else 0.0) + gait*absf(sin(stride))*0.042 + sin(PI*greeting)*0.13
 	rig.rotation.x = startled * -0.085
+	if family in ["dreamdrift", "puffjack"]:
+		var pulse := sin(time * 2.4) * 0.039
+		rig.scale = Vector3(1.0 + pulse, 1.0 - pulse, 1.0 + pulse) * rest_scale
 	for joint in joints:
 		var label := String(joint.name)
 		if label.begins_with("Leg"):
 			var odd := (label.right(1).to_int() % 2 == 1) != label.begins_with("LegL")
 			joint.rotation.x = sin(stride + (PI if odd else 0.0)) * gait * 0.48
 		elif label.begins_with("Wing"):
-			var beat := sin(time*(6.9 if family in ["moth","glimmermoth"] else 3.7) + gait) * (0.22 + startled*0.19)
+			var beat := sin(time*(6.9 if family in ["moth","glimmermoth","witherwing"] else 3.7) + gait) * (0.22 + startled*0.19)
 			joint.rotation.z = (beat + 0.08) * (-1.0 if label.ends_with("L") else 1.0)
 		elif label.begins_with("Tendril"):
 			joint.rotation.z = sin(time*2.9 + label.to_int()*0.88) * 0.15
@@ -119,6 +136,8 @@ func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: floa
 			joint.rotation.x = sin(time * 2.1) * 0.05 - startled * 0.22
 		elif label.begins_with("Flipper"):
 			joint.rotation.z = sin(time * 1.85 + gait) * 0.17 * (-1.0 if label.ends_with("L") else 1.0)
+		elif label == "Cap":
+			joint.rotation.z = sin(time * 2.4 + gait) * (0.035 + gait * 0.06)
 		elif label == "Lure":
 			joint.rotation.z = sin(time * 2.2) * 0.09
 		elif label == "Tail" and family == "starwhale":
