@@ -2,6 +2,7 @@ extends RefCounted
 ## Canyon surfaces and dressing. The generated cells still define where the survivor can walk.
 
 const Level = preload("res://scripts/scavenge/level.gd")
+const FieldPreparation = preload("res://scripts/scavenge/field_preparation.gd")
 const Visuals = preload("res://scripts/visuals.gd")
 const Banks = preload("res://scripts/scavenge/banks.gd")
 const CliffFace = preload("res://scripts/scavenge/cliff_face.gd")
@@ -62,22 +63,35 @@ static func fog(tid: String) -> Color:
 	return HABITAT_FOG[maxi(0, Visuals.ORDER.find(tid))]
 
 
-static func build(level: Level, tid: String, seed: int) -> Node3D:
-	var scene := Node3D.new()
+static func populate(scene: Node3D, level: Level, tid: String, seed: int, prep: FieldPreparation) -> void:
 	var slot := maxi(0, Visuals.ORDER.find(tid))
 	var accent := Game.type_color(tid) if not tid.is_empty() else Color("#8dbbd1")
 	var wreck_at := level.lander_at
 	var exit_at := level.center_of(level.exit)
-	var canyon := _canyon_mesh(level, slot, accent, wreck_at, exit_at)
+	var canyon := await _canyon_mesh(level, slot, accent, wreck_at, exit_at, prep)
+	if canyon == null:
+		return
 	canyon.name = "Canyon"
 	scene.add_child(canyon)
 	var outcrops := Node3D.new()
 	outcrops.name = "Outcrops"
 	scene.add_child(outcrops)
 	var rock := _canyon_material(slot, accent, wreck_at, exit_at)
+	if not await prep.checkpoint():
+		return
 	_outcrops(outcrops,level,slot,seed,rock)
-	Banks.populate(scene, level, slot, seed)
-	scene.add_child(Escarpment.build(level, seed, rock, tid))
+	if not await prep.checkpoint():
+		return
+	await Banks.populate(scene, level, slot, seed, prep)
+	if prep.cancelled:
+		return
+	prep.refresh_view()
+	var ridges := Node3D.new()
+	ridges.name = "Escarpments"
+	scene.add_child(ridges)
+	await Escarpment.populate(ridges, level, seed, rock, tid, prep)
+	if prep.cancelled:
+		return
 
 	var wreck := instrument(LANDER)
 	wreck.name = "GroundedLander"
@@ -87,10 +101,9 @@ static func build(level: Level, tid: String, seed: int) -> Node3D:
 	scene.add_child(ground_light(wreck_at,1.85,Color(0.05,0.035,0.05,0.90),false,level))
 	scene.add_child(wreck)
 	scene.add_child(ground_light(wreck_at, 1.45, Color(1.0, 0.52, 0.21, 0.45), false,level))
-	return scene
 
 
-static func _canyon_mesh(level: Level, slot: int, accent: Color, wreck_at: Vector2, exit_at: Vector2) -> MeshInstance3D:
+static func _canyon_mesh(level: Level, slot: int, accent: Color, wreck_at: Vector2, exit_at: Vector2, prep: FieldPreparation) -> MeshInstance3D:
 	var ground := SurfaceTool.new()
 	var walls := SurfaceTool.new()
 	ground.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -99,13 +112,20 @@ static func _canyon_mesh(level: Level, slot: int, accent: Color, wreck_at: Vecto
 	var stride := level.size + 1
 	var floor_vertices := PackedVector3Array()
 	var floor_shades := PackedColorArray()
+	prep.progress.emit("Surveying the canyon floor…")
 	for y in stride:
+		if not await prep.checkpoint():
+			return null
 		for x in stride:
 			var corner := Vector2i(x, y)
 			floor_vertices.append(level.on_floor(Vector2(corner) * level.cell_size))
 			floor_shades.append(_floor_color(level, corner))
 	for y in level.size:
+		prep.progress.emit("Mapping canyon walls  %d / %d" % [y + 1, level.size])
 		for x in level.size:
+			if x % 4 == 0:
+				if not await prep.checkpoint():
+					return null
 			var cell := Vector2i(x, y)
 			var corners := [cell, cell + Vector2i.RIGHT, cell + Vector2i.ONE, cell + Vector2i.DOWN]
 			var floor_points: Array[Vector3] = []
@@ -138,8 +158,19 @@ static func _canyon_mesh(level: Level, slot: int, accent: Color, wreck_at: Vecto
 					_rock_face(walls,[center,boundary[j],boundary[(j+1)%boundary.size()]],0.96)
 
 	ground.set_material(_canyon_material(slot, accent, wreck_at, exit_at, true))
+	if not await prep.checkpoint():
+		return null
+	var faces: PackedVector3Array = ground.commit_to_arrays()[Mesh.ARRAY_VERTEX]
+	faces.append_array(walls.commit_to_arrays()[Mesh.ARRAY_VERTEX])
+	prep.add_terrain_faces(faces)
+	if not await prep.checkpoint():
+		return null
 	walls.generate_normals()
+	if not await prep.checkpoint():
+		return null
 	walls.index()
+	if not await prep.checkpoint():
+		return null
 	ground.index()
 	var cliff_material := _canyon_material(slot, accent, wreck_at, exit_at)
 	cliff_material.set_shader_parameter("surveyed_banks", true)

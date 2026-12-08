@@ -10,6 +10,19 @@
   <link rel="canonical" href="https://vanillak.games/chemicality/">
   <style>
     :root{color-scheme:dark;font-family:Arial,Helvetica,sans-serif;color:#eef0dc;background:#0c191f}*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden}#canvas{display:block;width:100%;height:100%;outline:none;touch-action:none}#loading{position:fixed;inset:0;overflow:auto;display:flex;align-items:center;justify-content:center;padding:30px;background:linear-gradient(#07151dc9,#07151dee),url('/assets/chemicality-world.png') center/cover}#panel{width:min(650px,100%);text-align:center;padding:32px 24px}.label{font-size:.875rem;letter-spacing:.18em;color:#a5dec2}h1{font-size:clamp(2.1rem,8vw,5.2rem);font-family:Impact,'Arial Narrow',Arial,sans-serif;margin:12px 0 20px;letter-spacing:.04em}.game-tagline{font-size:.9375rem;color:#becfc5;line-height:1.6;margin:-8px 0 24px}#message{line-height:1.6;font-size:1rem}progress{display:block;width:100%;height:7px;margin:24px 0;accent-color:#a5dec2}#detail{font-size:.875rem;color:#acbfb9;line-height:1.7}#links{margin-top:28px;display:flex;justify-content:center;gap:24px}a,button{font:inherit;color:#a5dec2;background:transparent;border:0;text-underline-offset:4px;cursor:pointer}button{text-decoration:underline}a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #ecdf83;outline-offset:4px}details{margin-top:26px;color:#becfc5;font-size:.875rem;line-height:1.8}summary{cursor:pointer}details p{text-align:left}#retry{display:none}noscript{position:fixed;inset:0;padding:3rem;background:#0c191f;font-size:1.25rem}#error{color:#f6c4a0;white-space:pre-wrap;overflow-wrap:anywhere}
+    .scavenge-loading {
+      position: fixed; inset: auto 0 0; height: 3px; overflow: hidden;
+      background: #172630; pointer-events: none;
+    }
+    .scavenge-loading::after {
+      content: ""; display: block; height: 100%; width: 28%; background: #8ff5ff;
+      animation: field-scan 1.4s ease-in-out infinite alternate;
+      will-change: transform;
+    }
+    @keyframes field-scan { from { transform: translateX(0); } to { transform: translateX(257%); } }
+    @media (prefers-reduced-motion: reduce) {
+      .scavenge-loading::after { animation: none; width: 100%; }
+    }
   </style>
   $GODOT_HEAD_INCLUDE
 </head>

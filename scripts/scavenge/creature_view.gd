@@ -61,7 +61,7 @@ func flash_shield(hit: Vector3, time: float) -> void:
 		part.material_overlay = shield_material
 
 
-func _clear_shield() -> void:
+func clear_shield() -> void:
 	for part: MeshInstance3D in shield_parts:
 		part.material_overlay = null
 	shield_until = -1.0
@@ -79,7 +79,7 @@ func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length:
 	last_time = time
 	if shield_until >= 0.0:
 		if time >= shield_until:
-			_clear_shield()
+			clear_shield()
 		else:
 			shield_material.set_shader_parameter("phase", 1.0 - (shield_until-time) / SHIELD_FLASH)
 			var origin := level.on_floor(enemy["pos"]) if level != null else global_position
@@ -135,7 +135,7 @@ func begin_fall(hit_position: Vector2, observer: Vector3, id: int) -> void:
 	var across := away.normalized().dot(rig.global_basis.x.normalized())
 	fall_side = -signf(across) if absf(across) > 0.15 else (-1.0 if id % 2 == 0 else 1.0)
 	if shield_until >= 0.0:
-		_clear_shield()
+		clear_shield()
 
 
 func fall(progress: float) -> void:

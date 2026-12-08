@@ -631,7 +631,7 @@ func _scavenge_run() -> void:
 	check(run.region != old_region and run.sim.weapon == issued and board.wheel.elapsed >= elapsed,
 		"browsing to another province keeps the draw and its progress")
 	Game.save["cleared"] = cleared
-	await frames(85)
+	await _wait_for_deployment(board)
 	check(not board.deploy.disabled and board.chosen == run.sim.weapon and not board.wheel.is_processing(),
 		"the wheel settles on the equipped weapon and stops animating")
 	await click(board.deploy.global_position + board.deploy.size / 2.0)
@@ -686,9 +686,19 @@ func _scavenge_run() -> void:
 
 
 func _scavenge_rescue() -> void:
+	# Changing region after the draw has settled can leave only the field to load.
+	main.goto("scavenge", {"region": "nw", "seed": 99, "armory_elapsed": 10.0})
+	var brief = main.current.overlay
+	check(main.current.world == null and brief.deploy.disabled and brief.field_status.visible,
+		"the armory is interactive before the field is built, even with a weapon already issued")
+	await click(brief.deploy.global_position + brief.deploy.size / 2.0)
+	check(not main.current.started and main.current.sim.time == 0.0, "field preparation holds deployment and the run clock")
+	await click(Vector2(118, 313))
+	check(_screen() == "hub", "Back cancels a field while it is being prepared")
+
 	main.goto("scavenge", {"region": "nw", "seed": 99, "wild": "Ti"})
-	await frames(85)
 	var board = main.current.overlay
+	await _wait_for_deployment(board)
 	await click(board.deploy.global_position + board.deploy.size / 2.0)
 	var run = main.current
 	var sim = run.sim
@@ -777,6 +787,13 @@ func check(cond: bool, what: String) -> void:
 
 func frames(n: int) -> void:
 	for i in n:
+		await get_tree().process_frame
+
+
+func _wait_for_deployment(board: Control) -> void:
+	for i in 400:
+		if not board.deploy.disabled:
+			return
 		await get_tree().process_frame
 
 
