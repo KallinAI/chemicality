@@ -15,12 +15,16 @@ From the repository root:
 npm ci --prefix web
 python3 tools/web/build.py
 npm test --prefix web
-python3 tools/web/deploy.py --token-file /absolute/path/to/private-cloudflare-token
+python3 tools/web/deploy.py
 ```
 
-Keep the token file outside the repository. The deploy helper reads it into the
-Wrangler process environment. It never writes the credential into site files,
-configuration, or Git. Token permissions:
+The deploy helper reads the token from `~/.config/vanillak/cloudflare-deploy-token`
+and passes it to Wrangler through its process environment. With `XDG_CONFIG_HOME`
+set, it uses the `vanillak` directory under that location. Store the file with
+mode `0600` inside a `0700` directory. Use `--token-file /path/to/private-token`
+to select a different credential for one deployment.
+
+The deployment token needs the following permissions.
 
 - Account Settings: Read
 - Workers Scripts: Edit
