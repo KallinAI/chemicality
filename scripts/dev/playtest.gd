@@ -599,6 +599,7 @@ func _reactor_and_core_recovery() -> void:
 	await frames(55)
 	check(docked == ["transition"] and Game.has_core("transition"), "the ship lights the new socket once the transfer arrives")
 	await shot("ship_core_docked")
+	await _ridge_trip()
 	main.goto("stage", {"stage": warden, "seed": 905})
 	await frames(2)
 	main.current.battle.finish(true)
@@ -607,6 +608,47 @@ func _reactor_and_core_recovery() -> void:
 	Game.save = before
 	main.goto("hub")
 	await frames(2)
+
+
+func _ridge_trip() -> void:
+	var hub = main.current
+	check(hub.camp.visible and hub.camp.first_turn and hub.stage_buttons["beacon"].visible == false,
+		"the first core opens the camp vista after docking")
+	hub.camp._process(4.8)
+	check(Game.save.get("camp_seen") == 1, "the dish has time to turn and receive the answering flashes")
+	await click(hub.camp_button.global_position + hub.camp_button.size / 2.0)
+	check(not hub.camp.visible and hub.stage_buttons["nw2"].visible, "the campaign map is immediately accessible from camp")
+	await click(hub.camp_button.global_position + hub.camp_button.size / 2.0)
+	await click(hub.scavenge_button.global_position + hub.scavenge_button.size / 2.0)
+	var run = main.current
+	var board = run.overlay
+	await _wait_for_deployment(board)
+	await click(board.deploy.global_position + board.deploy.size / 2.0)
+	var sim = run.sim
+	check(run.region == "nw" and run.ridge.person != null and run.ridge.pod != null, "setting out from camp reaches the waiting surveyor")
+	var pod: Vector2 = sim.level.ridge_pod
+	var downhill: Vector2 = pod.direction_to(sim.start_pos())
+	sim.enemies.clear()
+	sim.pos = pod + downhill * 4.2
+	sim.yaw = sim.pos.angle_to_point(pod)
+	sim.pitch = 0.18
+	for frame in 20:
+		run._process(0.04)
+	check(sim.rescue == sim.Rescue.WAVE and run.ridge.wave_arm.rotation.z > 1.0, "the surveyor lowers the lamp and waves from the roof")
+	await shot("ridge_greeting")
+	sim.pos = pod + downhill * 2.4
+	for frame in 40:
+		run._process(0.04)
+	check(sim.rescue == sim.Rescue.FOLLOW, "stepping closer starts the escort")
+	sim.pos = sim.exit_pos() + Vector2(1.2, 0)
+	for frame in 1000:
+		sim._update_survivor(0.04)
+	sim.extract_progress = float(sim.cfg["extract_seconds"]) - 0.01
+	run._process(0.04)
+	await click(Vector2(408, 252))
+	check(_screen() == "hub" and main.current.camp.visible and main.current.camp.settled,
+		"returning from the joint extraction opens camp with the recovered parachute")
+	await shot("ridge_shelter")
 
 
 ## A scavenge run from the command center: set out, walk, fire, pause, turn back, bank the share.
@@ -677,6 +719,21 @@ func _scavenge_run() -> void:
 	check(sim.time == held, "the run holds still while paused")
 	await click(Vector2(408, 252)) # RESUME
 	check(run.overlay == null and sim.weapon == issued, "resuming keeps the issued weapon")
+	sim.pos = sim.relays[0]
+	await frames(2)
+	check(sim.weapon_rank == 1 and run.objective.text.contains("Relay II") and run.relay_rings.size() == 2 and run.relay_trail.size() > 1,
+		"crossing the first field pad reveals the timed route in the HUD")
+	var link_before: float = sim.relay_left
+	await key(KEY_ESCAPE)
+	await frames(5)
+	check(sim.relay_left == link_before, "pausing holds the relay clock")
+	await click(Vector2(408, 252))
+	sim.pos = sim.relays[1]
+	await frames(2)
+	sim.shot_cooldown = 0.0
+	await click(Vector2(320, 180))
+	check(sim.weapon_rank == 2 and run.shot_rank == 2, "finishing the route fires the final ammunition style through the normal controls")
+	sim.cells = 9
 	await key(KEY_ESCAPE)
 	await click(Vector2(232, 253)) # Turn back
 	check(sim.state == "abandoned" and Game.cells() == cells_before + floori(9 * float(Game.scavenge["death_keep"])), "turning back banks a share of the cells")

@@ -54,7 +54,7 @@ func _ready() -> void:
 	plate.add_child(UI.place(gun_name, 11, 27, 171, 24))
 	details = UI.wrap_label("", 141, 8, UI.DIM)
 	plate.add_child(UI.place(details, 11, 56, 141, 43))
-	add_child(UI.place(UI.wrap_label("Gather reactor cells. Defend the beacon to keep them all. Turn back or fall and you keep a quarter.", 265, 8, UI.TEXT), 298, 192, 265, 30))
+	add_child(UI.place(UI.wrap_label("Defend the beacon to keep all cells. Fall or turn back to keep a quarter. Two optional gold relays upgrade your rounds. Cross I, then race to II.", 265, 8, UI.TEXT), 298, 188, 265, 39))
 	if not rule.is_empty():
 		add_child(UI.place(UI.wrap_label("%s  ·  %s" % [rule["name"], rule["tip"]], 265, 7, UI.WARN), 298, 229, 265, 30))
 	UI.rule(self, 77, 268, 486, UI.BORDER)

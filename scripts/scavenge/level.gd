@@ -14,6 +14,8 @@ const LANDER_BOUND := 2.4
 var lander_at := Vector2.INF
 var lander_bow := Vector2.RIGHT
 var lander_cells := {}
+var ridge_pod := Vector2.INF
+const POD_RADIUS := 0.94
 const NEIGHBORS := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
 var hull_edges: Dictionary[int, int] = {}
 var grid := PackedByteArray()
@@ -174,6 +176,8 @@ func cell_at(p: Vector2) -> Vector2i:
 
 ## The four corners of the movement footprint must stay on open cells.
 func footprint_open(p: Vector2, radius: float) -> bool:
+	if p.distance_squared_to(ridge_pod) < (POD_RADIUS + radius) ** 2:
+		return false
 	var extent := Vector2.ONE * radius
 	var first := cell_at(p - extent)
 	var last := cell_at(p + extent)
@@ -191,6 +195,9 @@ func sweep_bounds_open(a: Vector2, b: Vector2, radius: float) -> bool:
 	var padding := Vector2.ONE * (radius + 0.0001)
 	var low := a.min(b) - padding
 	var high := a.max(b) + padding
+	if ridge_pod.x + POD_RADIUS >= low.x and ridge_pod.x - POD_RADIUS <= high.x \
+			and ridge_pod.y + POD_RADIUS >= low.y and ridge_pod.y - POD_RADIUS <= high.y:
+		return false
 	if low.x <= lander_at.x + LANDER_BOUND and high.x >= lander_at.x - LANDER_BOUND \
 			and low.y <= lander_at.y + LANDER_BOUND and high.y >= lander_at.y - LANDER_BOUND:
 		return false
@@ -208,6 +215,101 @@ func sweep_bounds_open(a: Vector2, b: Vector2, radius: float) -> bool:
 
 func center_of(c: Vector2i) -> Vector2:
 	return (Vector2(c) + Vector2(0.5, 0.5)) * cell_size
+
+
+## Cut a short uphill spur off the approach. Keep an open view in both directions
+## between the two lamps, including from the ordinary trail out of the landing site.
+func place_ridge(heading: Vector2) -> void:
+	var spawn := center_of(start)
+	var to_exit := distances(exit)
+	var trail := PackedVector2Array([spawn])
+	var step := start
+	while step != exit:
+		var next := cell_at(downhill(step, to_exit))
+		if next == step:
+			break
+		trail.append(center_of(next))
+		step = next
+	var fork := trail[mini(2, trail.size() - 1)]
+	var occupied := {exit: true}
+	for room in rooms:
+		occupied[room.get_center()] = true
+	for pack in packs:
+		for cell in pack["cells"]:
+			occupied[cell] = true
+	for pickup in pickups:
+		occupied[pickup["cell"]] = true
+	var candidates: Array[Dictionary] = []
+	for dy in range(-9, 10):
+		for dx in range(-9, 10):
+			var cell := start + Vector2i(dx, dy)
+			if not Rect2i(2, 2, size - 4, size - 4).has_point(cell) or occupied.has(cell):
+				continue
+			var site := center_of(cell)
+			var distance := spawn.distance_to(site)
+			if distance < 12.0 or distance > 18.0 or site.distance_to(lander_at) < 9.0:
+				continue
+			var clearance := INF
+			for point in trail:
+				clearance = minf(clearance, point.distance_to(site))
+			var room_gap := INF
+			for room in rooms:
+				room_gap = minf(room_gap, center_of(room.get_center()).distance_to(site))
+			var alignment := spawn.direction_to(site).dot(heading)
+			var score := minf(clearance, 11.0) + minf(room_gap, 9.0) + 6.0 * alignment
+			score -= absf(distance - 15.0) + 3.0 * int(is_open(cell))
+			candidates.append({"at": site, "score": score})
+	if candidates.is_empty():
+		return
+	candidates.sort_custom(func(a, b): return a.score > b.score)
+	var original := grid.duplicate()
+	var longest := -1
+	var chosen: Vector2 = candidates[0].at
+	# Carving the sightline can also open a shortcut. Check the finished map,
+	# including each side from which someone could approach the capsule.
+	var tested: Array[Vector2] = []
+	for candidate in candidates:
+		var site: Vector2 = candidate.at
+		if tested.any(func(other: Vector2): return other.distance_squared_to(site) < 12.0):
+			continue
+		tested.append(site)
+		grid = original.duplicate()
+		_cut_ridge(site, fork, spawn)
+		var walk_out := distances(start)
+		var walk_back := distances(exit)
+		var extra := size * size
+		var center := cell_at(ridge_pod)
+		for y in range(-1, 2):
+			for x in range(-1, 2):
+				var index := _index(center + Vector2i(x, y))
+				if walk_out[index] >= 0 and walk_back[index] >= 0:
+					extra = mini(extra, walk_out[index] + walk_back[index] - walk_out[_index(exit)])
+		if extra >= 4 and extra < size * size:
+			return
+		if extra > longest and extra < size * size:
+			chosen = ridge_pod
+			longest = extra
+		if tested.size() >= 16:
+			break
+	grid = original
+	_cut_ridge(chosen, fork, spawn)
+
+
+func _cut_ridge(site: Vector2, fork: Vector2, spawn: Vector2) -> void:
+	ridge_pod = site
+	var center := cell_at(site)
+	for y in range(-1, 2):
+		for x in range(-1, 2):
+			_carve(center + Vector2i(x, y))
+	for origin in [fork, spawn, lander_at]:
+		var count := ceili(ridge_pod.distance_to(origin) / (cell_size * 0.4))
+		for i in count:
+			var at: Vector2 = origin.lerp(ridge_pod, float(i) / count)
+			for corner in [Vector2(-0.45, -0.45), Vector2(0.45, -0.45), Vector2(-0.45, 0.45), Vector2(0.45, 0.45)]:
+				_carve(cell_at(at + corner))
+	var rise := ridge_pod - lander_at
+	grade_axis = Vector2(signf(rise.x), 0.0) if absf(rise.x) > absf(rise.y) else Vector2(0.0, signf(rise.y))
+	grade_offset = 4 - floori(lander_at.dot(grade_axis) / cell_size)
 
 
 ## The hull and swept wings occupy the same patch in pathfinding, movement and rendering.
@@ -371,6 +473,8 @@ func distances(from: Vector2i) -> PackedInt32Array:
 	# Keep the flood in flat cell indices. It runs while walking, whenever the
 	# player's cell changes and a pursuing creature needs a way around cover.
 	var unvisited := grid.duplicate()
+	if ridge_pod.is_finite():
+		unvisited[_index(cell_at(ridge_pod))] = 0
 	for cell: Vector2i in lander_cells:
 		if is_open(cell):
 			unvisited[_index(cell)] = 0

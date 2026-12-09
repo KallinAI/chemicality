@@ -10,6 +10,7 @@ const Sim = preload("res://scripts/scavenge/sim.gd")
 const Sfx = preload("res://scripts/scavenge/sfx.gd")
 const WildView = preload("res://scripts/scavenge/wild_view.gd")
 const Terrain = preload("res://scripts/scavenge/terrain.gd")
+const RidgeView = preload("res://scripts/scavenge/ridge_view.gd")
 const CreatureView = preload("res://scripts/scavenge/creature_view.gd")
 const SpitView = preload("res://scripts/scavenge/spit_view.gd")
 const CompanionReveal = preload("res://scripts/screens/companion_reveal.gd")
@@ -49,7 +50,8 @@ var shot_color: Color
 var aim_zoom := 0.0
 var scope_shade: Array[PackedVector2Array] = []
 var rotor_phase := 0.0
-var round_view: RoundsView
+var round_views: Array[RoundsView] = []
+var relay_rings: Array[MeshInstance3D] = []
 var sfx
 var region := ""
 var region_col := Color.WHITE
@@ -73,6 +75,8 @@ var effects_layer: Control
 var minimap: Control
 var minimap_tiles: Control
 var minimap_cell := Vector2i(-1, -1)
+var relay_field := PackedInt32Array()
+var relay_trail := PackedVector2Array()
 var gun: Control
 var overlay: Control
 var toast: Label
@@ -110,6 +114,7 @@ var arc_until := 0.0
 var flash := 0.0
 var recoil := 0.0
 var shot_at := Vector3.ZERO
+var shot_rank := 0
 var marker := 0.0
 var marker_kill := false
 var marker_crit := false
@@ -117,6 +122,7 @@ var marker_crit := false
 var marker_shield := false
 var guardian_seen := false
 var wild_actor: WildView
+var ridge: RidgeView
 var beacon_dish: Node3D
 var beacon_signal: ShaderMaterial
 var solid_meshes: Dictionary[MeshInstance3D, TriangleMesh] = {}
@@ -140,7 +146,7 @@ func _ready() -> void:
 	region_col = Game.type_color(tid) if tid != "" else UI.ACCENT
 	run_seed = int(params.get("seed", Time.get_ticks_usec() % 2147483647))
 	var wild := String(params.get("wild", Game.roll_sighting(region, run_seed)))
-	sim = Sim.new(Game.scavenge, run_seed, tid, Game.region_tier(region), wild)
+	sim = Sim.new(Game.scavenge, run_seed, tid, Game.region_tier(region), wild, Game.ridge_waiting(region))
 	weapon_model = WeaponArt.MODELS[sim.weapon["id"]]
 	shot_color = Color(sim.weapon["color"])
 	seen.resize(sim.level.size * sim.level.size)
@@ -171,6 +177,7 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 			return
 		_enemy_sprite(sim.enemies[i])
 	_beacon()
+	_weapon_relays()
 	if not sim.wild.is_empty():
 		_wild_node()
 	# The field builder can work on the next terrain slice between shader draws.
@@ -185,8 +192,17 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 		return
 	preparation.progress.emit("Mapping cover…")
 	terrain_faces = preparation.terrain_faces
+	if Game.cores() > 0:
+		ridge = RidgeView.new()
+		world.add_child(ridge)
+		ridge.build(sim, terrain.get_node("GroundedLander"), Game.save.get("survivor_home", false))
+		if ridge.pod != null:
+			for piece: MeshInstance3D in ridge.pod.find_children("*", "MeshInstance3D", true, false):
+				_trace_mesh(piece)
 	for group in ["GroundedLander", "Outcrops"]:
 		for piece: MeshInstance3D in terrain.get_node(group).find_children("*","MeshInstance3D",true,false):
+			if ridge != null and piece == ridge.home_light:
+				continue
 			if not await preparation.checkpoint():
 				return
 			_trace_mesh(piece)
@@ -199,10 +215,18 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 	if sim.weapon.has("round_speed"):
 		var offset := (_weapon_pose().origin - CROSSHAIR) * Vector2(1, -1) / CROSSHAIR.y
 		offset *= 0.56 * tan(deg_to_rad(BASE_FOV) * 0.5)
-		var max_flight := float(sim.weapon["range"]) / float(sim.weapon["round_speed"])
-		var capacity := (ceili(max_flight / float(sim.weapon["cooldown"])) + 2) * (3 if sim.weapon.has("spread_degrees") else 1)
-		round_view = RoundsView.new(sim.weapon["id"], offset, capacity)
-		world.add_child(round_view)
+		var ammo := sim.weapon
+		for rank in 1 + ammo["upgrades"].size():
+			if not await preparation.checkpoint():
+				return
+			if rank > 0:
+				ammo = ammo.merged(ammo["upgrades"][rank - 1]["stats"], true)
+			var max_flight := float(ammo["range"]) / float(ammo["round_speed"])
+			var count := 5 if ammo.has("spark_share") else (3 if ammo.has("spread_degrees") else 1)
+			var capacity := (ceili(max_flight / float(ammo["cooldown"])) + 2) * count
+			var view := RoundsView.new(ammo["id"], offset, capacity, rank)
+			round_views.append(view)
+			world.add_child(view)
 	_build_hud()
 	hud.hide()
 	if preparing_optics:
@@ -485,6 +509,48 @@ func _beacon() -> void:
 	world.add_child(beam)
 	beacon_ring = Terrain.ground_light(at, float(Game.scavenge["extract_radius"]), Color(SHOT_COLOR, 0.7), true,sim.level)
 	world.add_child(beacon_ring)
+
+
+func _weapon_relays() -> void:
+	var plate := CylinderMesh.new()
+	plate.top_radius = 0.80
+	plate.bottom_radius = 0.90
+	plate.height = 0.08
+	plate.radial_segments = 12
+	var alloy := StandardMaterial3D.new()
+	alloy.albedo_color = Color("#46505a")
+	alloy.metallic = 0.65
+	alloy.roughness = 0.48
+	plate.material = alloy
+	var contact := BoxMesh.new()
+	contact.size = Vector3(0.13, 0.04, 0.91)
+	contact.material = _unshaded(UI.WARN)
+	for i in sim.relays.size():
+		var at := sim.relays[i]
+		var base := MeshInstance3D.new()
+		base.mesh = plate
+		base.position = sim.level.on_floor(at, 0.045)
+		base.basis = sim.level.floor_basis(at)
+		world.add_child(base)
+		for j in i + 1:
+			var bar := MeshInstance3D.new()
+			bar.mesh = contact
+			bar.position = Vector3((j - i * 0.5) * 0.30, 0.052, 0.0)
+			base.add_child(bar)
+		var ring := Terrain.ground_light(at, float(sim.cfg["relays"]["radius"]), UI.WARN, true, sim.level)
+		world.add_child(ring)
+		relay_rings.append(ring)
+	_refresh_relays()
+
+
+func _refresh_relays() -> void:
+	minimap_cell = Vector2i(-1, -1)
+	relay_trail.clear()
+	var active := 1 if sim.relay_left > 0.0 else 0
+	for i in relay_rings.size():
+		var lit := not sim.extracting and sim.weapon_rank < 2 and i == active
+		var mat := relay_rings[i].mesh.material as ShaderMaterial
+		mat.set_shader_parameter("tint", UI.WARN if lit else Color(UI.DIM, 0.35))
 
 
 func _wild_node() -> void:
@@ -820,31 +886,40 @@ func _draw_gun() -> void:
 	var strength := clampf(flash / float(weapon_model["flash"]), 0.0, 1.0)
 	if aim_zoom >= 0.8:
 		gun.draw_arc(CROSSHAIR, 2.0 + 8.0 * (1.0 - strength), 0.0, TAU, 24, Color(shot_color, strength * 0.67), 1.0, true)
+		if shot_rank > 0:
+			_draw_rail_flash(CROSSHAIR, Vector2.UP, strength, true)
 		return
 	match sim.weapon["id"]:
 		"arc":
 			if not camera.is_position_behind(shot_at):
 				var impact := camera.unproject_position(shot_at) * SCREEN_SIZE / world_view.get_visible_rect().size
-				var span := impact - muzzle
-				var bolt := PackedVector2Array([muzzle])
-				for i in range(1, 11):
-					var u := float(i) / 11.0
-					var jitter := sin(i * 17.2 + flash * 75.0) * sin(u * PI) * 2.2 * strength
-					bolt.append(muzzle + span * u + span.normalized().orthogonal() * jitter)
-				bolt.append(impact)
-				gun.draw_polyline(bolt, Color(shot_color, strength * 0.36), 3.2, true)
-				gun.draw_polyline(bolt, Color(0.91, 1.0, 1.0, strength * 0.95), 1.0, true)
+				_draw_filaments(muzzle, impact, strength)
 		"cinder":
 			for side in [-1, 1]:
 				var port := muzzle + pose.basis_xform(Vector2(0, side * 0.104 * size.y))
 				var axis := (CROSSHAIR - port).normalized()
 				gun.draw_circle(port + axis * (1.0 - strength) * 10.0, 6.0 * strength, Color("#ff9c51", strength * 0.65), true, -1, true)
 				gun.draw_circle(port, 2.4 * strength, Color("#ffedbb", strength), true, -1, true)
+				if shot_rank > 0:
+					var tip := port + axis.rotated(side * 0.16) * (9.0 + 13.0 * strength)
+					gun.draw_line(port, tip, Color("#fff0a0", strength), 2.0, true)
+					if shot_rank == 2:
+						gun.draw_line(port, port + (tip - port).rotated(side * 0.33) * 0.76, Color("#ffba67", strength), 1.5, true)
 			return
 		"neon":
 			gun.draw_arc(muzzle, 5.0 + 7.5 * (1.0 - strength), 0, TAU, 24, Color(shot_color, strength), 1.6, true)
+			if shot_rank > 0:
+				var axis := muzzle.direction_to(CROSSHAIR)
+				var center := muzzle + axis * (16.0 - 9.0 * strength)
+				var side := axis.orthogonal() * sin(rotor_phase) * (4.0 if shot_rank == 2 else 0.0)
+				gun.draw_line(muzzle, center + side, Color("#ff91d4", strength * 0.7), 4.0, true)
+				gun.draw_circle(center + side, 2.6, Color("#fff1fb", strength), true, -1, true)
+				if shot_rank == 2:
+					gun.draw_circle(center - side, 2.8, Color("#95ffe4", strength), true, -1, true)
 			return
 		"ferrite":
+			if shot_rank > 0:
+				_draw_rail_flash(muzzle, muzzle.direction_to(CROSSHAIR), strength, false)
 			var smoke := 1.0 - strength
 			for i in 3:
 				var at := muzzle + Vector2(-5.0 - i * 5.2, -3.0 - i * 2.2) * smoke
@@ -857,6 +932,34 @@ func _draw_gun() -> void:
 		muzzle - fan * 10.0 + axis * 6.0])
 	gun.draw_colored_polygon(flare, Color(shot_color, strength * 0.92))
 	gun.draw_circle(muzzle + axis * 3.0, 3.0, Color(0.94, 1.0, 1.0, strength))
+
+
+func _draw_filaments(muzzle: Vector2, impact: Vector2, strength: float) -> void:
+	var side := muzzle.direction_to(impact).orthogonal()
+	for strand in shot_rank + 1:
+		var bolt := PackedVector2Array([muzzle])
+		for i in range(1, 14):
+			var u := i / 14.0
+			var bend := sin(i * 17.2 + flash * 75.0) * 2.2
+			if shot_rank > 0:
+				bend += sin(u * TAU * 1.7 + strand * TAU / (shot_rank + 1) + flash * 20.0) * (3.8 + shot_rank)
+			bolt.append(muzzle.lerp(impact, u) + side * bend * sin(u * PI) * strength)
+		bolt.append(impact)
+		var col := Color("#ba9bff") if strand == 2 else shot_color
+		gun.draw_polyline(bolt, Color(col, strength * 0.40), 3.2, true)
+		gun.draw_polyline(bolt, Color(col.lightened(0.70), strength * 0.95), 1.0, true)
+
+
+func _draw_rail_flash(muzzle: Vector2, axis: Vector2, strength: float, scoped: bool) -> void:
+	var travel := 1.0 - strength
+	var length := 4.0 if scoped else 27.0
+	var tip := muzzle + axis * length * (0.45 + travel * 0.55)
+	gun.draw_line(muzzle, tip, Color("#ffce73", strength * 0.85), 2.4, true)
+	if shot_rank == 2:
+		for i in 3:
+			var center := muzzle.lerp(tip, (i + 1) / 4.0)
+			var radius := 2.4 + i * (2.3 if scoped else 0.8) + travel * 3.0
+			gun.draw_arc(center, radius, travel * PI + i, travel * PI + i + PI * 1.65, 16, Color("#fff1b5", strength), 1.0, true)
 
 
 ## Six running lights follow the tilted ring of the painted cyclotron.
@@ -876,6 +979,8 @@ func _draw_heat(col: Color) -> void:
 	var at := Vector2(280, 327)
 	var ink := Color(col, 0.95 if sim.heat > 0.7 else 0.66)
 	var label := "VENTING" if sim.overheated else "HEAT"
+	if sim.weapon_rank > 0:
+		label += "  ·  " + String(sim.weapon["upgrades"][sim.weapon_rank - 1]["name"]).to_upper()
 	gun.draw_string_outline(ThemeDB.fallback_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 7, 3, Color("#101b22"))
 	gun.draw_string(ThemeDB.fallback_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 7, ink)
 	for i in 10:
@@ -906,8 +1011,20 @@ func _draw_minimap_tiles() -> void:
 func _draw_minimap() -> void:
 	var lv = sim.level
 	var px: float = 84.0 / lv.size
+	if relay_trail.size() >= 2:
+		minimap.draw_polyline(relay_trail, Color(UI.WARN, 0.68), 1.0)
 	var ex: Vector2 = sim.exit_pos() / lv.cell_size * px
-	minimap.draw_rect(Rect2(ex - Vector2(2.5, 2.5), Vector2(5, 5)), UI.ACCENT, false, 1.0)
+	minimap.draw_rect(Rect2(ex - Vector2(2.5, 2.5), Vector2(5, 5)), SHOT_COLOR, false, 1.0)
+	if sim.weapon_rank < 2 and not sim.extracting:
+		for i in sim.relays.size():
+			var p: Vector2 = sim.relays[i] / lv.cell_size * px
+			var active := i == (1 if sim.relay_left > 0.0 else 0)
+			var color := UI.WARN if active else UI.DIM
+			minimap.draw_circle(p, 3.4 if active else 2.8, Color("#19232b"))
+			minimap.draw_arc(p, 3.2 if active else 2.6, -PI / 2.0, 1.5 * PI, 5, color, 1.0)
+			for j in i + 1:
+				var x := p.x + (j - i * 0.5) * 1.6
+				minimap.draw_line(Vector2(x, p.y - 1), Vector2(x, p.y + 1), color, 1.0)
 	if not sim.wild.is_empty() and (sim.wild["seen"] or sim.wild["calmed"]):
 		var rc := Game.rarity_color(String(Game.model(String(sim.wild["model"]))["rarity"]))
 		minimap.draw_circle(sim.wild["pos"] / lv.cell_size * px, 2.0, rc)
@@ -918,6 +1035,19 @@ func _draw_minimap() -> void:
 	minimap.draw_line(me, me + sim.forward() * 5.0, UI.TEXT, 1.0)
 	minimap.draw_circle(me, 1.8, UI.TEXT)
 	minimap.draw_rect(Rect2(0, 0, 84, 84), UI.BORDER, false, 1.0)
+
+
+## Transmit the walking route while the link is live, including bends beyond the fog.
+func _map_relay_route(here: Vector2i) -> void:
+	if relay_field.is_empty():
+		relay_field = sim.level.distances(sim.level.cell_at(sim.relays[1]))
+	relay_trail.clear()
+	var cell := here
+	var px := 84.0 / sim.level.size
+	var steps := relay_field[cell.y * sim.level.size + cell.x]
+	for i in steps + 1:
+		relay_trail.append((Vector2(cell) + Vector2.ONE * 0.5) * px)
+		cell = sim.level.cell_at(sim.level.downhill(cell, relay_field))
 
 
 func _draw_uplink() -> void:
@@ -937,6 +1067,12 @@ func _draw_exposure() -> void:
 		exposure_gauge.draw_rect(Rect2(i * 9, 0, 7, 7), color if i < exposure_level else UI.BORDER)
 
 
+func _bearing(at: Vector2) -> String:
+	var rel := angle_difference(sim.yaw, (at - sim.pos).angle())
+	var arrow := "ahead" if absf(rel) < 0.4 else ("behind" if absf(rel) > 2.6 else ("right" if rel > 0.0 else "left"))
+	return "%dm %s" % [roundi(sim.pos.distance_to(at)), arrow]
+
+
 func _update_hud() -> void:
 	if displayed_hp != sim.hp:
 		if (displayed_hp < 30) != (sim.hp < 30) or displayed_hp < 0.0:
@@ -945,10 +1081,7 @@ func _update_hud() -> void:
 		UI.set_text(hp_label, "%d HP" % ceili(sim.hp))
 		vitals_bar.queue_redraw()
 	UI.set_text(cells_label, "%d" % sim.cells)
-	var dist: float = sim.pos.distance_to(sim.exit_pos())
-	var rel := angle_difference(sim.yaw, (sim.exit_pos() - sim.pos).angle())
-	var arrow := "ahead" if absf(rel) < 0.4 else ("behind" if absf(rel) > 2.6 else ("right" if rel > 0.0 else "left"))
-	UI.set_text(beacon_label, "%dm %s" % [roundi(dist), arrow])
+	UI.set_text(beacon_label, "EXIT  " + _bearing(sim.exit_pos()))
 	if exposure_gauge != null:
 		var level := mini(10, floori(sim.radiation() * 10.0))
 		if level != exposure_level:
@@ -977,10 +1110,18 @@ func _update_hud() -> void:
 		UI.set_text(objective, "%s  ·  Wave %d/%d" % [action, sim.waves_sent, waves.size()] if not waves.is_empty() else action)
 	else:
 		var goal := "Reach the extraction beacon"
-		if not sim.wild.is_empty() and sim.wild["calmed"]:
-			goal = "%s is following you" % _wild_name()
-		elif not sim.wild.is_empty() and sim.wild["seen"]:
+		if sim.relay_left > 0.0:
+			goal = "Relay II  ·  %s  ·  %ds for %s" % [_bearing(sim.relays[1]), ceili(sim.relay_left), sim.weapon["upgrades"][1]["name"]]
+		elif not sim.wild.is_empty() and sim.wild["seen"] and not sim.wild["calmed"] and sim.pos.distance_to(sim.wild["pos"]) < 6.0:
 			goal = "Stand beside %s to calm it" % _wild_name()
+		elif not sim.relays.is_empty() and sim.weapon_rank < 2:
+			if sim.weapon_rank == 1 and sim.pos.distance_to(sim.relays[0]) <= float(sim.cfg["relays"]["radius"]):
+				goal = "Step off relay I, then cross it again to retry"
+			else:
+				var action := "Cross relay I" if sim.weapon_rank == 0 else "Retry at relay I"
+				goal = "%s  ·  %s  ·  %s" % [action, _bearing(sim.relays[0]), sim.weapon["upgrades"][sim.weapon_rank]["name"]]
+		elif not sim.wild.is_empty() and sim.wild["calmed"]:
+			goal = "%s is following you" % _wild_name()
 		UI.set_text(objective, goal)
 
 
@@ -1077,6 +1218,8 @@ func _play(dt: float) -> void:
 	var here: Vector2i = sim.level.cell_at(sim.pos)
 	if here != minimap_cell:
 		minimap_cell = here
+		if sim.relay_left > 0.0:
+			_map_relay_route(here)
 		var revealed := false
 		for y in range(here.y - 3, here.y + 4):
 			for x in range(here.x - 3, here.x + 4):
@@ -1111,6 +1254,7 @@ func _react(ev: Dictionary) -> void:
 	match ev["type"]:
 		"shot":
 			shot_at = ev["at"]
+			shot_rank = ev["rank"]
 			flash = float(weapon_model["flash"])
 			recoil = RECOIL_TIME
 			sfx.play("shot" if sim.weapon["id"] == "arc" else "shot_" + String(sim.weapon["id"]), 0.8)
@@ -1213,7 +1357,16 @@ func _react(ev: Dictionary) -> void:
 		"shield_break":
 			sfx.play("crit", 0.7)
 			_burst(sim.level.on_floor(ev["at"], 0.7), Color("#8fd3ff"), 12, 0.05, 2.2)
+		"weapon_upgrade":
+			_refresh_relays()
+			sfx.play("armory_latch", 0.85)
+			var ammo: Dictionary = sim.weapon["upgrades"][ev["rank"] - 1]
+			_say(String(ammo["name"]).to_upper() + " rounds loaded", UI.WARN)
+		"relay_expired", "relay_restart":
+			_refresh_relays()
+			_say("Link lost. Cross relay I again to retry." if ev["type"] == "relay_expired" else "Link restored. Reach relay II!", UI.WARN)
 		"extract_start":
+			_refresh_relays()
 			sfx.play("extract", 0.7)
 			beacon_ring.hide()
 			hold_ring = Terrain.ground_light(sim.exit_pos(), float(sim.cfg["extraction"]["hold_radius"]), Color(SHOT_COLOR, 0.75), true, sim.level)
@@ -1324,8 +1477,10 @@ func _aim_camera() -> void:
 
 
 func _sync_world(dt: float) -> void:
-	if round_view != null:
-		round_view.sync(sim.volleys, aim_zoom)
+	if ridge != null:
+		ridge.sync(sim, dt)
+	for view in round_views:
+		view.sync(sim.volleys, aim_zoom)
 	if arc_bolt != null and arc_bolt.visible and sim.time >= arc_until:
 		arc_bolt.visible = false
 	for fuse: Dictionary in sim.fuses:
@@ -1508,6 +1663,9 @@ func _pause() -> void:
 	var box := _panel("PAUSED", UI.ACCENT)
 	box.add_child(UI.place(UI.wrap_label("Cells collected: %d. Turning back keeps %d of them." % [sim.cells, floori(sim.cells * float(Game.scavenge["death_keep"]))], 296, 8, UI.DIM), 172, 134, 296, 30))
 	_look_control(box, 172)
+	if sim.weapon_rank > 0:
+		var ammo: Dictionary = sim.weapon["upgrades"][sim.weapon_rank - 1]
+		box.add_child(UI.place(UI.wrap_label("%s  ·  %s" % [ammo["name"], ammo["tip"]], 296, 8, UI.WARN), 172, 201, 296, 31))
 	box.add_child(UI.place(UI.button("Turn back", _abandon, 9), 172, 242, 120, 22))
 	box.add_child(UI.place(UI.primary(UI.button("RESUME", _resume, 10)), 348, 240, 120, 24))
 

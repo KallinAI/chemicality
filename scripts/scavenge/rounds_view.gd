@@ -1,13 +1,16 @@
 extends MultiMeshInstance3D
-## All flying player rounds share one depth-tested draw. The muzzle offset
+## Rounds of the same style share one depth-tested draw. The muzzle offset
 ## converges on the collision ray as each projectile clears the weapon.
 var kind: String
+var rank: int
 var muzzle_offset: Vector2
 var occupied := 0
+static var _material: StandardMaterial3D
 
 
-func _init(id: String, offset: Vector2, capacity: int) -> void:
+func _init(id: String, offset: Vector2, capacity: int, ammo_rank: int) -> void:
 	kind = id
+	rank = ammo_rank
 	muzzle_offset = offset
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	multimesh = MultiMesh.new()
@@ -22,13 +25,15 @@ func sync(volleys: Array[Dictionary], scoped: float) -> void:
 		return
 	occupied = 0
 	for volley in volleys:
+		if volley["rank"] != rank:
+			continue
 		var d: float = volley["distance"]
 		var launch_basis: Basis = volley["basis"]
 		for round_data: Dictionary in volley["rounds"]:
 			var ray: Vector3 = round_data["ray"]
 			var port := muzzle_offset
 			if kind == "cinder":
-				port.y += -0.048 if round_data["port"] == 1 else 0.048
+				port.y += -0.048 if int(round_data["port"]) % 2 == 1 else 0.048
 			var remaining := clampf(1.0 - d / minf(3.8, maxf(0.01, round_data["limit"])), 0.0, 1.0)
 			var near_offset := Vector3(port.x, port.y, -0.56) * remaining * (1.0 - scoped)
 			var center: Vector3 = volley["origin"] + ray * d + launch_basis * near_offset
@@ -37,9 +42,11 @@ func sync(volleys: Array[Dictionary], scoped: float) -> void:
 				continue
 			var roll := (d * 1.8 + float(round_data["port"]) * 2.1) if kind != "ferrite" else d * 0.38
 			var flight := Basis.looking_at(ray) * Basis(Vector3.FORWARD, roll)
-			if kind == "cinder":
+			if kind == "cinder" and rank == 0:
 				flight *= Basis(Vector3.RIGHT, d * 3.7 + float(round_data["port"]))
 			var size_factor := lerpf(0.24, 1.0, smoothstep(0.0, 2.4, d))
+			if round_data["port"] >= 3:
+				size_factor *= 0.65
 			multimesh.set_instance_transform(occupied, Transform3D(flight.scaled(Vector3.ONE * size_factor), center))
 			occupied += 1
 	multimesh.visible_instance_count = occupied
@@ -61,24 +68,39 @@ func _mesh() -> ArrayMesh:
 				var side := radial.cross(Vector3.BACK) * 0.020
 				for vertex in [base + side, tip, base - side, base - side, tip, base + Vector3.BACK * 0.17]:
 					s.add_vertex(vertex)
+			if rank >= 1:
+				_plume(s, Vector3.BACK * 0.14, 0.081, 0.58, Color("#ffac43"))
+			if rank == 2:
+				_helix(s)
 		"neon":
-			_shell(s, [-0.091, -0.062, 0.0, 0.060, 0.090], [0.0, 0.065, 0.091, 0.066, 0.0],
-				[Color("#ffa7d8"), Color("#c349aa"), Color("#ff65b8"), Color("#fff1e1")], 12)
-			_orbit(s, Vector3(1, 0.4, 0).normalized(), 0.145, 0.95, Color("#ffb0df"))
+			var cores := [Vector3.ZERO] if rank < 2 else [Vector3.LEFT * 0.095, Vector3.RIGHT * 0.095]
+			for core: Vector3 in cores:
+				var glow := Color("#9fffea") if core.x > 0.0 else Color("#ff82d1")
+				var colors := [Color("#ffa7d8"), Color("#c349aa"), Color("#ff65b8"), Color("#fff1e1")]
+				if rank == 2:
+					colors = [glow.lightened(0.5), glow.darkened(0.18), glow, Color("#fff1e1")]
+				_shell(s, [-0.091, -0.062, 0.0, 0.060, 0.090], [0.0, 0.065, 0.091, 0.066, 0.0],
+					colors, 12, core)
+				if rank >= 1:
+					_plume(s, core + Vector3.BACK * 0.04, 0.075, 0.39, glow)
+			_orbit(s, Vector3(1, 0.4, 0).normalized(), 0.21 if rank == 2 else 0.145, 0.95, Color("#ffb0df"))
 			_orbit(s, Vector3(-0.5, 1, 0).normalized(), 0.119, 0.86, Color("#94ffe0"))
 		"cinder":
 			# Irregular hot clinker, wider at the broken face than at the point.
 			_shell(s, [-0.122, -0.040, -0.017, 0.016, 0.072], [0.0, 0.058, 0.064, 0.052, 0.0],
 				[Color("#ffe6a0"), Color("#913c29"), Color("#fff0a2"), Color("#ff9d45")], 5)
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	s.set_material(material)
+			if rank >= 1:
+				_plume(s, Vector3.BACK * 0.03, 0.073, 0.47, Color("#ff843b"))
+	if _material == null:
+		_material = StandardMaterial3D.new()
+		_material.vertex_color_use_as_albedo = true
+		_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	s.set_material(_material)
 	return s.commit()
 
 
-static func _shell(s: SurfaceTool, z: Array, radii: Array, colors: Array, sides: int) -> void:
+static func _shell(s: SurfaceTool, z: Array, radii: Array, colors: Array, sides: int, offset := Vector3.ZERO) -> void:
 	for band in colors.size():
 		for i in sides:
 			var a := Vector2.from_angle(i * TAU / sides)
@@ -89,7 +111,32 @@ static func _shell(s: SurfaceTool, z: Array, radii: Array, colors: Array, sides:
 			var hi_b := Vector3(b.x * radii[band + 1], b.y * radii[band + 1], z[band + 1])
 			s.set_color(Color(colors[band]).darkened(0.10 + 0.16 * sin(i * 1.45)))
 			for p in [lo_a, hi_a, hi_b, lo_a, hi_b, lo_b]:
-				s.add_vertex(p)
+				s.add_vertex(p + offset)
+
+
+## A tapered wake with a pale core. The radial gradient also reads from directly
+## behind a round, the view the shooter gets down the sight.
+static func _plume(s: SurfaceTool, at: Vector3, radius: float, length: float, rim: Color) -> void:
+	var white_hot := rim.lightened(0.90)
+	for i in 16:
+		for j in [i, i + 1]:
+			var edge := Vector2.from_angle(j * TAU / 16.0) * radius
+			s.set_color(rim)
+			s.add_vertex(at + Vector3(edge.x, edge.y, 0.0))
+		s.set_color(white_hot)
+		s.add_vertex(at + Vector3.BACK * length)
+
+
+static func _helix(s: SurfaceTool) -> void:
+	for i in 24:
+		var a := Vector2.from_angle(i * TAU / 16.0) * 0.12
+		var b := a.rotated(TAU / 16.0)
+		var start := Vector3(a.x, a.y, i * 0.027)
+		var end := Vector3(b.x, b.y, (i + 1) * 0.027)
+		var width := Vector3.BACK * 0.045
+		s.set_color(Color("#fff2b8").lerp(Color("#ef964c"), i / 24.0))
+		for p in [start, start + width, end, end, start + width, end + width]:
+			s.add_vertex(p)
 
 
 static func _orbit(s: SurfaceTool, axis: Vector3, radius: float, tilt: float, col: Color) -> void:

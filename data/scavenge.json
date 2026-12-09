@@ -38,7 +38,11 @@
       "cool_delay": 0.3,
       "vent_rate": 0.6,
       "weak_spot": 0.4,
-      "weak_mult": 1.75
+      "weak_mult": 1.75,
+      "upgrades": [
+        {"name": "Twin filament", "tip": "Braided pulses stagger light creatures a little longer.", "stats": {"stagger": 0.18}},
+        {"name": "Forked arc", "tip": "The discharge jumps to one nearby creature for 20% damage.", "stats": {"arc_range": 2.8, "arc_share": 0.2}}
+      ]
     },
     {
       "id": "ferrite",
@@ -59,7 +63,11 @@
       "weak_spot": 0.4,
       "weak_mult": 2.25,
       "scope_fov": 40.0,
-      "round_speed": 82.0
+      "round_speed": 82.0,
+      "upgrades": [
+        {"name": "Tracer slug", "tip": "A gold tracer carries the slug about 10% faster.", "stats": {"round_speed": 90.0}},
+        {"name": "Helix slug", "tip": "A bright spiral wraps the slug. Weak spots take 8% more damage.", "stats": {"weak_mult": 2.43}}
+      ]
     },
     {
       "id": "neon",
@@ -82,7 +90,11 @@
       "cold_cooldown": 0.26,
       "spin_up": 0.76,
       "spin_down": 0.48,
-      "round_speed": 13.5
+      "round_speed": 13.5,
+      "upgrades": [
+        {"name": "Comet plasma", "tip": "Trailing plasma orbs fly about 10% faster.", "stats": {"round_speed": 15.0}},
+        {"name": "Binary plasma", "tip": "Two cores orbit together, giving the shot a slightly wider hit.", "stats": {"round_radius": 0.06}}
+      ]
     },
     {
       "id": "cinder",
@@ -103,7 +115,11 @@
       "weak_spot": 0.4,
       "weak_mult": 1.4,
       "spread_degrees": 4.8,
-      "round_speed": 27.0
+      "round_speed": 27.0,
+      "upgrades": [
+        {"name": "Ember shot", "tip": "Three glowing embers fly in a tighter fan.", "stats": {"spread_degrees": 4.2}},
+        {"name": "Starburst", "tip": "Two small sparks join the fan. Together they add 10% to a full hit.", "stats": {"spark_share": 0.15}}
+      ]
     }
   ],
   "kinds": {
@@ -228,6 +244,12 @@
   "medkit_hp": 35,
   "extract_radius": 1.6,
   "extract_seconds": 40.0,
+  "relays": {
+    "radius": 1.35,
+    "travel_allowance": 1.2,
+    "combat_seconds": 2.75,
+    "alert_steps": 6
+  },
   "death_keep": 0.25,
   "stage_cost": {
     "ring": [
