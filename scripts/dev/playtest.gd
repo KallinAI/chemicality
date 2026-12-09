@@ -617,18 +617,21 @@ func _ridge_trip() -> void:
 	hub.camp._process(4.8)
 	check(Game.save.get("camp_seen") == 1, "the dish has time to turn and receive the answering flashes")
 	await click(hub.camp_button.global_position + hub.camp_button.size / 2.0)
-	check(not hub.camp.visible and hub.stage_buttons["nw2"].visible, "the campaign map is immediately accessible from camp")
+	check(not hub.camp.visible and hub.stage_buttons["nw2"].visible and hub.camp_button.text.contains("Mission"),
+		"the campaign map keeps the available camp mission visible after viewing it")
 	await click(hub.camp_button.global_position + hub.camp_button.size / 2.0)
-	await click(hub.scavenge_button.global_position + hub.scavenge_button.size / 2.0)
+	await click(hub.camp.mission_button.global_position + hub.camp.mission_button.size / 2.0)
 	var run = main.current
 	var board = run.overlay
 	await _wait_for_deployment(board)
 	await click(board.deploy.global_position + board.deploy.size / 2.0)
 	var sim = run.sim
-	check(run.region == "nw" and run.ridge.person != null and run.ridge.pod != null, "setting out from camp reaches the waiting surveyor")
+	check(run.region == "nw" and sim.rescue_mission and run.ridge.person != null and run.ridge.pod != null and run.objective.text.contains("pod"),
+		"launching from the camp image gives directions to the waiting surveyor")
 	var pod: Vector2 = sim.level.ridge_pod
 	var downhill: Vector2 = pod.direction_to(sim.start_pos())
-	sim.enemies.clear()
+	var guardian: Dictionary = sim.enemies.filter(func(e): return e["guardian"]).front()
+	sim.enemies = sim.enemies.filter(func(e): return e.get("pod_guard", false))
 	sim.pos = pod + downhill * 4.2
 	sim.yaw = sim.pos.angle_to_point(pod)
 	sim.pitch = 0.18
@@ -637,18 +640,50 @@ func _ridge_trip() -> void:
 	check(sim.rescue == sim.Rescue.WAVE and run.ridge.wave_arm.rotation.z > 1.0, "the surveyor lowers the lamp and waves from the roof")
 	await shot("ridge_greeting")
 	sim.pos = pod + downhill * 2.4
+	for frame in 36:
+		run._process(0.04)
+	check(sim.rescue == sim.Rescue.WAVE and run.objective.text.contains("3 left"), "the pod objective counts the guards keeping the surveyor on the roof")
+	for guard: Dictionary in sim.enemies.duplicate():
+		_defeat_hostile(run, guard)
 	for frame in 40:
 		run._process(0.04)
 	check(sim.rescue == sim.Rescue.FOLLOW, "stepping closer starts the escort")
+	sim.pos = sim.radio_at + Vector2.RIGHT
+	for frame in 1000:
+		if sim.rescue == sim.Rescue.TRANSMIT:
+			break
+		sim._update_survivor(0.04)
+	run._update_hud()
+	check(sim.rescue == sim.Rescue.TRANSMIT and run.objective.text.contains("radio"), "covering the field radio has its own mission objective")
+	sim.enemies.clear()
+	for frame in 240:
+		sim._update_survivor(0.04)
 	sim.pos = sim.exit_pos() + Vector2(1.2, 0)
 	for frame in 1000:
 		sim._update_survivor(0.04)
+	sim.enemies.append(guardian)
+	run._process(0.04)
 	sim.extract_progress = float(sim.cfg["extract_seconds"]) - 0.01
 	run._process(0.04)
+	check(run.objective.text.contains("GUARDIAN") and run.uplink_paused, "final boarding identifies the guardian holding up the rescue")
+	_defeat_hostile(run, guardian)
+	var blocker: Dictionary = sim.enemies.filter(func(e): return e.get("station", -1) == sim.Rescue.EVACUATE).front()
+	blocker["pos"] = sim.exit_pos() + Vector2.RIGHT * 2.0
+	run._process(0.04)
+	check(run.objective.text.contains("CLEAR LANDING ZONE") and run.uplink_paused, "the rescue HUD calls out hostiles on the landing zone")
+	_defeat_hostile(run, blocker)
+	run._process(0.04)
 	await click(Vector2(408, 252))
-	check(_screen() == "hub" and main.current.camp.visible and main.current.camp.settled,
+	check(_screen() == "hub" and main.current.camp.visible and main.current.camp.settled and not main.current.camp.mission_button.visible,
 		"returning from the joint extraction opens camp with the recovered parachute")
 	await shot("ridge_shelter")
+
+
+func _defeat_hostile(run, enemy: Dictionary) -> void:
+	run.sim.events.clear()
+	run.sim._kill(enemy)
+	for ev in run.sim.events:
+		run._react(ev)
 
 
 ## A scavenge run from the command center: set out, walk, fire, pause, turn back, bank the share.
@@ -673,6 +708,12 @@ func _scavenge_run() -> void:
 	check(run.region != old_region and run.sim.weapon == issued and board.wheel.elapsed >= elapsed,
 		"browsing to another province keeps the draw and its progress")
 	Game.save["cleared"] = cleared
+	for i in 400:
+		if not board.wheel.is_processing() or run.world != null:
+			break
+		await frames(1)
+	check(not board.wheel.is_processing() and run.world == null and board.chosen == issued and board.deploy.disabled,
+		"the chosen weapon is revealed before 3D loading can interrupt the wheel")
 	await _wait_for_deployment(board)
 	check(not board.deploy.disabled and board.chosen == run.sim.weapon and not board.wheel.is_processing(),
 		"the wheel settles on the equipped weapon and stops animating")
@@ -719,10 +760,14 @@ func _scavenge_run() -> void:
 	check(sim.time == held, "the run holds still while paused")
 	await click(Vector2(408, 252)) # RESUME
 	check(run.overlay == null and sim.weapon == issued, "resuming keeps the issued weapon")
+	check(run.pad_label.text.contains("PAD I") and run.map_trail.size() > 1, "the minimap routes to the first weapon pad before the player upgrades")
 	sim.pos = sim.relays[0]
 	await frames(2)
-	check(sim.weapon_rank == 1 and run.objective.text.contains("Relay II") and run.relay_rings.size() == 2 and run.relay_trail.size() > 1,
+	check(sim.weapon_rank == 1 and run.objective.text.contains("Weapon pad II") and run.relay_rings.size() == 2 and run.map_trail.size() > 1,
 		"crossing the first field pad reveals the timed route in the HUD")
+	run._say("Field warning")
+	check(run.upgrade_panel.visible and run.upgrade_detail.text == issued["upgrades"][0]["tip"],
+		"the weapon upgrade and its effect stay readable through other combat alerts")
 	var link_before: float = sim.relay_left
 	await key(KEY_ESCAPE)
 	await frames(5)
@@ -732,7 +777,8 @@ func _scavenge_run() -> void:
 	await frames(2)
 	sim.shot_cooldown = 0.0
 	await click(Vector2(320, 180))
-	check(sim.weapon_rank == 2 and run.shot_rank == 2, "finishing the route fires the final ammunition style through the normal controls")
+	check(sim.weapon_rank == 2 and run.shot_rank == 2 and run.upgrade_title.text.contains("UPGRADE II") and not run.pad_label.visible,
+		"finishing the route announces the final ammunition and clears the pad marker")
 	sim.cells = 9
 	await key(KEY_ESCAPE)
 	await click(Vector2(232, 253)) # Turn back

@@ -58,18 +58,21 @@ const HABITAT_FOG := [
 
 static var _field_metal: ShaderMaterial
 static var _field_fabric: ShaderMaterial
+## Survey these surfaces on the CPU before committing the mesh to the renderer.
+var ground := SurfaceTool.new()
+var walls := SurfaceTool.new()
 
 
 static func fog(tid: String) -> Color:
 	return HABITAT_FOG[maxi(0, Visuals.ORDER.find(tid))]
 
 
-static func populate(scene: Node3D, level: Level, tid: String, seed: int, prep: FieldPreparation) -> void:
+func populate(scene: Node3D, level: Level, tid: String, seed: int, prep: FieldPreparation) -> void:
 	var slot := maxi(0, Visuals.ORDER.find(tid))
 	var accent := Game.type_color(tid) if not tid.is_empty() else Color("#8dbbd1")
 	var wreck_at := level.lander_at
 	var exit_at := level.center_of(level.exit)
-	var canyon := await _canyon_mesh(level, slot, accent, wreck_at, exit_at, prep)
+	var canyon := await _commit_canyon_mesh(slot, accent, wreck_at, exit_at, prep)
 	if canyon == null:
 		return
 	canyon.name = "Canyon"
@@ -104,9 +107,8 @@ static func populate(scene: Node3D, level: Level, tid: String, seed: int, prep: 
 	scene.add_child(ground_light(wreck_at, 1.45, Color(1.0, 0.52, 0.21, 0.45), false,level))
 
 
-static func _canyon_mesh(level: Level, slot: int, accent: Color, wreck_at: Vector2, exit_at: Vector2, prep: FieldPreparation) -> MeshInstance3D:
-	var ground := SurfaceTool.new()
-	var walls := SurfaceTool.new()
+func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
+	var slot := maxi(0, Visuals.ORDER.find(tid))
 	ground.begin(Mesh.PRIMITIVE_TRIANGLES)
 	walls.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# Four neighbouring cells share each floor vertex and its baked cliff shade.
@@ -116,7 +118,7 @@ static func _canyon_mesh(level: Level, slot: int, accent: Color, wreck_at: Vecto
 	prep.progress.emit("Surveying the canyon floor…")
 	for y in stride:
 		if not await prep.checkpoint():
-			return null
+			return
 		for x in stride:
 			var corner := Vector2i(x, y)
 			floor_vertices.append(level.on_floor(Vector2(corner) * level.cell_size))
@@ -124,9 +126,8 @@ static func _canyon_mesh(level: Level, slot: int, accent: Color, wreck_at: Vecto
 	for y in level.size:
 		prep.progress.emit("Mapping canyon walls  %d / %d" % [y + 1, level.size])
 		for x in level.size:
-			if x % 4 == 0:
-				if not await prep.checkpoint():
-					return null
+			if not await prep.checkpoint():
+				return
 			var cell := Vector2i(x, y)
 			var corners := [cell, cell + Vector2i.RIGHT, cell + Vector2i.ONE, cell + Vector2i.DOWN]
 			var floor_points: Array[Vector3] = []
@@ -158,6 +159,8 @@ static func _canyon_mesh(level: Level, slot: int, accent: Color, wreck_at: Vecto
 				for j in boundary.size():
 					_rock_face(walls,[center,boundary[j],boundary[(j+1)%boundary.size()]],0.96)
 
+
+func _commit_canyon_mesh(slot: int, accent: Color, wreck_at: Vector2, exit_at: Vector2, prep: FieldPreparation) -> MeshInstance3D:
 	ground.set_material(_canyon_material(slot, accent, wreck_at, exit_at, true))
 	if not await prep.checkpoint():
 		return null
@@ -178,6 +181,8 @@ static func _canyon_mesh(level: Level, slot: int, accent: Color, wreck_at: Vecto
 	walls.set_material(cliff_material)
 	var node := MeshInstance3D.new()
 	node.mesh = walls.commit(ground.commit())
+	ground = null
+	walls = null
 	return node
 
 

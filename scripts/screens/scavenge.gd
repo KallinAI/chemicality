@@ -17,6 +17,8 @@ const CompanionReveal = preload("res://scripts/screens/companion_reveal.gd")
 
 const NIGHT_SKY = preload("res://assets/art/scavenge/night-sky-v1.png")
 const REACTOR_CELL = preload("res://assets/art/scavenge/field/reactor-cell.glb")
+const WEAPON_PRESS = preload("res://assets/art/scavenge/field/weapon-press.glb")
+const RESCUE_COLOR := Color("#a8f6d1")
 const Armory = preload("res://scripts/scavenge/field_armory.gd")
 const FieldPreparation = preload("res://scripts/scavenge/field_preparation.gd")
 const RoundsView = preload("res://scripts/scavenge/rounds_view.gd")
@@ -52,7 +54,7 @@ var scope_shade: Array[PackedVector2Array] = []
 var rotor_phase := 0.0
 var round_views: Array[RoundsView] = []
 var relay_rings: Array[MeshInstance3D] = []
-var sfx
+var sfx: Sfx
 var region := ""
 var region_col := Color.WHITE
 var camera: Camera3D
@@ -75,8 +77,14 @@ var effects_layer: Control
 var minimap: Control
 var minimap_tiles: Control
 var minimap_cell := Vector2i(-1, -1)
-var relay_field := PackedInt32Array()
-var relay_trail := PackedVector2Array()
+var route_field := PackedInt32Array()
+var route_end := Vector2i(-1, -1)
+var map_trail := PackedVector2Array()
+var pad_label: Label
+var upgrade_panel: Panel
+var upgrade_title: Label
+var upgrade_detail: Label
+var upgrade_until := 0.0
 var gun: Control
 var overlay: Control
 var toast: Label
@@ -147,27 +155,39 @@ func _ready() -> void:
 	run_seed = int(params.get("seed", Time.get_ticks_usec() % 2147483647))
 	var wild := String(params.get("wild", Game.roll_sighting(region, run_seed)))
 	sim = Sim.new(Game.scavenge, run_seed, tid, Game.region_tier(region), wild, Game.ridge_waiting(region))
+	sim.rescue_mission = params.get("ridge_mission", false) and sim.rescue != Sim.Rescue.ABSENT
 	weapon_model = WeaponArt.MODELS[sim.weapon["id"]]
 	shot_color = Color(sim.weapon["color"])
 	seen.resize(sim.level.size * sim.level.size)
 	var armory := _intro()
+	sfx = Sfx.new()
+	add_child(sfx)
+	armory.sound.connect(sfx.play)
 	preparation = FieldPreparation.new()
+	preparation.prioritize_animation = armory.wheel.is_processing()
+	armory.wheel.settled.connect(func(): preparation.prioritize_animation = false, CONNECT_ONE_SHOT)
 	add_child(preparation)
 	preparation.progress.connect(armory.field_status.set_text)
 	_prepare_field(tid, armory)
 
 
 func _prepare_field(tid: String, armory: Armory) -> void:
-	# A click can arrive before this frame's process pass. Give the armory a
-	# full frame to paint before creating any 3D resources or Web audio samples.
+	# Let the armory paint, then survey the canyon in small CPU slices during the draw.
 	if not await preparation.next_frame():
 		return
+	var builder := Terrain.new()
+	await builder.survey_canyon(sim.level, tid, preparation)
+	if preparation.cancelled:
+		return
+	while armory.wheel.is_processing():
+		if not await preparation.next_frame():
+			return
+	# Present the issued weapon before mesh uploads and WebGL shader links,
+	# which can block a browser frame even when the surrounding work is sliced.
 	if not await preparation.next_frame():
 		return
-	sfx = Sfx.new()
-	add_child(sfx)
-	armory.sound.connect(sfx.play)
-	if not await preparation.checkpoint():
+	await sfx.prepare_samples(preparation)
+	if preparation.cancelled:
 		return
 	var play_size := _build_world_view(tid)
 	preparation.viewport = world_view
@@ -187,7 +207,7 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 		return
 	var terrain := Node3D.new()
 	world.add_child(terrain)
-	await Terrain.populate(terrain, sim.level, tid, run_seed, preparation)
+	await builder.populate(terrain, sim.level, tid, run_seed, preparation)
 	if preparation.cancelled:
 		return
 	preparation.progress.emit("Mapping cover…")
@@ -512,31 +532,16 @@ func _beacon() -> void:
 
 
 func _weapon_relays() -> void:
-	var plate := CylinderMesh.new()
-	plate.top_radius = 0.80
-	plate.bottom_radius = 0.90
-	plate.height = 0.08
-	plate.radial_segments = 12
-	var alloy := StandardMaterial3D.new()
-	alloy.albedo_color = Color("#46505a")
-	alloy.metallic = 0.65
-	alloy.roughness = 0.48
-	plate.material = alloy
-	var contact := BoxMesh.new()
-	contact.size = Vector3(0.13, 0.04, 0.91)
-	contact.material = _unshaded(UI.WARN)
 	for i in sim.relays.size():
 		var at := sim.relays[i]
-		var base := MeshInstance3D.new()
-		base.mesh = plate
-		base.position = sim.level.on_floor(at, 0.045)
-		base.basis = sim.level.floor_basis(at)
-		world.add_child(base)
-		for j in i + 1:
-			var bar := MeshInstance3D.new()
-			bar.mesh = contact
-			bar.position = Vector3((j - i * 0.5) * 0.30, 0.052, 0.0)
-			base.add_child(bar)
+		var press := Terrain.instrument(WEAPON_PRESS)
+		if i == 0:
+			press.find_child("SecondChevron", true, false).hide()
+			press.find_child("Chevron", true, false).position.y += 0.09
+		press.position = sim.level.on_floor(at)
+		var approach := at.direction_to(sim.start_pos() if i == 0 else sim.relays[0])
+		press.basis = sim.level.floor_basis(at) * Basis(Vector3.UP, atan2(approach.x, approach.y))
+		world.add_child(press)
 		var ring := Terrain.ground_light(at, float(sim.cfg["relays"]["radius"]), UI.WARN, true, sim.level)
 		world.add_child(ring)
 		relay_rings.append(ring)
@@ -545,10 +550,10 @@ func _weapon_relays() -> void:
 
 func _refresh_relays() -> void:
 	minimap_cell = Vector2i(-1, -1)
-	relay_trail.clear()
-	var active := 1 if sim.relay_left > 0.0 else 0
+	map_trail.clear()
+	var active := sim.active_relay()
 	for i in relay_rings.size():
-		var lit := not sim.extracting and sim.weapon_rank < 2 and i == active
+		var lit := i == active
 		var mat := relay_rings[i].mesh.material as ShaderMaterial
 		mat.set_shader_parameter("tint", UI.WARN if lit else Color(UI.DIM, 0.35))
 
@@ -698,7 +703,19 @@ func _build_hud() -> void:
 	uplink_pct = UI.label("", 9, UI.CHARGE)
 	uplink_pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hud.add_child(UI.place(uplink_pct, 236, 22, 80, 14))
-	_hud_panel(Rect2(522, 8, 108, 110), UI.ACCENT)
+	_hud_panel(Rect2(522, 8, 108, 124), UI.ACCENT)
+	pad_label = UI.label("", 7, UI.WARN)
+	pad_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud.add_child(UI.place(pad_label, 524, 114, 104, 13))
+	upgrade_panel = Panel.new()
+	upgrade_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	upgrade_panel.add_theme_stylebox_override("panel", UI.sb(Color("#282319"), UI.WARN))
+	hud.add_child(UI.place(upgrade_panel, 10, 51, 287, 37))
+	upgrade_title = UI.label("", 10, UI.WARN)
+	upgrade_detail = UI.label("", 8, UI.TEXT)
+	upgrade_panel.add_child(UI.place(upgrade_title, 9, 2, 270, 17))
+	upgrade_panel.add_child(UI.place(upgrade_detail, 9, 19, 270, 14))
+	upgrade_panel.hide()
 	beacon_label = UI.label("", 8, UI.TEXT)
 	beacon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud.add_child(UI.place(beacon_label, 526, 13, 100, 12))
@@ -768,6 +785,7 @@ func _prepare_notice_font() -> void:
 ## Crosshair, hit markers, the health bar, extraction progress, and red edges when hurt (strongest
 ## on the side the hit came from).
 func _draw_effects() -> void:
+	_draw_waypoint()
 	var c := CROSSHAIR
 	var cross_col := Color(UI.TEXT, 0.92)
 	if aim_zoom > 0.0:
@@ -867,8 +885,13 @@ func _draw_gun() -> void:
 	# The heat cue sits on the painted coil windows above the frame.
 	var heat_color := shot_color.lerp(DANGER, smoothstep(0.35, 0.90, sim.heat))
 	var heat_glow := smoothstep(0.25, 0.92, sim.heat)
-	for uv: Vector2 in weapon_model["vents"]:
+	var vents: Array = weapon_model["vents"]
+	for vent_index in vents.size():
+		var uv: Vector2 = vents[vent_index]
 		var coil: Vector2 = (uv - muzzle_uv) * size
+		if vent_index < sim.weapon_rank and aim_zoom < 0.5:
+			gun.draw_circle(coil, 3.0, Color(shot_color, 0.28), true, -1, true)
+			gun.draw_circle(coil, 1.55, shot_color.lightened(0.45), true, -1, true)
 		if heat_glow > 0.0 and aim_zoom < 0.5:
 			for i in range(4, 0, -1):
 				gun.draw_circle(coil, i * 1.7, Color(heat_color, heat_glow * 0.10), true, -1, true)
@@ -1011,43 +1034,107 @@ func _draw_minimap_tiles() -> void:
 func _draw_minimap() -> void:
 	var lv = sim.level
 	var px: float = 84.0 / lv.size
-	if relay_trail.size() >= 2:
-		minimap.draw_polyline(relay_trail, Color(UI.WARN, 0.68), 1.0)
+	var mission := _mission_target()
+	if map_trail.size() >= 2:
+		minimap.draw_polyline(map_trail, Color(RESCUE_COLOR if mission.is_finite() and sim.relay_left <= 0.0 else UI.WARN, 0.84), 1.15)
 	var ex: Vector2 = sim.exit_pos() / lv.cell_size * px
 	minimap.draw_rect(Rect2(ex - Vector2(2.5, 2.5), Vector2(5, 5)), SHOT_COLOR, false, 1.0)
-	if sim.weapon_rank < 2 and not sim.extracting:
+	var active := sim.active_relay()
+	if active >= 0:
 		for i in sim.relays.size():
 			var p: Vector2 = sim.relays[i] / lv.cell_size * px
-			var active := i == (1 if sim.relay_left > 0.0 else 0)
-			var color := UI.WARN if active else UI.DIM
-			minimap.draw_circle(p, 3.4 if active else 2.8, Color("#19232b"))
-			minimap.draw_arc(p, 3.2 if active else 2.6, -PI / 2.0, 1.5 * PI, 5, color, 1.0)
+			var color := UI.WARN if i == active else UI.DIM
+			minimap.draw_circle(p, 4.4, Color("#172028"))
 			for j in i + 1:
-				var x := p.x + (j - i * 0.5) * 1.6
-				minimap.draw_line(Vector2(x, p.y - 1), Vector2(x, p.y + 1), color, 1.0)
+				var tip := p + Vector2(0, j * 2.4 - i * 1.2 - 1.4)
+				minimap.draw_polyline(PackedVector2Array([tip + Vector2(-2.7, 2.3), tip, tip + Vector2(2.7, 2.3)]), color, 1.4, true)
+	if mission.is_finite():
+		var mark: Vector2 = mission / lv.cell_size * px
+		minimap.draw_arc(mark, 4.1, 0.0, TAU, 20, RESCUE_COLOR, 1.3, true)
+		minimap.draw_circle(sim.surveyor_at / lv.cell_size * px, 1.8, RESCUE_COLOR)
 	if not sim.wild.is_empty() and (sim.wild["seen"] or sim.wild["calmed"]):
 		var rc := Game.rarity_color(String(Game.model(String(sim.wild["model"]))["rarity"]))
 		minimap.draw_circle(sim.wild["pos"] / lv.cell_size * px, 2.0, rc)
+	var show_guards := mission.is_finite() and sim.rescue <= Sim.Rescue.WAVE
 	for e in sim.enemies:
-		if e["awake"]:
-			minimap.draw_circle(e["pos"] / lv.cell_size * px, 1.2, UI.BAD)
+		var point: Vector2 = e["pos"] / lv.cell_size * px
+		if (show_guards and e.get("pod_guard", false)) or (sim.rescue == Sim.Rescue.EVACUATE and e["guardian"]):
+			minimap.draw_arc(point, 2.3, 0, TAU, 12, UI.BAD, 1.1, true)
+		elif e["awake"]:
+			minimap.draw_circle(point, 1.2, UI.BAD)
 	var me: Vector2 = sim.pos / lv.cell_size * px
 	minimap.draw_line(me, me + sim.forward() * 5.0, UI.TEXT, 1.0)
 	minimap.draw_circle(me, 1.8, UI.TEXT)
 	minimap.draw_rect(Rect2(0, 0, 84, 84), UI.BORDER, false, 1.0)
 
 
-## Transmit the walking route while the link is live, including bends beyond the fog.
-func _map_relay_route(here: Vector2i) -> void:
-	if relay_field.is_empty():
-		relay_field = sim.level.distances(sim.level.cell_at(sim.relays[1]))
-	relay_trail.clear()
+func _mission_target() -> Vector2:
+	if sim.extracting or sim.rescue == Sim.Rescue.ABSENT:
+		return Vector2.INF
+	if not sim.rescue_mission and sim.rescue < Sim.Rescue.FOLLOW:
+		if sim.rescue == Sim.Rescue.SIGNAL or sim.pos.distance_to(sim.level.ridge_pod) > 8.0:
+			return Vector2.INF
+	match sim.rescue:
+		Sim.Rescue.SIGNAL, Sim.Rescue.WAVE, Sim.Rescue.DESCEND:
+			return sim.level.ridge_pod
+		Sim.Rescue.FOLLOW, Sim.Rescue.TRANSMIT:
+			return sim.radio_at
+		Sim.Rescue.EVACUATE:
+			return sim.exit_pos()
+	return Vector2.INF
+
+
+func _map_route(here: Vector2i) -> void:
+	map_trail.clear()
+	var at := Vector2.INF if sim.relay_left > 0.0 else _mission_target()
+	if not at.is_finite():
+		var pad := sim.active_relay()
+		if pad < 0:
+			return
+		at = sim.relays[pad]
+	elif at == sim.level.ridge_pod:
+		# Lead to the open ground below the roof.
+		at += at.direction_to(sim.start_pos()) * 2.3
+	var end := sim.level.cell_at(at)
+	if route_end != end:
+		route_end = end
+		route_field = sim.level.distances(end)
 	var cell := here
 	var px := 84.0 / sim.level.size
-	var steps := relay_field[cell.y * sim.level.size + cell.x]
+	var steps := route_field[cell.y * sim.level.size + cell.x]
 	for i in steps + 1:
-		relay_trail.append((Vector2(cell) + Vector2.ONE * 0.5) * px)
-		cell = sim.level.cell_at(sim.level.downhill(cell, relay_field))
+		map_trail.append((Vector2(cell) + Vector2.ONE * 0.5) * px)
+		cell = sim.level.cell_at(sim.level.downhill(cell, route_field))
+
+
+func _draw_waypoint() -> void:
+	var at := Vector2.INF if sim.relay_left > 0.0 else _mission_target()
+	var col := RESCUE_COLOR
+	var nameplate := ""
+	var height := 2.4
+	if at.is_finite():
+		nameplate = "POD" if sim.rescue < Sim.Rescue.FOLLOW else ("FIELD RADIO" if sim.rescue < Sim.Rescue.EVACUATE else "EXTRACTION")
+		if sim.rescue < Sim.Rescue.FOLLOW:
+			height = 3.6
+	else:
+		var pad := sim.active_relay()
+		if pad < 0:
+			return
+		at = sim.relays[pad]
+		nameplate = "WEAPON PAD I" if pad == 0 else "WEAPON PAD II"
+		col = UI.WARN
+	var point := sim.level.on_floor(at, height)
+	if camera.is_position_behind(point) or aim_zoom > 0.5:
+		return
+	var screen := camera.unproject_position(point) * SCREEN_SIZE / world_view.get_visible_rect().size
+	if not Rect2(52, 60, 536, 233).has_point(screen):
+		return
+	var font := ThemeDB.fallback_font
+	var caption := "%s  %dm" % [nameplate, roundi(sim.pos.distance_to(at))]
+	var origin := screen.round() - Vector2(52, 9)
+	effects_layer.draw_string_outline(font, origin, caption, HORIZONTAL_ALIGNMENT_CENTER, 104, 8, 3, Color("#102028"))
+	effects_layer.draw_string(font, origin, caption, HORIZONTAL_ALIGNMENT_CENTER, 104, 8, col)
+	effects_layer.draw_polyline(PackedVector2Array([screen + Vector2(-4, -5), screen, screen + Vector2(4, -5)]), col, 1.5, true)
 
 
 func _draw_uplink() -> void:
@@ -1081,6 +1168,14 @@ func _update_hud() -> void:
 		UI.set_text(hp_label, "%d HP" % ceili(sim.hp))
 		vitals_bar.queue_redraw()
 	UI.set_text(cells_label, "%d" % sim.cells)
+	var pad := sim.active_relay()
+	pad_label.visible = pad >= 0
+	if pad >= 0:
+		var legend := "WEAPON PAD I" if pad == 0 else "WEAPON PAD II"
+		if sim.relay_left > 0.0:
+			legend = "PAD II  ·  %ds" % ceili(sim.relay_left)
+		UI.set_text(pad_label, "%s  ·  %dm" % [legend, roundi(sim.pos.distance_to(sim.relays[pad]))])
+	upgrade_panel.visible = sim.time < upgrade_until
 	UI.set_text(beacon_label, "EXIT  " + _bearing(sim.exit_pos()))
 	if exposure_gauge != null:
 		var level := mini(10, floori(sim.radiation() * 10.0))
@@ -1093,32 +1188,58 @@ func _update_hud() -> void:
 	uplink_pct.visible = sim.extracting
 	if sim.extracting:
 		var pct := floori(100.0 * sim.extract_progress / float(sim.cfg["extract_seconds"]))
-		var outside := not sim.in_extraction_zone()
-		if pct != uplink_value or outside != uplink_paused:
-			if hold_ring != null and outside != uplink_paused:
+		var held := not sim.in_extraction_zone() or sim.waiting_for_escort() or sim.boarding != Sim.Boarding.CLEAR
+		if pct != uplink_value or held != uplink_paused:
+			if hold_ring != null and held != uplink_paused:
 				var perimeter := hold_ring.mesh.material as ShaderMaterial
-				perimeter.set_shader_parameter("tint", Color(UI.WARN if outside else SHOT_COLOR, 0.85))
+				perimeter.set_shader_parameter("tint", Color(UI.WARN if held else SHOT_COLOR, 0.85))
 			uplink_value = pct
-			uplink_paused = outside
-			var ink := UI.WARN if outside else UI.CHARGE
+			uplink_paused = held
+			var ink := UI.WARN if held else UI.CHARGE
 			objective.add_theme_color_override("font_color", ink)
 			uplink_pct.add_theme_color_override("font_color", ink)
-			UI.set_text(uplink_pct, "%d%% held" % pct if outside else "%d%%" % pct)
+			UI.set_text(uplink_pct, "%d%% held" % pct if held else "%d%%" % pct)
 			uplink_bar.queue_redraw()
 		var waves: Array = sim.cfg["extraction"]["waves"]
-		var action := "RETURN TO BEACON" if outside else "UPLINK"
+		var action := "HOLD LANDING ZONE" if sim.rescue == Sim.Rescue.EVACUATE else "UPLINK"
+		if not sim.in_extraction_zone():
+			action = "RETURN TO BEACON"
+		elif sim.waiting_for_escort():
+			action = "WAIT FOR SURVEYOR"
+		elif sim.boarding == Sim.Boarding.GUARDIAN:
+			action = "DEFEAT BEACON GUARDIAN"
+		elif sim.boarding == Sim.Boarding.PERIMETER:
+			action = "CLEAR LANDING ZONE"
 		UI.set_text(objective, "%s  ·  Wave %d/%d" % [action, sim.waves_sent, waves.size()] if not waves.is_empty() else action)
 	else:
 		var goal := "Reach the extraction beacon"
-		if sim.relay_left > 0.0:
-			goal = "Relay II  ·  %s  ·  %ds for %s" % [_bearing(sim.relays[1]), ceili(sim.relay_left), sim.weapon["upgrades"][1]["name"]]
+		if _mission_target().is_finite():
+			match sim.rescue:
+				Sim.Rescue.SIGNAL, Sim.Rescue.WAVE, Sim.Rescue.DESCEND:
+					goal = "Meet the surveyor at the pod  ·  " + _bearing(sim.level.ridge_pod)
+					var guards := sim.pod_guards_left()
+					if guards > 0:
+						goal = "Clear the pod guards  ·  %d left  ·  %s" % [guards, _bearing(sim.level.ridge_pod)]
+				Sim.Rescue.FOLLOW:
+					goal = "Escort to the field radio  ·  " + _bearing(sim.radio_at)
+				Sim.Rescue.TRANSMIT:
+					var order := "Cover the radio"
+					if sim.radio_contested:
+						order = "Clear hostiles from the radio"
+					elif sim.pos.distance_to(sim.radio_at) > float(sim.cfg["rescue"]["cover_radius"]):
+						order = "Return to radio range"
+					goal = "%s  ·  %d%% sent" % [order, floori(100.0 * sim.radio_progress / float(sim.cfg["rescue"]["transmit_seconds"]))]
+				Sim.Rescue.EVACUATE:
+					goal = "Wait for the surveyor at the beacon" if sim.in_extraction_zone() and sim.waiting_for_escort() else "Escort to extraction  ·  " + _bearing(sim.exit_pos())
+		elif sim.relay_left > 0.0:
+			goal = "Weapon pad II  ·  %s  ·  %ds for %s" % [_bearing(sim.relays[1]), ceili(sim.relay_left), sim.weapon["upgrades"][1]["name"]]
 		elif not sim.wild.is_empty() and sim.wild["seen"] and not sim.wild["calmed"] and sim.pos.distance_to(sim.wild["pos"]) < 6.0:
 			goal = "Stand beside %s to calm it" % _wild_name()
 		elif not sim.relays.is_empty() and sim.weapon_rank < 2:
 			if sim.weapon_rank == 1 and sim.pos.distance_to(sim.relays[0]) <= float(sim.cfg["relays"]["radius"]):
-				goal = "Step off relay I, then cross it again to retry"
+				goal = "Step off weapon pad I and back on to retry"
 			else:
-				var action := "Cross relay I" if sim.weapon_rank == 0 else "Retry at relay I"
+				var action := "Weapon pad I" if sim.weapon_rank == 0 else "Retry at weapon pad I"
 				goal = "%s  ·  %s  ·  %s" % [action, _bearing(sim.relays[0]), sim.weapon["upgrades"][sim.weapon_rank]["name"]]
 		elif not sim.wild.is_empty() and sim.wild["calmed"]:
 			goal = "%s is following you" % _wild_name()
@@ -1218,8 +1339,7 @@ func _play(dt: float) -> void:
 	var here: Vector2i = sim.level.cell_at(sim.pos)
 	if here != minimap_cell:
 		minimap_cell = here
-		if sim.relay_left > 0.0:
-			_map_relay_route(here)
+		_map_route(here)
 		var revealed := false
 		for y in range(here.y - 3, here.y + 4):
 			for x in range(here.x - 3, here.x + 4):
@@ -1361,10 +1481,24 @@ func _react(ev: Dictionary) -> void:
 			_refresh_relays()
 			sfx.play("armory_latch", 0.85)
 			var ammo: Dictionary = sim.weapon["upgrades"][ev["rank"] - 1]
-			_say(String(ammo["name"]).to_upper() + " rounds loaded", UI.WARN)
+			upgrade_title.text = "WEAPON UPGRADE %s   ·   %s" % ["I" if ev["rank"] == 1 else "II", String(ammo["name"]).to_upper()]
+			upgrade_detail.text = ammo["tip"]
+			upgrade_until = sim.time + 4.5
+		"escort_joined", "radio_start", "radio_sent":
+			minimap_cell = Vector2i(-1, -1)
+			match ev["type"]:
+				"escort_joined":
+					_say("Surveyor with you. Lead them to the field radio.", RESCUE_COLOR)
+					sfx.play("greeting")
+				"radio_start":
+					_say("Transmitting pickup coordinates. Incoming hostiles!", RESCUE_COLOR)
+					sfx.play("spawn")
+				"radio_sent":
+					_say("Pickup inbound. Clear the guardian and hold the beacon.", RESCUE_COLOR)
+					sfx.play("greeting")
 		"relay_expired", "relay_restart":
 			_refresh_relays()
-			_say("Link lost. Cross relay I again to retry." if ev["type"] == "relay_expired" else "Link restored. Reach relay II!", UI.WARN)
+			_say("Link lost. Cross weapon pad I again to retry." if ev["type"] == "relay_expired" else "Link restored. Reach weapon pad II!", UI.WARN)
 		"extract_start":
 			_refresh_relays()
 			sfx.play("extract", 0.7)
@@ -1616,6 +1750,7 @@ func _intro() -> Armory:
 	armory.weapon = sim.weapon
 	armory.region = region
 	armory.rule = sim.rule
+	armory.rescue_mission = sim.rescue_mission
 	armory.elapsed_at_entry = float(params.get("armory_elapsed", 0.0))
 	armory.launch.connect(_begin)
 	armory.back.connect(_leave)
@@ -1695,8 +1830,11 @@ func _finish() -> void:
 		var rescued := CompanionReveal.new()
 		rescued.model = found
 		box.add_child(UI.place(rescued, 350, 130, 118, 87))
-		var label := UI.label("%s made it out with you." % Game.model_name(found), 8, UI.GOOD)
+		var message := "The surveyor and %s made it back to camp." if res["survivor"] else "%s made it out with you."
+		var label := UI.label(message % Game.model_name(found), 8, UI.GOOD)
 		box.add_child(UI.place(label, 172, 222, 296, 12))
+	elif res["survivor"]:
+		box.add_child(UI.place(UI.label("The surveyor made it back to camp.", 8, UI.GOOD), 172, 218, 296, 12))
 	elif bool(res["calmed"]):
 		box.add_child(UI.place(UI.label("The creature you calmed fled back into the dark.", 8, UI.WARN), 172, 218, 296, 12))
 	box.add_child(UI.place(UI.primary(UI.button("MEET CREATURE" if found != "" else "BACK TO CAMP", _leave, 10)), 348, 240, 120, 24))

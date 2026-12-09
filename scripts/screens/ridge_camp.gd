@@ -1,6 +1,7 @@
 extends Control
-## A view from camp. The dish and the lamp are the only cues to the optional trail.
+## The surveyor's answering lamp marks the departure point for the rescue.
 
+const UI = preload("res://scripts/ui.gd")
 const CoreArt = preload("res://scripts/presentation/core_art.gd")
 const SignalLight = preload("res://scripts/presentation/ridge_signal.gd")
 const VALLEY = preload("res://assets/art/expedition/camp-valley.webp")
@@ -17,12 +18,17 @@ var powered := false
 var settled := false
 var first_turn := false
 var observed := false
+var mission_button: Button
 
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
+	mission_button = UI.primary(UI.button("Rescue surveyor", set_out.emit, 9), UI.WARN)
+	mission_button.tooltip_text = "Clear the pod guards, cover the surveyor’s radio call, and defend the landing zone together."
+	add_child(mission_button)
+	mission_button.size = Vector2(107, 24)
 	hide()
 	set_process(false)
 
@@ -33,6 +39,8 @@ func open() -> void:
 	first_turn = powered and not settled and int(Game.save.get("camp_seen", 0)) == 0
 	observed = false
 	age = 0.0
+	mission_button.visible = Game.ridge_waiting(Game.ridge_region())
+	mission_button.position = (size * RIDGE + Vector2(-82, 18)).round()
 	show()
 	set_process(true)
 	queue_redraw()
@@ -53,7 +61,7 @@ func _process(dt: float) -> void:
 
 
 func _can_visit_ridge(at: Vector2) -> bool:
-	return powered and not settled and age >= SIGNAL_START + SignalLight.REPLY_DELAY and at.distance_to(size * RIDGE) < 16.0
+	return mission_button.visible and at.distance_to(size * RIDGE) < 16.0
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -78,6 +86,10 @@ func _draw() -> void:
 		_glint(lamp, 15.0, SignalLight.HOME, SignalLight.flashes(time))
 		if not settled and time >= SignalLight.REPLY_DELAY:
 			_glint(size * RIDGE, 10.5, SignalLight.LAMP, SignalLight.flashes(time, true))
+	if mission_button.visible:
+		var target := size * RIDGE
+		draw_arc(target, 6.0, 0, TAU, 24, SignalLight.LAMP, 1.2, true)
+		draw_polyline(PackedVector2Array([target + Vector2(0, 7), target + Vector2(0, 12), target + Vector2(-6, 18)]), SignalLight.LAMP, 1.0, true)
 	if settled:
 		var tent := Rect2(ship.position + ship.size * Vector2(0.95, 0.55), Vector2(size.x * 0.26, size.x * 0.26 * SHELTER.get_height() / SHELTER.get_width()))
 		_shadow(tent.position + tent.size * Vector2(0.51, 0.79), tent.size * Vector2(0.36, 0.085))

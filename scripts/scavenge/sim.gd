@@ -98,13 +98,23 @@ var events: Array = []
 var wild: Dictionary = {}
 
 ## The stranded surveyor starts on the pod roof and joins a run on foot.
-enum Rescue {ABSENT, SIGNAL, WAVE, DESCEND, FOLLOW}
+enum Rescue {ABSENT, SIGNAL, WAVE, DESCEND, FOLLOW, TRANSMIT, EVACUATE}
+enum Boarding {CLEAR, GUARDIAN, PERIMETER}
 const POD_ROOF := 1.30
 var rescue := Rescue.ABSENT
+var rescue_mission := false
+var radio_at := Vector2.INF
+var radio_progress := 0.0
+var radio_contested := false
+var boarding := Boarding.CLEAR
+var _station_approach := PackedInt32Array()
+var _last_wave_bearing := Vector2.ZERO
 var surveyor_at := Vector2.ZERO
 var surveyor_facing := Vector2.RIGHT
 var surveyor_lift := 0.0
 var surveyor_stride := 0.0
+var surveyor_walking := false
+var _escort_side := 1.0
 var greeting_time := 0.0
 var _step_off := Vector2.ZERO
 
@@ -172,6 +182,77 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 	if wild_model != "":
 		_place_wild(wild_model)
 	_place_relays()
+	if rescue == Rescue.SIGNAL:
+		_place_field_radio()
+		_post_pod_guards()
+
+
+## The crawler covers the approach, the skitter starts on the other flank, and the brute holds the pod.
+func _post_pod_guards() -> void:
+	var pod := level.ridge_pod
+	var start := start_pos()
+	var forward_lane := pod.direction_to(start)
+	var across := forward_lane.orthogonal()
+	var walk := level.distances(level.start)
+	var sites: Array[Vector2] = []
+	var center := level.cell_at(pod)
+	for y in range(-4, 5):
+		for x in range(-4, 5):
+			var cell := center + Vector2i(x, y)
+			if not level.is_open(cell) or walk[level._index(cell)] < 0:
+				continue
+			var at := level.center_of(cell)
+			if at.distance_squared_to(pod) <= 64.0 and at.distance_squared_to(start) >= 49.0 and level.line_of_sight(at, pod):
+				sites.append(at)
+	var posts := {"crawler": Vector2(5, -3), "skitter": Vector2(4, 3), "brute": Vector2(1.8, 0)}
+	for kind: String in posts:
+		var offset: Vector2 = posts[kind]
+		var post := pod + forward_lane * offset.x + across * offset.y
+		var best := INF
+		var spot := Vector2.INF
+		for at in sites:
+			var score := at.distance_squared_to(post)
+			if score < best and not _blocked(at, float(cfg["kinds"][kind]["radius"])):
+				spot = at
+				best = score
+		if spot.is_finite():
+			_spawn(kind, spot, false)["pod_guard"] = true
+			sites.erase(spot)
+
+
+func pod_guards_left() -> int:
+	var remaining := 0
+	for e: Dictionary in enemies:
+		if e.get("pod_guard", false):
+			remaining += 1
+	return remaining
+
+
+## Put the radio in open fighting space between the capsule and the exit, away from weapon pads.
+func _place_field_radio() -> void:
+	var approach := level.ridge_pod + surveyor_facing * 2.3
+	var outbound := level.distances(level.cell_at(approach))
+	if outbound[level._index(level.exit)] < 0:
+		outbound = level.distances(level.start)
+	var inward := level.distances(level.exit)
+	var shortest := outbound[level._index(level.exit)]
+	var best := INF
+	for i in outbound.size():
+		if outbound[i] < 3 or inward[i] < 3:
+			continue
+		var cell := Vector2i(i % level.size, i / level.size)
+		var at := level.center_of(cell)
+		if _blocked(at, 0.5):
+			continue
+		var score := absf(outbound[i] - inward[i]) + absf(outbound[i] + inward[i] - shortest - 4) * 1.5
+		for side: Vector2i in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]:
+			if not level.is_open(cell + side):
+				score += 6.0
+		for relay in relays:
+			score += maxf(0.0, 5.0 - at.distance_to(relay)) * 4.0
+		if score < best:
+			best = score
+			radio_at = at
 
 
 ## Pick successive chambers about a third and two thirds of the way out, preferring
@@ -329,6 +410,12 @@ func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false, req
 	_update_relays(dt)
 
 
+func active_relay() -> int:
+	if relays.is_empty() or weapon_rank >= 2 or extracting:
+		return -1
+	return 1 if relay_left > 0.0 else 0
+
+
 func _update_relays(dt: float) -> void:
 	if relays.is_empty() or weapon_rank == 2 or state != "playing" or extracting:
 		return
@@ -379,16 +466,35 @@ func _update_extraction(dt: float) -> void:
 	if not extracting:
 		if d > float(cfg["extract_radius"]):
 			return
+		if (rescue_mission or rescue >= Rescue.FOLLOW) and (rescue != Rescue.EVACUATE or waiting_for_escort()):
+			return
 		extracting = true
+		if rescue == Rescue.EVACUATE:
+			_station_approach = level.distances(level.exit)
+			for e: Dictionary in enemies:
+				if e["guardian"]:
+					e["awake"] = true
 		relay_left = 0.0
 		events.append({"type": "extract_start"})
 	var waves: Array = x.get("waves", [])
 	while waves_sent < waves.size() and extract_progress >= float(waves[waves_sent]["at"]):
 		_send_wave(waves[waves_sent]["pack"], waves_sent)
 		waves_sent += 1
-	if d <= float(x.get("hold_radius", cfg["extract_radius"])):
+	if d <= float(x.get("hold_radius", cfg["extract_radius"])) and not waiting_for_escort():
 		_outside_zone = false
-		extract_progress += dt
+		var next := extract_progress + dt
+		if rescue == Rescue.EVACUATE:
+			var landing := float(cfg["extract_seconds"]) - float(cfg["rescue"]["boarding_seconds"])
+			if next >= landing:
+				boarding = Boarding.CLEAR
+				if enemies.any(func(e): return e["guardian"]):
+					boarding = Boarding.GUARDIAN
+				elif _hostiles_at(exit_pos()):
+					boarding = Boarding.PERIMETER
+				if boarding != Boarding.CLEAR:
+					extract_progress = maxf(extract_progress, landing)
+					return
+		extract_progress = next
 		if extract_progress >= float(cfg["extract_seconds"]):
 			state = "extracted"
 	elif not _outside_zone:
@@ -397,17 +503,33 @@ func _update_extraction(dt: float) -> void:
 
 
 func _send_wave(pack: Array, index: int) -> void:
-	var at = _reinforce_spot(cfg.get("extraction", {}).get("spawn_band", [5, 11]))
+	var at
+	if rescue == Rescue.EVACUATE:
+		var entry := _intercept_site(exit_pos(), _last_wave_bearing)
+		if entry.is_finite():
+			at = entry
+			_last_wave_bearing = exit_pos().direction_to(entry)
 	if at == null:
-		at = exit_pos() + Vector2.from_angle(rng.randf() * TAU) * 4.0
+		at = _reinforce_spot(cfg.get("extraction", {}).get("spawn_band", [5, 11]))
+	if at == null:
+		at = level.center_of(level.exit + Vector2i.RIGHT) if level.is_open(level.exit + Vector2i.RIGHT) else exit_pos()
+	var runner := false
 	for kind in pack:
-		_spawn(String(kind), at + Vector2(rng.randf_range(-0.6, 0.6), rng.randf_range(-0.6, 0.6)), true)
+		var spot: Vector2 = at + Vector2(rng.randf_range(-0.6, 0.6), rng.randf_range(-0.6, 0.6))
+		var hostile := _spawn(String(kind), at if _blocked(spot, float(cfg["kinds"][kind]["radius"])) else spot, true)
+		if rescue == Rescue.EVACUATE and kind == "skitter" and not runner:
+			hostile["station"] = Rescue.EVACUATE
+			runner = true
 	events.append({"type": "wave", "index": index, "at": at, "count": (cfg.get("extraction", {}).get("waves", []) as Array).size()})
 
 
 ## Whether the extraction zone holds the survivor (where the uplink charges).
 func in_extraction_zone() -> bool:
 	return pos.distance_to(exit_pos()) <= float(cfg.get("extraction", {}).get("hold_radius", cfg["extract_radius"]))
+
+
+func waiting_for_escort() -> bool:
+	return rescue == Rescue.EVACUATE and surveyor_at.distance_to(exit_pos()) > float(cfg["extraction"]["hold_radius"])
 
 
 ## Starts a dash along `move` (strafe right, forward; the facing direction when idle). Returns
@@ -840,7 +962,9 @@ func _update_enemies(dt: float) -> void:
 		var dist := to.length()
 		if not e["awake"]:
 			var wake := float(cfg.get("guardian_wake", 8.0)) if e["guardian"] else float(cfg["sight"])
-			if dist < wake and level.line_of_sight(e["pos"], pos):
+			if e.get("pod_guard", false) and pos.distance_squared_to(level.ridge_pod) < 100.0:
+				e["awake"] = true
+			elif dist < wake and level.line_of_sight(e["pos"], pos):
 				e["awake"] = true
 			continue
 		if e["stagger"] > 0.0:
@@ -884,6 +1008,17 @@ func _update_enemies(dt: float) -> void:
 			continue
 		var enemy_radius: float = e["radius"]
 		var radius := enemy_radius * 0.8
+		if e.get("station", -1) == rescue:
+			var station := radio_at if rescue == Rescue.TRANSMIT else exit_pos()
+			if at.distance_squared_to(station) > 1.0:
+				var waypoint := station
+				if not _clear_path(at, station, radius):
+					waypoint = level.downhill(level.cell_at(at), _station_approach)
+					if not _clear_path(at, waypoint, radius):
+						waypoint = level.center_of(level.cell_at(at))
+				var advance_to := at.move_toward(waypoint, float(e["speed"]) * dt)
+				e["pos"] = _slide(at, advance_to - at, radius)
+			continue
 		var charge: Dictionary = e["charge"]
 		var can_charge: bool = sees and not charge.is_empty() and e["charge_ready"] <= 0.0 \
 			and dist >= float(charge["range"][0]) and dist <= float(charge["range"][1])
@@ -1187,14 +1322,15 @@ func calm_progress() -> float:
 
 
 func _update_survivor(dt: float) -> void:
+	surveyor_walking = false
 	match rescue:
 		Rescue.SIGNAL:
-			if surveyor_at.distance_to(pos) < 6.0 and level.line_of_sight(surveyor_at, pos):
+			if not extracting and surveyor_at.distance_to(pos) < 6.0 and level.line_of_sight(surveyor_at, pos):
 				rescue = Rescue.WAVE
 		Rescue.WAVE:
 			greeting_time += dt
 			surveyor_facing = surveyor_at.direction_to(pos)
-			if greeting_time >= 1.2 and level.ridge_pod.distance_to(pos) <= 3.0 and level.line_of_sight(surveyor_at, pos):
+			if greeting_time >= 1.2 and level.ridge_pod.distance_to(pos) <= 3.0 and pod_guards_left() == 0 and level.line_of_sight(surveyor_at, pos):
 				_step_off = level.ridge_pod + level.ridge_pod.direction_to(pos) * 1.52
 				greeting_time = 0.0
 				rescue = Rescue.DESCEND
@@ -1206,22 +1342,106 @@ func _update_survivor(dt: float) -> void:
 			surveyor_lift = POD_ROOF * (1.0 - t * t) + 0.18 * sin(t * PI)
 			if t >= 1.0:
 				rescue = Rescue.FOLLOW
-		Rescue.FOLLOW:
-			var gap := surveyor_at.distance_to(pos)
-			if gap <= 1.45:
-				return
-			var target := pos
-			if not _clear_path(surveyor_at, pos, 0.24):
-				target = _downhill(surveyor_at, level.cell_at(pos))
-				# Align with this cell before turning a tight corner.
-				if not _clear_path(surveyor_at, target, 0.24):
-					target = level.center_of(level.cell_at(surveyor_at))
-			var travel := minf(gap - 1.25, float(cfg["player"]["speed"]) * 1.15 * dt)
-			var next := _slide(surveyor_at, surveyor_at.direction_to(target) * minf(travel, surveyor_at.distance_to(target)), 0.24)
-			if not surveyor_at.is_equal_approx(next):
-				surveyor_facing = surveyor_at.direction_to(next)
-				surveyor_stride += surveyor_at.distance_to(next) * 4.4
-				surveyor_at = next
+				events.append({"type": "escort_joined"})
+		Rescue.FOLLOW, Rescue.EVACUATE:
+			if rescue == Rescue.FOLLOW and pos.distance_to(radio_at) < float(cfg["rescue"]["cover_radius"]):
+				_walk_surveyor(radio_at, dt)
+				if surveyor_at.distance_to(radio_at) < 0.65:
+					rescue = Rescue.TRANSMIT
+					surveyor_facing = Vector2.UP
+					_radio_intercept()
+					events.append({"type": "radio_start"})
+			elif rescue == Rescue.EVACUATE and in_extraction_zone():
+				# Take cover beside the beacon for the final defense.
+				_walk_surveyor(exit_pos() + Vector2(1.3, 0.0), dt)
+			else:
+				_walk_surveyor(_escort_position(), dt)
+		Rescue.TRANSMIT:
+			radio_contested = _hostiles_at(radio_at)
+			if not radio_contested and pos.distance_to(radio_at) <= float(cfg["rescue"]["cover_radius"]):
+				radio_progress += dt
+				if radio_progress >= float(cfg["rescue"]["transmit_seconds"]):
+					rescue = Rescue.EVACUATE
+					events.append({"type": "radio_sent"})
+
+
+func _hostiles_at(station: Vector2) -> bool:
+	var radius := float(cfg["rescue"]["contested_radius"])
+	for e: Dictionary in enemies:
+		if e["awake"] and station.distance_squared_to(e["pos"]) <= radius * radius and level.line_of_sight(station, e["pos"]):
+			return true
+	return false
+
+
+func _escort_position() -> Vector2:
+	var gap := surveyor_at.distance_to(pos)
+	if gap > 5.0:
+		return pos
+	var ahead := forward()
+	var side := ahead.orthogonal()
+	for hand: float in [_escort_side, -_escort_side]:
+		var quarter := pos - ahead * 2.5 + side * hand * 1.25
+		if _clear_path(pos, quarter, 0.24):
+			_escort_side = hand
+			if gap < 3.0 and (surveyor_at - pos).dot(ahead) > 0.3:
+				var aside := pos + side * hand * 1.3
+				if _clear_path(surveyor_at, aside, 0.24):
+					return aside
+			return quarter
+	for distance: float in [2.5, 1.4]:
+		var behind := pos - ahead * distance
+		if _clear_path(pos, behind, 0.24):
+			return behind
+	return surveyor_at if gap <= 2.0 else pos
+
+
+func _walk_surveyor(target: Vector2, dt: float) -> void:
+	if surveyor_at.distance_squared_to(target) < 0.10:
+		return
+	if not _clear_path(surveyor_at, target, 0.24):
+		target = _downhill(surveyor_at, level.cell_at(target))
+		if not _clear_path(surveyor_at, target, 0.24):
+			target = level.center_of(level.cell_at(surveyor_at))
+	var travel := minf(surveyor_at.distance_to(target), float(cfg["player"]["speed"]) * 1.18 * dt)
+	var next := _slide(surveyor_at, surveyor_at.direction_to(target) * travel, 0.24)
+	if not surveyor_at.is_equal_approx(next):
+		surveyor_walking = true
+		surveyor_facing = surveyor_at.direction_to(next)
+		surveyor_stride += surveyor_at.distance_to(next) * 4.4
+		surveyor_at = next
+
+
+## The call draws two approaches. Pick reachable cells and favor cover and opposing bearings.
+func _radio_intercept() -> void:
+	_station_approach = level.distances(level.cell_at(radio_at))
+	var first := Vector2.ZERO
+	for pack: Array in cfg["rescue"]["intercept"]:
+		var at := _intercept_site(radio_at, first)
+		if at.is_finite():
+			for j in pack.size():
+				var spot := at + Vector2(0.42 * j, 0.0)
+				var hostile := _spawn(String(pack[j]), at if _blocked(spot, 0.5) else spot, true)
+				if pack[j] == "skitter":
+					hostile["station"] = Rescue.TRANSMIT
+			first = radio_at.direction_to(at)
+
+
+func _intercept_site(station: Vector2, previous: Vector2) -> Vector2:
+	var best := -INF
+	var at := Vector2.INF
+	for i in _station_approach.size():
+		if _station_approach[i] < 3 or _station_approach[i] > 8:
+			continue
+		var site := level.center_of(Vector2i(i % level.size, i / level.size))
+		if site.distance_to(pos) < 4.0 or _blocked(site, 0.55):
+			continue
+		var score := -absf(_station_approach[i] - 4) - previous.dot(station.direction_to(site)) * 4.0
+		if not level.line_of_sight(pos, site):
+			score += 3.0
+		if score > best:
+			at = site
+			best = score
+	return at
 
 
 func abandon() -> void:
@@ -1233,6 +1453,6 @@ func abandon() -> void:
 func result() -> Dictionary:
 	var kept := cells if state == "extracted" else floori(cells * float(cfg["death_keep"]))
 	var found := String(wild["model"]) if not wild.is_empty() and wild["calmed"] and state == "extracted" else ""
-	var home := state == "extracted" and rescue == Rescue.FOLLOW and surveyor_at.distance_to(exit_pos()) <= float(cfg["extraction"]["hold_radius"]) + 1.5
+	var home := state == "extracted" and rescue == Rescue.EVACUATE and surveyor_at.distance_to(exit_pos()) <= float(cfg["extraction"]["hold_radius"]) + 1.5
 	return {"state": state, "cells": cells, "kept": kept, "kills": kills, "time": time, "creature": found, "survivor": home,
 		"wild": String(wild.get("model", "")), "calmed": not wild.is_empty() and bool(wild["calmed"])}

@@ -60,8 +60,13 @@ static func draw(c: CanvasItem, b, e, hovered: bool) -> void:
 		BossRig.draw(c, e.kind, texture, source, body, tint, distance, phase_offset)
 
 	c.draw_set_transform(Vector2.ZERO)
+	if e.shield > 0.0 and e.max_shield > 0.0:
+		var radius := length * 0.5 + 1.9
+		var charge := clampf(e.shield / e.max_shield, 0.0, 1.0)
+		c.draw_arc(p, radius, -PI / 2.0, TAU - PI / 2.0, 40, Color("#193b50"), 1.6, true)
+		c.draw_arc(p, radius, -PI / 2.0, TAU * charge - PI / 2.0, maxi(2, ceili(40 * charge)), Color("#83d9ff"), 1.25, true)
 	# Use a stable screen-space anchor so the readout stays clear of feet and armor as they turn.
-	_draw_readouts(c, b.time, e, p - Vector2(0, footprint.length() / 2.0 + 3.0), length, heavy, hovered)
+	_draw_readouts(c, e, p - Vector2(0, footprint.length() / 2.0 + 3.0), length, heavy, hovered)
 
 
 static func _mesh_uvs() -> PackedVector2Array:
@@ -124,7 +129,7 @@ static func _draw_treads(c: CanvasItem, body: Rect2, distance: float) -> void:
 			c.draw_line(Vector2(x - body.size.x * 0.072, y), Vector2(x + body.size.x * 0.072, y), tread, 0.75, true)
 
 
-static func _draw_readouts(c: CanvasItem, time: float, e, anchor: Vector2, length: float, heavy: bool, hovered: bool) -> void:
+static func _draw_readouts(c: CanvasItem, e, anchor: Vector2, length: float, heavy: bool, hovered: bool) -> void:
 	var width := maxf(17.0, length * 0.85) if heavy else 13.0
 	var origin := anchor - Vector2(width / 2.0, 0)
 	var show_health: bool = e.hp < e.max_hp or heavy or hovered or e.shield > 0.0
@@ -137,35 +142,6 @@ static func _draw_readouts(c: CanvasItem, time: float, e, anchor: Vector2, lengt
 		var bar := Rect2(origin, Vector2(width, 2.0))
 		c.draw_rect(bar.grow(0.75), Color("#0d141b"))
 		c.draw_rect(Rect2(origin, Vector2(width * life, 2.0)), Color("#ef7566").lerp(Color("#9fd4a7"), life))
-		if e.shield > 0.0:
-			var shield_origin := origin - Vector2(0, 2.5)
-			c.draw_rect(Rect2(shield_origin, Vector2(width, 1.5)), Color("#182f40"))
-			c.draw_rect(Rect2(shield_origin, Vector2(width * e.shield / e.max_shield, 1.5)), Color("#83d9ff"))
 	if heavy:
 		var mark := Icons.tex("skull" if e.boss else "crown")
 		c.draw_texture(mark, element_pos - Vector2(9, 3), Color("#ff9a80") if e.boss else Color("#ffd166"))
-
-	# Keep status icons beside the chip when the health bar is hidden.
-	var pip := anchor + Vector2(width / 2.0 + 3.0 if show_health else 5.0, 1.0)
-	if e.armor > 0.0:
-		var shield := PackedVector2Array([pip + Vector2(-1.5, -1.4), pip + Vector2(1.5, -1.4),
-			pip + Vector2(1, 0.6), pip + Vector2(0, 1.5), pip + Vector2(-1, 0.6)])
-		c.draw_colored_polygon(shield, Color("#d7e2ea"))
-		pip.x += 4
-	if e.regen > 0.0:
-		c.draw_line(pip - Vector2(1.5, 0), pip + Vector2(1.5, 0), Color("#7bd88f"))
-		c.draw_line(pip - Vector2(0, 1.5), pip + Vector2(0, 1.5), Color("#7bd88f"))
-		pip.x += 4
-	if not e.dots.is_empty():
-		c.draw_circle(pip, 1.3, Color("#8fdc5a"))
-		pip.x += 4
-	if not e.tracer.is_empty():
-		c.draw_arc(pip, 1.8, 0, TAU, 10, Color("#f6ffa6"), 1.0, true)
-		pip.x += 5
-	if e.stun_time > 0.0 or e.slow_time > 0.0:
-		var status_color := Color("#ffefa1") if e.stun_time > 0.0 else Color("#94dcff")
-		c.draw_arc(pip, 1.6, time * 5.0, time * 5.0 + PI * 1.5, 8, status_color, 1.2, true)
-		pip.x += 5
-	for cls in e.residue:
-		c.draw_circle(pip, 1.5, Game.type_color(String(cls)).lightened(0.2))
-		pip.x += 4

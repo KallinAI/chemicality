@@ -244,6 +244,13 @@
   "medkit_hp": 35,
   "extract_radius": 1.6,
   "extract_seconds": 40.0,
+  "rescue": {
+    "transmit_seconds": 9.0,
+    "cover_radius": 5.5,
+    "contested_radius": 4.5,
+    "boarding_seconds": 10.0,
+    "intercept": [["skitter", "crawler"], ["brute", "skitter"]]
+  },
   "relays": {
     "radius": 1.35,
     "travel_allowance": 1.2,

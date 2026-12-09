@@ -131,7 +131,7 @@ class Model:
     def hull(self, sections, color, **kwargs):
         self.sweep(sections, color, profile=CHINE, flat=True, **kwargs)
 
-    def save(self, name):
+    def save(self, name, *, texture=None, textured_finishes=()):
         DEST.mkdir(parents=True, exist_ok=True)
         blob = bytearray()
         doc = {
@@ -145,6 +145,9 @@ class Model:
             "materials": [],
         }
         finishes = {}
+        if texture:
+            doc["images"] = [{"uri": texture}]
+            doc["textures"] = [{"source": 0}]
 
         def accessor(data, fmt, typ, component, bounds=False, normalized=False):
             arr = np.ascontiguousarray(data, dtype=fmt)
@@ -180,6 +183,8 @@ class Model:
                     if finish == "signal":
                         mat["extensions"] = {"KHR_materials_unlit": {}}
                         doc["extensionsUsed"] = ["KHR_materials_unlit"]
+                    if finish in textured_finishes:
+                        mat["pbrMetallicRoughness"]["baseColorTexture"] = {"index": 0}
                     doc["materials"].append(mat)
                 positions, normals, colors, uvs, indices = zip(*pieces)
                 offsets = np.cumsum([0] + [len(p) for p in positions[:-1]])

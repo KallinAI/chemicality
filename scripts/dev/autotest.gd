@@ -1667,16 +1667,32 @@ func _check_ridge_rescue(cfg: Dictionary) -> void:
 		var index := lv._index(lv.cell_at(approach))
 		var from := lv.distances(lv.start)
 		var onward := lv.distances(lv.exit)
+		var radio := lv._index(lv.cell_at(run.radio_at))
+		sites_ok = sites_ok and from[radio] > 0 and onward[radio] > 2 and lv.footprint_open(run.radio_at, 0.5)
+		sites_ok = sites_ok and run.pod_guards_left() == 3 and roof.distance_to(run.pos) >= 16.0
+		for enemy: Dictionary in run.enemies:
+			if enemy.get("pod_guard", false):
+				sites_ok = sites_ok and from[lv._index(lv.cell_at(enemy["pos"]))] >= 0 and not run._blocked(enemy["pos"], enemy["radius"])
 		sites_ok = sites_ok and lv.line_of_sight(run.pos, roof) and lv.line_of_sight(roof, lv.lander_at) \
 			and lv.floor_height(roof) - lv.floor_height(lv.lander_at) > 0.8 and not lv.footprint_open(roof, 0.25) \
 			and from[index] > 0 and onward[index] > 0 and from[index] + onward[index] >= from[lv._index(lv.exit)] + 4
-	_check(sites_ok, "the visible uphill pod adds a reachable detour off the extraction route across different canyon layouts")
+	_check(sites_ok, "the uphill pod and all three guards occupy a reachable detour across different canyon layouts")
 
 	var sim := ScavengeSim.new(cfg, 87, "transition", 0, "Ti", true)
-	sim.enemies.clear()
-	sim.pos = sim.level.ridge_pod + sim.level.ridge_pod.direction_to(sim.pos) * 2.4
+	var guardian: Dictionary = sim.enemies.filter(func(e): return e["guardian"]).front()
+	sim.enemies = sim.enemies.filter(func(e): return e.get("pod_guard", false))
+	sim.rescue_mission = true
+	sim.pos = sim.exit_pos()
+	sim.step(0.04, Vector2.ZERO)
+	_check(not sim.extracting, "taking the rescue mission reserves extraction for both travelers")
+	sim.pos = sim.level.ridge_pod + sim.level.ridge_pod.direction_to(sim.start_pos()) * 2.4
 	sim.step(0.04, Vector2.ZERO)
 	_check(sim.rescue == ScavengeSim.Rescue.WAVE and sim.surveyor_lift > 1.0, "the surveyor greets the player from the roof")
+	for frame in 60:
+		sim._update_survivor(0.04)
+	_check(sim.rescue == ScavengeSim.Rescue.WAVE and sim.pod_guards_left() == 3, "rushing to the capsule cannot bypass its defenders")
+	for guard: Dictionary in sim.enemies.duplicate():
+		sim._kill(guard)
 	for frame in 55:
 		sim.step(0.04, Vector2.ZERO)
 	_check(sim.rescue == ScavengeSim.Rescue.FOLLOW and is_zero_approx(sim.surveyor_lift), "approaching the pod brings the surveyor down onto the trail")
@@ -1684,8 +1700,39 @@ func _check_ridge_rescue(cfg: Dictionary) -> void:
 	sim.pos = sim.exit_pos() + Vector2(1.1, 0)
 	sim.extract_progress = float(cfg["extract_seconds"]) - 0.01
 	sim.step(0.04, Vector2.ZERO)
-	_check(sim.state == "extracted" and not sim.result()["survivor"], "extracting ahead of a distant escort leaves the ridge encounter available")
-	sim.state = "playing"
+	_check(not sim.extracting and not sim.result()["survivor"], "reaching the exit cannot bypass the radio")
+	# An open room allows the surveyor to step out of the bore even when the player stands still.
+	for room in sim.level.rooms:
+		var center := sim.level.center_of(room.get_center())
+		if center.distance_to(sim.radio_at) < 7.0 or center.distance_to(sim.exit_pos()) < 8.0:
+			continue
+		if sim._clear_path(center + Vector2.RIGHT, center - Vector2(2.6, 1.3), 0.24):
+			sim.pos = center
+			sim.yaw = 0
+			sim.surveyor_at = center + Vector2.RIGHT
+			break
+	for frame in 110:
+		sim._update_survivor(0.04)
+	_check((sim.surveyor_at - sim.pos).dot(sim.forward()) < -1.0 and sim.surveyor_at.distance_to(sim.pos) > 1.6,
+		"the escort clears the firing lane and keeps a rear-quarter position")
+	sim.pos = sim.radio_at + Vector2.RIGHT
+	for frame in 1000:
+		if sim.rescue == ScavengeSim.Rescue.TRANSMIT:
+			break
+		sim._update_survivor(0.04)
+	_check(sim.rescue == ScavengeSim.Rescue.TRANSMIT and sim.enemies.size() >= 4, "the surveyor reaches the radio and the call brings interceptors")
+	sim.enemies.front()["pos"] = sim.radio_at
+	sim._update_survivor(0.5)
+	_check(sim.radio_contested and sim.radio_progress == 0.0, "hostiles at the radio interrupt the transmission")
+	sim.enemies.clear()
+	sim.pos = sim.radio_at + Vector2.RIGHT * 8.0
+	sim._update_survivor(0.5)
+	_check(sim.radio_progress == 0.0, "leaving radio range cannot advance the rescue")
+	sim.pos = sim.radio_at + Vector2.RIGHT
+	for frame in 240:
+		sim._update_survivor(0.04)
+	_check(sim.rescue == ScavengeSim.Rescue.EVACUATE, "covering the radio sends the pickup coordinates")
+	sim.pos = sim.exit_pos() + Vector2(1.1, 0)
 	for frame in 1000:
 		sim._update_survivor(0.04)
 	sim.abandon()
@@ -1694,6 +1741,24 @@ func _check_ridge_rescue(cfg: Dictionary) -> void:
 	Game.bank_scavenge(sim.result(), "nw")
 	_check(Game.ridge_waiting("nw"), "neither abandoning nor dying banks the surveyor")
 	sim.state = "playing"
+	sim.enemies.append(guardian)
+	sim.extract_progress = 0.0
+	sim._update_extraction(0.04)
+	var runners := sim.enemies.filter(func(e): return e.get("station", -1) == ScavengeSim.Rescue.EVACUATE)
+	_check(sim.extracting and guardian["awake"] and runners.size() == 1, "the guardian engages and a wave runner heads for the landing zone")
+	sim.extract_progress = float(cfg["extract_seconds"]) - float(cfg["rescue"]["boarding_seconds"]) - 0.01
+	sim._update_extraction(0.04)
+	var held := sim.extract_progress
+	sim._update_extraction(0.4)
+	_check(sim.boarding == ScavengeSim.Boarding.GUARDIAN and sim.extract_progress == held and not sim.result()["survivor"], "the living guardian holds up boarding")
+	sim._kill(guardian)
+	runners[0]["pos"] = sim.exit_pos() + Vector2.RIGHT * 2.0
+	sim._update_extraction(0.4)
+	_check(sim.boarding == ScavengeSim.Boarding.PERIMETER and sim.extract_progress == held, "a hostile occupying the landing zone keeps the ship away")
+	sim._kill(runners[0])
+	sim._update_extraction(0.4)
+	_check(sim.boarding == ScavengeSim.Boarding.CLEAR and sim.extract_progress > held, "clearing the landing zone resumes boarding")
+	sim.extract_progress = float(cfg["extract_seconds"]) - 0.01
 	sim.step(0.04, Vector2.ZERO)
 	var res := sim.result()
 	Game.bank_scavenge(res, "n")

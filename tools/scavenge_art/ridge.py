@@ -90,53 +90,131 @@ def chute():
     m.save("orange-chute")
 
 
+def painted_panel(m, rows, texcoords, finish):
+    cols = len(rows[0])
+    faces = []
+    for i in range(len(rows) - 1):
+        for j in range(cols - 1):
+            k = i * cols + j
+            faces.extend([(k, k + cols + 1, k + 1), (k, k + cols, k + cols + 1)])
+    m.surface([point for row in rows for point in row], faces, "ffffff", finish)
+    uv = m.parts[m.group][finish][-1][3]
+    uv[:] = [(x / 768, y / 1024) for row in texcoords for x, y in row]
+
+
 def surveyor():
     m = Model()
-    suit, teal, gloves = "d6c9a8", "327475", "303d43"
-    m.sweep([(0, .72, 0, .17, .12), (0, .86, 0, .18, .14), (0, .98, 0, .17, .13),
-             (0, 1.17, -.005, .24, .15), (0, 1.30, -.01, .21, .12), (0, 1.35, 0, .13, .11)],
-            suit, sides=12, finish="fabric", bands=[DARK, teal, suit, ORANGE, suit])
-    box(m, (0, 1.13, -.15), (.17, .23, .09), teal, "fabric")
-    box(m, (0, 1.18, -.232), (.14, .12, .025), ORANGE, "fabric")
+    canvas, amber, binding = "475657", "a7774e", "24343b"
+    shell, rim = "e5dcc3", "716456"
+    # A fitted climbing harness breaks up the oilskin jacket. The high collar,
+    # instrument pack and folded emergency blanket read from the trail behind.
+    m.sweep([(0, .77, -.015, .175, .125), (0, .85, 0, .194, .142),
+             (0, .90, .004, .191, .146), (0, .99, -.006, .178, .139),
+             (0, 1.15, -.014, .215, .15), (0, 1.27, -.02, .246, .145),
+             (0, 1.34, -.005, .166, .121)], amber, sides=20, finish="fabric",
+            bands=[canvas, binding, amber, amber, amber, shell])
+    m.sweep([(0, 1.29, 0, .155, .124), (0, 1.35, .005, .153, .131),
+             (0, 1.39, .007, .127, .117)], canvas, finish="fabric", bands=[canvas, binding])
+    # Wrap the painted collar, zipper and pockets around the front of the actual jacket.
+    rows, coords = [], []
+    for y, rx, rz, z, tex_y, half in [
+        (1.335, .158, .120, -.004, 106, 130), (1.27, .246, .145, -.020, 214, 304),
+        (1.15, .215, .150, -.014, 392, 315), (.99, .178, .139, -.006, 678, 279),
+        (.90, .191, .146, .004, 868, 283), (.865, .192, .144, .003, 960, 298),
+    ]:
+        row, uv = [], []
+        for j in range(25):
+            u = j / 24
+            a = (u - .5) * 2.70
+            row.append((sin(a) * (rx + .006), y, z + cos(a) * (rz + .010)))
+            uv.append((386 + (2 * u - 1) * half, tex_y))
+        rows.append(row)
+        coords.append(uv)
+    painted_panel(m, rows, coords, "jacket")
     for side in [-1, 1]:
-        m.bar((side * .14, 1.30, .055), (side * .10, .94, .125), .023, DARK, finish="fabric")
-    box(m, (0, 1.11, .14), (.085, .062, .024), STEEL, "alloy")
-    box(m, (.02, 1.13, .169), (.037, .011, .009), "9adbd3", "signal")
-    m.orb((0, 1.34, 0), (.13, .06, .13), GASKET, finish="fabric")
-    m.orb((0, 1.52, -.012), (.185, .20, .17), suit, finish="fabric")
-    m.orb((0, 1.52, .045), (.178, .145, .137), DARK, finish="lens")
-    m.orb((0, 1.54, .065), (.167, .109, .125), "317982", finish="lens")
-    m.bar((-.115, 1.575, .143), (-.035, 1.606, .158), .010, "b6dfcf", sides=6, finish="lens")
-    for side, key in [(-1, "LeftLeg"), (1, "RightLeg")]:
-        m.group = "Body"
-        m.orb((side * .172, 1.50, -.01), (.034, .065, .052), STEEL, sides=12, rings=6, finish="alloy")
-        m.orb((side * .191, 1.51, -.013), (.021, .041, .035), ORANGE, sides=10, rings=5, finish="fabric")
-        x = side * .112
-        m.joint(key, (x, .79, 0))
-        m.sweep([(x, .13, 0, .065, .073), (x, .33, -.011, .085, .083), (x, .43, .018, .075, .079),
-                 (x, .49, .02, .09, .091), (x, .69, 0, .108, .11), (x, .81, 0, .096, .094)],
-                suit, sides=10, finish="fabric", bands=[teal, suit, DARK, suit, suit])
-        box(m, (x, .435, .075), (.069, .07, .029), gloves, "fabric")
-        box(m, (x, .091, .027), (.082, .083, .119), gloves, "fabric")
-        box(m, (x, .033, .038), (.087, .028, .130), DARK, "fabric")
+        for y, z in [(1.26, .103), (1.13, .14), (1.01, .141)]:
+            m.bar((side * .157, y, z), (side * .124, y - .115, z + .009), .022, binding, sides=6, finish="fabric")
+        box(m, (side * .127, 1.065, .153), (.027, .018, .010), STEEL, "alloy")
+        box(m, (side * .143, .875, .117), (.049, .047, .034), canvas, "fabric")
+    box(m, (.03, 1.17, .143), (.059, .040, .018), binding, "alloy")
+    box(m, (.019, 1.175, .164), (.034, .016, .006), "93d8c9", "lens")
+    m.sweep([(0, .91, -.145, .153, .091), (0, .96, -.185, .18, .111),
+             (0, 1.19, -.188, .178, .116), (0, 1.29, -.17, .146, .092)],
+            canvas, finish="fabric", bands=[binding, canvas, canvas])
+    m.bar((-.173, 1.235, -.258), (.173, 1.235, -.258), .062, amber, sides=14, finish="fabric")
+    for x in [-.108, .108]:
+        m.bar((x - .012, 1.235, -.258), (x + .012, 1.235, -.258), .065, binding, sides=14, finish="fabric")
+    box(m, (-.095, 1.06, -.30), (.052, .082, .024), STEEL, "alloy")
+    m.bar((-.127, 1.11, -.278), (-.165, 1.51, -.233), .009, binding, sides=7)
+    box(m, (.095, 1.065, -.303), (.055, .021, .014), shell, "fabric")
+
+    m.joint("Helmet", (0, 1.35, 0))
+    m.sweep([(0, 1.36, 0, .105, .10), (0, 1.397, .009, .153, .144),
+             (0, 1.475, .004, .177, .16), (0, 1.595, -.009, .178, .164),
+             (0, 1.661, -.018, .152, .145), (0, 1.704, -.025, .095, .093),
+             (0, 1.718, -.027, .042, .042)], shell, sides=24, finish="alloy",
+            bands=[binding, rim, shell, shell, shell, shell])
+    # A sealed panoramic visor catches the sky above a darker reflected ridgeline.
+    glass = [(1.412, .165, .173, .072), (1.431, .178, .181, .060),
+             (1.469, .188, .184, .040), (1.508, .196, .185, .020),
+             (1.527, .196, .185, .008), (1.562, .192, .183, -.010),
+             (1.585, .183, .181, -.023), (1.605, .174, .178, -.030)]
+    rows = []
+    for band, (y, depth, width, bend) in enumerate(glass):
+        row = []
+        for j in range(29):
+            a = -1.28 + 2.56 * j / 28
+            horizon = .004 * sin(j * 1.26) + .007 * sin(j * .71) if band == 3 else 0
+            row.append((sin(a) * width, y + bend * (1 - cos(a)) + horizon, .022 + cos(a) * depth))
+        rows.append(row)
+    for i, color in enumerate([binding, "152832", "223b44", "597975", "426d79", "84a6a7", rim]):
+        faces = [(j, j + 1, j + 30) for j in range(28)] + [(j, j + 30, j + 29) for j in range(28)]
+        m.surface(rows[i] + rows[i + 1], faces, color, "lens")
+    for side in [-1, 1]:
+        m.orb((side * .172, 1.52, -.015), (.031, .064, .058), rim, sides=14, rings=6, finish="alloy")
+        m.orb((side * .192, 1.52, -.015), (.019, .043, .039), amber, sides=12, rings=5, finish="fabric")
+    box(m, (.085, 1.624, .128), (.031, .022, .025), binding, "alloy")
+    box(m, (.085, 1.624, .154), (.025, .014, .004), "f4daa2", "signal")
+
+    for side, prefix in [(-1, "Left"), (1, "Right")]:
+        x = side * .106
+        m.joint(prefix + "Leg", (x, .80, 0))
+        m.sweep([(x, .428, .012, .078, .080), (x, .52, .009, .087, .097),
+                 (x, .67, -.009, .109, .115), (x, .795, 0, .10, .099)],
+                canvas, sides=14, finish="fabric", bands=[binding, canvas, canvas])
+        box(m, (x + side * .078, .63, .019), (.031, .064, .059), amber, "fabric")
+        m.joint(prefix + "Shin", (x, .443, .015))
+        m.sweep([(x, .11, -.006, .070, .080), (x, .215, -.005, .064, .073),
+                 (x, .32, -.013, .084, .09), (x, .445, .018, .08, .073)],
+                canvas, sides=14, finish="fabric", bands=[binding, canvas, canvas])
+        m.orb((x, .433, .065), (.080, .077, .052), rim, sides=12, rings=7, finish="alloy")
+        m.sweep([(x, .012, .043, .084, .133), (x, .048, .043, .089, .133),
+                 (x, .095, .028, .086, .122), (x, .151, -.019, .073, .085)],
+                binding, sides=14, finish="fabric", bands=[DARK, rim, binding])
     for side, key in [(-1, "LampArm"), (1, "WaveArm")]:
-        m.joint(key, (side * .206, 1.255, 0))
-        shoulder = (side * .215, 1.25, 0)
-        elbow = (side * .335, 1.055, .005)
-        wrist = (side * .47, 1.12, .07)
-        m.orb(shoulder, (.09, .096, .092), suit, sides=12, rings=5, finish="fabric")
-        m.bar(shoulder, elbow, .071, ORANGE, finish="fabric")
-        m.orb(elbow, (.065, .067, .068), DARK, sides=12, rings=5, finish="fabric")
-        m.bar(elbow, wrist, .061, suit, finish="fabric")
-        m.bar((side * .424, 1.097, .050), (side * .446, 1.109, .060), .063, teal, finish="fabric")
-        m.orb(wrist, (.057, .066, .045), gloves, sides=12, rings=5, finish="fabric")
-        if side == 1:
-            m.orb((.502, 1.168, .077), (.048, .07, .031), gloves, sides=12, rings=5, finish="fabric")
+        shoulder = (side * .206, 1.255, 0)
+        m.joint(key, shoulder)
+        m.sweep([(*shoulder, .083, .09), (side * .245, 1.237, 0, .099, .103),
+                 (side * .286, 1.171, .004, .078, .081), (side * .335, 1.063, .015, .061, .068)],
+                amber, sides=14, finish="fabric", bands=[shell, amber, amber])
+        m.orb((side * .33, 1.069, .008), (.065, .065, .065), binding, sides=12, rings=6, finish="fabric")
+        m.sweep([(side * .332, 1.064, .013, .064, .062), (side * .382, 1.081, .033, .071, .068),
+                 (side * .428, 1.101, .055, .06, .058), (side * .448, 1.113, .065, .05, .052)],
+                canvas, sides=14, finish="fabric", bands=[canvas, canvas, shell])
+        m.orb((side * .471, 1.132, .074), (.046, .061, .041), binding, sides=12, rings=6, finish="fabric")
+        m.orb((side * .451, 1.158, .108), (.024, .034, .020), binding, sides=10, rings=5, finish="fabric")
     m.group = "LampArm"
-    m.bar((-.47, 1.13, .08), (-.54, 1.16, .08), .019, DARK, finish="alloy")
-    box(m, (-.55, 1.155, .09), (.053, .064, .068), DARK, "alloy")
-    box(m, (-.55, 1.155, .159), (.041, .048, .010), "ffe9aa", "signal")
-    m.save("ridge-surveyor")
+    m.bar((-.47, 1.13, .08), (-.54, 1.16, .08), .018, COPPER, finish="alloy")
+    box(m, (-.55, 1.155, .09), (.051, .061, .064), binding, "alloy")
+    box(m, (-.55, 1.155, .157), (.041, .043, .008), "ffe6a3", "signal")
+    for pieces in m.parts["Helmet"].values():
+        for vertices, normals, *_ in pieces:
+            vertices[:, 0] *= .90
+            vertices[:, 2] *= .92
+            normals[:, 0] /= .90
+            normals[:, 2] /= .92
+            normals /= (normals ** 2).sum(axis=1, keepdims=True) ** .5
+    m.save("ridge-surveyor", texture="surveyor-kit.jpg", textured_finishes=("jacket",))
 
 
 if __name__ == "__main__":
