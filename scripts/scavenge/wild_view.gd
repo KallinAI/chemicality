@@ -31,6 +31,12 @@ const SCULPTS := {
 	"Tl": "veilslug", "Pb": "leadfoot", "Bi": "stepglass", "At": "etchfang",
 	"Rn": "mistbell", "Fr": "flashquake-fr", "Ra": "radialume", "Ac": "blueghost",
 	"Pa": "thinstreak", "Np": "siltbeast", "Am": "meterling",
+	"Cm": "mossrelay", "Bk": "junctioncap", "Es": "afterbolt", "Fm": "cradlegrub",
+	"Md": "endcap", "No": "pulsarling", "Lr": "lockflare", "Rf": "railshear",
+	"Db": "twinrail", "Sg": "keelspire", "Bh": "shieldchime", "Hs": "crushshell",
+	"Mt": "escortbane", "Ds": "deepstrike", "Rg": "raystalk", "Cn": "phaseorb-cn",
+	"Nh": "backflash", "Fl": "heavygleam", "Mc": "staggercrag", "Lv": "facetgale",
+	"Ts": "etchweaver-ts", "Og": "voidbell-og",
 }
 const HIDE_ROUGHNESS := {
 	"Li": 0.90, "Na": 0.57, "Ne": 0.48, "Ti": 0.49, "Fe": 0.53, "Xe": 0.56,
@@ -40,6 +46,8 @@ const HIDE_ROUGHNESS := {
 	"Cd": 0.68, "In": 0.48, "Sn": 0.65, "Te": 0.56, "La": 0.44,
 	"Eu": 0.56, "Tb": 0.44, "Ho": 0.64,
 	"Ac": 0.42, "Ra": 0.64, "Lu": 0.47, "Tm": 0.51, "Hg": 0.29, "Tl": 0.49, "At": 0.53,
+	"No": 0.46, "Bh": 0.52, "Rf": 0.52, "Rg": 0.50, "Cn": 0.42,
+	"Fl": 0.42, "Lv": 0.65, "Ts": 0.51, "Og": 0.47,
 }
 const ANATOMY := {"bird": "bird", "jelly": "jelly", "beetle": "beetle", "serpent": "serpent",
 	"crystal": "crystal", "orb": "orb", "crawler": "stag", "blob": "slug"}
@@ -89,9 +97,9 @@ func _init(model: Dictionary, at: Vector2, ground: Level) -> void:
 		skin.shader = SCULPT_SKIN
 		skin.set_shader_parameter("flame_tail", id == "Li")
 		skin.set_shader_parameter("swimming_disc", id == "Ne")
-		skin.set_shader_parameter("pearl", id in ["H", "Ar", "He", "As", "Se", "Te", "La", "Tb", "Eu", "Lu", "Rn", "Er"])
-		skin.set_shader_parameter("fur", id in ["Li", "Cf", "Mg", "Ge", "K", "Sr", "Cu", "Nt", "Pu", "Gr", "Dm", "Kr", "Po", "Rb", "Nb", "Pd", "Dy", "Sm", "Ta", "Ir", "Np", "Bi"])
-		skin.set_shader_parameter("amphibian", id in ["Na", "Cs", "Cl", "I", "U", "Br", "F", "In", "Pm", "Tl", "At"])
+		skin.set_shader_parameter("pearl", id in ["H", "Ar", "He", "As", "Se", "Te", "La", "Tb", "Eu", "Lu", "Rn", "Er", "No", "Bh", "Cn", "Fl", "Og"])
+		skin.set_shader_parameter("fur", id in ["Li", "Cf", "Mg", "Ge", "K", "Sr", "Cu", "Nt", "Pu", "Gr", "Dm", "Kr", "Po", "Rb", "Nb", "Pd", "Dy", "Sm", "Ta", "Ir", "Np", "Bi", "Ds"])
+		skin.set_shader_parameter("amphibian", id in ["Na", "Cs", "Cl", "I", "U", "Br", "F", "In", "Pm", "Tl", "At", "Ts"])
 		skin.set_shader_parameter("surface_detail", preload("res://assets/art/scavenge/armor-wear-v1.png"))
 		skin.set_shader_parameter("hide_roughness", HIDE_ROUGHNESS.get(id, 0.80))
 		skin.set_shader_parameter("hide_metallic", 0.36 if id in ["Ti", "Fe", "Fu"] else 0.0)
@@ -134,17 +142,18 @@ func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: floa
 	first = false
 	var flight := family in ["moth","bird","ray","starwhale","jelly","orb","voidbell","phaseorb","tracewing","glimmermoth","lanternray","anvilwing",
 		"auricrow","witherwing","bogpuffer","dreamdrift","puffjack","floatfin","sunlens","lensling","verdantick","tracewing-tc","magnetmaw",
-		"fiberfin","brightfinder","anvilneedle","rhenowl","mirrorpool","mistbell","blueghost","thinstreak","meterling"]
+		"fiberfin","brightfinder","anvilneedle","rhenowl","mirrorpool","mistbell","blueghost","thinstreak","meterling",
+		"afterbolt","pulsarling","railshear","twinrail","shieldchime","raystalk","phaseorb-cn","etchweaver-ts","voidbell-og"]
 	rig.position.y = (0.16 + sin(time*2.4)*0.048 if flight else 0.0) + gait*absf(sin(stride))*0.042 + sin(PI*greeting)*0.13
 	rig.rotation.x = startled * -0.085
-	if family in ["dreamdrift", "puffjack", "floatfin", "lensling", "verdantick", "mirrorpool", "mistbell", "blueghost"]:
+	if family in ["dreamdrift", "puffjack", "floatfin", "lensling", "verdantick", "mirrorpool", "mistbell", "blueghost", "pulsarling", "shieldchime", "heavygleam", "voidbell-og"]:
 		var pulse := sin(time * 2.4) * 0.039
 		rig.scale = Vector3(1.0 + pulse, 1.0 - pulse, 1.0 + pulse) * rest_scale
 	if family == "fusehare":
 		var spring := maxf(0.0, sin(stride)) * gait
 		rig.position.y += spring * 0.095
 		rig.rotation.x -= spring * 0.10
-	elif family in ["frostgill", "chrometail", "veiladder", "forkfin", "coilharp", "fiberfin", "catalyss", "etchfang", "thinstreak"]:
+	elif family in ["frostgill", "chrometail", "veiladder", "forkfin", "coilharp", "fiberfin", "catalyss", "etchfang", "thinstreak", "railshear", "etchweaver-ts"]:
 		rig.rotation.z = sin(time * 1.65 + stride * 0.45) * (0.024 + gait * 0.047)
 	for joint in joints:
 		var label := String(joint.name)
@@ -156,7 +165,7 @@ func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: floa
 				var shiver := 0.035 * sin(time * 3.1) + startled * 0.10
 				joint.rotation.z = shiver * (-1.0 if label.ends_with("L") else 1.0)
 				continue
-			if family in ["longfeather", "blueplume", "forkcrest", "shieldpecker", "prismjay", "scanwing", "silverswift", "quickquill"]:
+			if family in ["longfeather", "blueplume", "forkcrest", "shieldpecker", "prismjay", "scanwing", "silverswift", "quickquill", "escortbane", "facetgale"]:
 				# Folded flight feathers open briefly on a hop or when startled.
 				var lift := 0.023 * sin(time * 2.2) + 0.14 * gait * absf(sin(stride)) + 0.32 * startled
 				joint.rotation.z = lift * (-1.0 if label.ends_with("L") else 1.0)
