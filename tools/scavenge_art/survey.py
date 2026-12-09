@@ -344,9 +344,38 @@ def reactor_cell():
     m.save("reactor-cell")
 
 
+def weapon_press():
+    m = Model()
+    gold, enamel, lamp = "db9a38", "35424a", "ffdd80"
+    # The open center is the walk-through contact. The cartridge rack and its
+    # illuminated sign sit on the back edge, visible above canyon scrub.
+    chassis(m, [(0, .00, 0, .85, .82), (0, .07, 0, .85, .82),
+                (0, .14, 0, .74, .71)], STEEL, bands=[DARK, STEEL])
+    for x in [-.54, .54]:
+        box(m, (x, .145, .06), (.052, .012, .46), gold, "alloy")
+    box(m, (0, .38, -.52), (.38, .26, .20), enamel, "alloy")
+    for x in [-.23, 0, .23]:
+        axial(m, (x, .39, -.315), (0, 1, 0),
+              [(0, .07), (.04, .087), (.24, .072), (.31, .040)], [COPPER, gold, BONE], sides=12)
+    box(m, (0, 1.00, -.62), (.085, .58, .085), STEEL, "alloy")
+    box(m, (0, 1.59, -.62), (.30, .31, .075), gold, "alloy")
+    for face in [-1, 1]:
+        z = -.62 + face * .086
+        box(m, (0, 1.59, z), (.263, .273, .018), enamel, "alloy")
+    for name, y in [("Chevron", 1.46), ("SecondChevron", 1.64)]:
+        m.joint(name, (0, 0, 0))
+        for face in [-1, 1]:
+            z = -.62 + face * .112
+            for side in [-1, 1]:
+                m.bar((side * .156, y, z), (0, y + .112, z),
+                      .027, lamp, sides=8, finish="signal")
+    m.save("weapon-press")
+
+
 if __name__ == "__main__":
     lander()
     relay()
     case(False)
     case(True)
     reactor_cell()
+    weapon_press()

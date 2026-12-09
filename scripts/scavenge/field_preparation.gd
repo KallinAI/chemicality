@@ -4,6 +4,8 @@ signal work_frame
 signal work_slice
 signal progress(message: String)
 
+const ANIMATION_SLICE_USEC := 2000
+var prioritize_animation := false
 var deadline_usec := 0
 var viewport: SubViewport
 var terrain_faces: Array[TriangleMesh] = []
@@ -44,7 +46,8 @@ func _process(dt: float) -> void:
 		return
 	# Leave room for input and the armory at both 30 and 120 Hz.
 	var slice_seconds := clampf(dt * 0.75, 0.005, 0.028)
-	deadline_usec = Time.get_ticks_usec() + roundi(slice_seconds * 1_000_000)
+	var budget := ANIMATION_SLICE_USEC if prioritize_animation else roundi(slice_seconds * 1_000_000)
+	deadline_usec = Time.get_ticks_usec() + budget
 	work_slice.emit()
 	work_frame.emit()
 
@@ -73,7 +76,9 @@ func _on_idle(args: Array) -> void:
 	idle_request = -1
 	if cancelled or get_parent().is_queued_for_deletion():
 		return
-	var spare := mini(8000, floori(float(args[0].timeRemaining()) * 1000.0) - 1500)
+	# An idle deadline lets the survey use spare time without borrowing the next draw.
+	var margin := 3000 if prioritize_animation else 1500
+	var spare := mini(8000, floori(float(args[0].timeRemaining()) * 1000.0) - margin)
 	if spare > 1500:
 		deadline_usec = Time.get_ticks_usec() + spare
 		work_slice.emit()

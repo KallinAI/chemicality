@@ -15,6 +15,11 @@ var lamp_arm: Node3D
 var wave_arm: Node3D
 var left_leg: Node3D
 var right_leg: Node3D
+var left_shin: Node3D
+var right_shin: Node3D
+var helmet: Node3D
+var crouch := 0.0
+var radio_light: MeshInstance3D
 var hand_lamp: MeshInstance3D
 var home_light: MeshInstance3D
 static var halo: GradientTexture2D
@@ -43,6 +48,13 @@ func build(sim: Sim, wreck: Node3D, settled: bool) -> void:
 		add_child(cloth)
 		add_child(Terrain.ground_light(level.ridge_pod, 1.28, Color(0.13, 0.08, 0.06, 0.66), false, level))
 		_rig_person()
+		var radio := Terrain.instrument(Terrain.RELAY)
+		radio.name = "FieldRadio"
+		radio.position = level.on_floor(sim.radio_at + Vector2.UP * 0.7)
+		radio.basis = level.floor_basis(sim.radio_at).scaled_local(Vector3.ONE * 0.62)
+		add_child(radio)
+		radio_light = _light(radio.find_child("Dish", true, false), Vector3(0.14, 0.29, -0.08), SignalLight.HOME)
+		add_child(Terrain.ground_light(sim.radio_at, 1.8, SignalLight.HOME, true, level))
 	sync(sim, 0.0)
 
 
@@ -83,6 +95,11 @@ func _rig_person() -> void:
 	wave_arm = person.find_child("WaveArm", true, false)
 	left_leg = person.find_child("LeftLeg", true, false)
 	right_leg = person.find_child("RightLeg", true, false)
+	left_shin = person.find_child("LeftShin", true, false)
+	right_shin = person.find_child("RightShin", true, false)
+	left_shin.reparent(left_leg)
+	right_shin.reparent(right_leg)
+	helmet = person.find_child("Helmet", true, false)
 	hand_lamp = _light(lamp_arm, Vector3(-0.344, -0.10, 0.17), SignalLight.LAMP)
 
 
@@ -123,11 +140,18 @@ func sync(sim: Sim, dt: float) -> void:
 		return
 	var waving := sim.rescue == Sim.Rescue.WAVE
 	var signalling := sim.rescue == Sim.Rescue.SIGNAL
-	var walking := sim.rescue == Sim.Rescue.FOLLOW and sim.surveyor_at.distance_to(sim.pos) > 1.45
-	var stride := sin(sim.surveyor_stride) if walking else 0.0
-	person.position = sim.level.on_floor(sim.surveyor_at, sim.surveyor_lift + absf(stride) * 0.035)
+	var escorting := sim.rescue >= Sim.Rescue.FOLLOW
+	var cross_lane := sim.surveyor_at - sim.pos
+	var in_sights := cross_lane.length_squared() < 19.0 and cross_lane.normalized().dot(sim.forward()) > 0.78
+	var taking_cover := escorting and (in_sights or sim.rescue == Sim.Rescue.TRANSMIT or sim.extracting)
+	crouch = move_toward(crouch, float(taking_cover), dt * 5.0)
+	person.visible = not escorting or cross_lane.length_squared() >= 1.05
+	var stride := sin(sim.surveyor_stride) if sim.surveyor_walking else 0.0
+	person.position = sim.level.on_floor(sim.surveyor_at, sim.surveyor_lift + absf(stride) * 0.026 - 0.27 * crouch)
 	var facing := atan2(sim.surveyor_facing.x, sim.surveyor_facing.y)
 	person.rotation.y = lerp_angle(person.rotation.y, facing, 1.0 if dt == 0.0 else 1.0 - exp(-dt * 9.0))
+	person.rotation.x = 0.17 * crouch
+	helmet.rotation.x = -0.11 * crouch
 	var greeting := 0.0
 	var raised_lamp := float(signalling)
 	if waving:
@@ -137,9 +161,12 @@ func sync(sim: Sim, dt: float) -> void:
 		greeting = 1.0 - smoothstep(0.0, 0.60, sim.greeting_time)
 	lamp_arm.rotation.z = lerpf(0.48, -1.46, raised_lamp)
 	wave_arm.rotation.z = lerpf(-0.68, 1.58 + 0.27 * sin(sim.greeting_time * 9.0), greeting)
-	left_leg.rotation.x = 0.53 * stride
-	right_leg.rotation.x = -left_leg.rotation.x
+	left_leg.rotation.x = 0.48 * stride - 0.92 * crouch
+	right_leg.rotation.x = -0.48 * stride - 0.92 * crouch
+	left_shin.rotation.x = maxf(0.0, -stride) * 0.65 + 1.65 * crouch
+	right_shin.rotation.x = maxf(0.0, stride) * 0.65 + 1.65 * crouch
 	lamp_arm.rotation.x = -0.29 * stride
 	wave_arm.rotation.x = 0.29 * stride
 	var answer := SignalLight.flashes(sim.time, true) if signalling else 0.0
 	hand_lamp.scale = Vector3.ONE * lerpf(0.12, 1.85, answer)
+	radio_light.scale = Vector3.ONE * (1.0 + SignalLight.flashes(sim.time) if sim.rescue <= Sim.Rescue.TRANSMIT else 0.20)

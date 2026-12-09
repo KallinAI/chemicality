@@ -240,14 +240,16 @@ func place_ridge(heading: Vector2) -> void:
 	for pickup in pickups:
 		occupied[pickup["cell"]] = true
 	var candidates: Array[Dictionary] = []
-	for dy in range(-9, 10):
-		for dx in range(-9, 10):
+	for dy in range(-11, 12):
+		for dx in range(-11, 12):
 			var cell := start + Vector2i(dx, dy)
 			if not Rect2i(2, 2, size - 4, size - 4).has_point(cell) or occupied.has(cell):
 				continue
 			var site := center_of(cell)
 			var distance := spawn.distance_to(site)
-			if distance < 12.0 or distance > 18.0 or site.distance_to(lander_at) < 9.0:
+			# Keep the pod on the high side of the first ridge above the lander.
+			var rise := (site - lander_at).abs()
+			if distance < 16.0 or distance > 22.0 or site.distance_to(lander_at) < 9.0 or maxf(rise.x, rise.y) > 12.5 * cell_size:
 				continue
 			var clearance := INF
 			for point in trail:
@@ -257,7 +259,7 @@ func place_ridge(heading: Vector2) -> void:
 				room_gap = minf(room_gap, center_of(room.get_center()).distance_to(site))
 			var alignment := spawn.direction_to(site).dot(heading)
 			var score := minf(clearance, 11.0) + minf(room_gap, 9.0) + 6.0 * alignment
-			score -= absf(distance - 15.0) + 3.0 * int(is_open(cell))
+			score -= absf(distance - 20.0) + 3.0 * int(is_open(cell))
 			candidates.append({"at": site, "score": score})
 	if candidates.is_empty():
 		return

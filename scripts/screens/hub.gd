@@ -64,6 +64,7 @@ func _build() -> void:
 	map_heading = UI.label("PLANETARY SURVEY", 8, UI.ACCENT)
 	add_child(UI.place(map_heading, 18, 48, 132, 12))
 	camp_button = UI.button("Camp", func(): _show_camp(not camp.visible), 7)
+	_update_camp_tab(false)
 	add_child(UI.place(camp_button, 166, 46, 69, 18))
 	# Scavenge runs: the survivor goes out on foot for reactor cells.
 	scavenge_button = UI.primary(UI.button("SCAVENGE  /  %d CELLS" % Game.cells(), _set_out, 7), UI.CHARGE)
@@ -85,7 +86,7 @@ func _build() -> void:
 	_core_tooltips()
 	camp = RidgeCamp.new()
 	add_child(UI.place(camp, 13, 79, 350, 251))
-	camp.set_out.connect(_set_out)
+	camp.set_out.connect(func(): main.goto("scavenge", {"region": Game.ridge_region(), "ridge_mission": true}))
 	_scavenge_tip()
 	camp_button.disabled = survey.delivery != "" and survey.delivery_age < SurveyMap.INSTALL_AT
 	survey.core_docked.connect(_camp_on_arrival)
@@ -112,12 +113,18 @@ func _show_camp(on: bool) -> void:
 		camp.close()
 	for button in stage_buttons.values() + guide_buttons.values():
 		button.visible = not on
-	camp_button.text = "Survey map" if on else "Camp"
+	_update_camp_tab(on)
 	map_heading.text = "WRECK CAMP" if on else "PLANETARY SURVEY"
 	map_hint.text = survey_hint
 	if on:
 		map_hint.text = "Overlooking %s" % Game.region(Game.ridge_region())["name"] if Game.ridge_region() != "" else ""
 	_scavenge_tip()
+
+
+func _update_camp_tab(open: bool) -> void:
+	var pending := Game.ridge_waiting(Game.ridge_region())
+	camp_button.text = "Survey map" if open else ("Camp · Mission" if pending else "Camp")
+	camp_button.add_theme_color_override("font_color", UI.WARN if pending and not open else UI.TEXT)
 
 
 func _departure_region() -> String:

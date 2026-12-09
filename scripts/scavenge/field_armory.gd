@@ -12,6 +12,7 @@ var weapons: Array
 var weapon: Dictionary
 var region: String
 var rule: Dictionary
+var rescue_mission := false
 var elapsed_at_entry := 0.0
 var wheel := Wheel.new()
 var deploy: Button
@@ -28,13 +29,13 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(UI.place(UI.rect(Color("#060c14cc")), 0, 0, 640, 360))
 	add_child(UI.place(UI.panel(), 59, 22, 522, 316))
-	add_child(UI.place(UI.label("Scavenge armory", 17, UI.TEXT), 77, 33, 226, 27))
+	add_child(UI.place(UI.label("Ridge rescue" if rescue_mission else "Scavenge armory", 17, UI.TEXT), 77, 33, 226, 27))
 	var reg := Game.region(region)
 	var province := UI.label(String(reg.get("name", "The wilds")).to_upper(), 9, Game.type_color(reg.get("type", "")).lightened(0.35))
 	province.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(UI.place(province, 306, 39, 190, 17))
 	var choices := Game.scavenge_regions()
-	if choices.size() > 1:
+	if choices.size() > 1 and not rescue_mission:
 		var at := choices.find(region)
 		for shift: int in [-1, 1]:
 			var next := String(choices[posmod(at + shift, choices.size())])
@@ -54,7 +55,10 @@ func _ready() -> void:
 	plate.add_child(UI.place(gun_name, 11, 27, 171, 24))
 	details = UI.wrap_label("", 141, 8, UI.DIM)
 	plate.add_child(UI.place(details, 11, 56, 141, 43))
-	add_child(UI.place(UI.wrap_label("Defend the beacon to keep all cells. Fall or turn back to keep a quarter. Two optional gold relays upgrade your rounds. Cross I, then race to II.", 265, 8, UI.TEXT), 298, 188, 265, 39))
+	var brief := "Step onto the gold weapon pad I to change your rounds. Reach pad II before the link expires for the final upgrade. Defend the exit to keep all cells."
+	if rescue_mission:
+		brief = "Clear the guards at the lit pod. Cover the surveyor at the field radio, then defeat the beacon guardian and hold the landing zone together."
+	add_child(UI.place(UI.wrap_label(brief, 265, 8, UI.TEXT), 298, 188, 265, 39))
 	if not rule.is_empty():
 		add_child(UI.place(UI.wrap_label("%s  ·  %s" % [rule["name"], rule["tip"]], 265, 7, UI.WARN), 298, 229, 265, 30))
 	UI.rule(self, 77, 268, 486, UI.BORDER)
