@@ -56,6 +56,11 @@ func think(dt: float) -> Dictionary:
 			move = Vector2(0, -1.0 if to.length() < 8.0 else 0.0)
 		elif _calming():
 			move = Vector2.ZERO
+		elif sim.relay_left > 0.0:
+			# Keep firing while crossing to the second relay.
+			var travel: Vector2 = sim.pos.direction_to(_next_waypoint(sim.relays[1]))
+			var facing := Vector2.from_angle(sim.yaw + turn)
+			move = Vector2(travel.dot(Vector2(-facing.y, facing.x)), travel.dot(facing))
 		if target["windup"] > 0.0 or to.length() < float(target["reach"]) + 0.9:
 			move.y = -1.0
 		return {"move": move, "turn": turn, "lift": lift, "fire": on_target}
@@ -156,8 +161,13 @@ func _threat(dt: float):
 func _goal() -> Vector2:
 	if sim.extracting:
 		return sim.exit_pos()
+	if sim.relay_left > 0.0:
+		return sim.relays[1]
 	var best: Vector2 = sim.exit_pos()
 	var best_d := INF
+	if greedy and sim.weapon_rank == 0 and not sim.relays.is_empty():
+		best = sim.relays[0]
+		best_d = _path_length(best)
 	for p in sim.pickups:
 		if p["kind"] == "medkit" and sim.hp > sim.max_hp * 0.7:
 			continue
@@ -184,8 +194,11 @@ func _path_length(goal: Vector2) -> int:
 	return _field(goal)[here.y * sim.level.size + here.x]
 
 
-## Where to walk next: straight at the goal when it's in sight, else the next cell along the path.
+## Only cut a corner when the survivor's whole footprint fits.
 func _next_waypoint(goal: Vector2) -> Vector2:
-	if sim.level.line_of_sight(sim.pos, goal):
+	var radius := float(sim.cfg["player"]["radius"])
+	if sim._clear_path(sim.pos, goal, radius):
 		return goal
-	return sim.level.downhill(sim.level.cell_at(sim.pos), _field(goal))
+	var here: Vector2i = sim.level.cell_at(sim.pos)
+	var next: Vector2 = sim.level.downhill(here, _field(goal))
+	return next if sim._clear_path(sim.pos, next, radius) else sim.level.center_of(here)

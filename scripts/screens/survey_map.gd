@@ -22,6 +22,7 @@ var age := 0.0
 var sectors: Array[Dictionary] = []
 var launch_ready := false
 var transmitting := false
+var camp_open := false
 
 
 static func _heading(index: int) -> float:
@@ -88,6 +89,9 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	if sectors.is_empty():
+		return
+	if camp_open:
+		_manifest(Game.cores())
 		return
 	var font := ThemeDB.fallback_font
 	var rim: float = RINGS.back()
@@ -183,6 +187,8 @@ func _ship(installed: int) -> void:
 	var ship := Visuals.texture("expedition/survey-ship-v1.png")
 	var rect := Rect2(CENTER + Vector2(-35, -24), Vector2(70, 47.17))
 	draw_texture_rect(ship, rect, false)
+	if Game.save.get("survivor_home", false):
+		draw_texture_rect(preload("res://assets/art/expedition/ridge-shelter.webp"), Rect2(CENTER + Vector2(9, 7), Vector2(23, 15.5)), false)
 	var cockpit := rect.position + rect.size * Vector2(0.262, 0.585)
 	var engine := rect.position + rect.size * Vector2(0.813, 0.322)
 	if installed > 0:

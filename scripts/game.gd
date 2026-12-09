@@ -425,6 +425,22 @@ func has_core(type_id: String) -> bool:
 	return (save.get("cores", {}) as Dictionary).has(type_id)
 
 
+## The answering light stays in the first Warden's region, even as the campaign moves on.
+func ridge_region() -> String:
+	return String(save.get("ridge_region", ""))
+
+
+func ridge_waiting(rid: String) -> bool:
+	return rid != "" and rid == ridge_region() and not save.get("survivor_home", false)
+
+
+func mark_camp_seen() -> void:
+	var visit := 2 if save.get("survivor_home", false) else int(cores() > 0)
+	if visit > int(save.get("camp_seen", 0)):
+		save["camp_seen"] = visit
+		save_game()
+
+
 # --- Creatures ("models": the unique creatures inside each class) -----------
 
 func model(id: String) -> Dictionary:
@@ -570,6 +586,15 @@ func _normalize() -> void:
 		save["log"] = []
 	if not save.has("route"):
 		save["route"] = _legacy_route()
+	if ridge_region() == "" and cores() > 0:
+		var ordered: Array = save["route"].duplicate()
+		for r in regions:
+			if not ordered.has(r["id"]):
+				ordered.append(r["id"])
+		for rid in ordered:
+			if has_core(String(region(rid).get("type", ""))):
+				save["ridge_region"] = rid
+				break
 	if not save.has("met"):
 		save["met"] = {}
 	# Stages cost reactor cells now; saves from before that get the same stake a new game starts with.
@@ -944,6 +969,8 @@ func stage_refund(stage: Dictionary, waves_cleared: int, waves_total: int) -> in
 ## brought home from `rid` waits at camp for a name (pending_find); runs without one count toward the
 ## next sighting's pity bonus.
 func bank_scavenge(result: Dictionary, rid := "") -> int:
+	if result.get("state") == "extracted" and result.get("survivor", false) and ridge_waiting(rid):
+		save["survivor_home"] = true
 	var found := String(result.get("creature", ""))
 	if found != "" and models.has(found):
 		queue_find(found, rid if rid != "" else String(homes_of(found)[0]))
@@ -1181,6 +1208,8 @@ func apply_results(sum: Dictionary) -> Dictionary:
 		save["best"][stage["id"]] = maxi(int(save["best"].get(stage["id"], 0)), health)
 	var core := ""
 	if victory and stage.get("boss_stage", false) and not has_core(stage_type(stage)):
+		if cores() == 0:
+			save["ridge_region"] = stage["region"]
 		core = stage_type(stage)
 		save["cores"][core] = true
 	var ending: bool = victory and stage.get("finale", false) and first_clear

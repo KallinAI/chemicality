@@ -22,6 +22,12 @@ const MAX_PITCH := PI * 0.29
 
 var cfg: Dictionary
 var weapon: Dictionary
+var weapon_rank := 0
+## Two optional weapon relays. The first keeps its upgrade even if the timed leg expires.
+var relays: Array[Vector2] = []
+var relay_seconds := 0.0
+var relay_left := 0.0
+var _on_first_relay := false
 var level: Level
 var static_impact: Callable
 var rng := RandomNumberGenerator.new()
@@ -91,13 +97,24 @@ var events: Array = []
 ## "ambushed"}.
 var wild: Dictionary = {}
 
+## The stranded surveyor starts on the pod roof and joins a run on foot.
+enum Rescue {ABSENT, SIGNAL, WAVE, DESCEND, FOLLOW}
+const POD_ROOF := 1.30
+var rescue := Rescue.ABSENT
+var surveyor_at := Vector2.ZERO
+var surveyor_facing := Vector2.RIGHT
+var surveyor_lift := 0.0
+var surveyor_stride := 0.0
+var greeting_time := 0.0
+var _step_off := Vector2.ZERO
+
 var _next_id := 0
 var _reinforce_timer := 0.0
 var _flow := PackedInt32Array()
 var _flow_from := Vector2i(-1, -1)
 
 
-func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wild_model := "") -> void:
+func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wild_model := "", ridge_waiting := false) -> void:
 	cfg = config
 	rng.seed = seed_value
 	# A separate draw keeps all map, creature and loot rolls reproducible.
@@ -124,6 +141,15 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 			best = reach
 			yaw = a * TAU / 8.0
 	level.place_lander(forward())
+	if ridge_waiting:
+		level.place_ridge(forward())
+		if level.ridge_pod.is_finite():
+			rescue = Rescue.SIGNAL
+			surveyor_facing = level.ridge_pod.direction_to(level.lander_at)
+			surveyor_at = level.ridge_pod + surveyor_facing * 0.27
+			surveyor_lift = POD_ROOF
+			var bearing := angle_difference(yaw, pos.angle_to_point(level.ridge_pod))
+			yaw += bearing - clampf(bearing, -0.63, 0.63)
 	for pack in level.packs:
 		for i in pack["kinds"].size():
 			_spawn(String(pack["kinds"][i]), level.center_of(pack["cells"][i]) + Vector2(rng.randf_range(-0.4, 0.4), rng.randf_range(-0.4, 0.4)), false)
@@ -145,6 +171,40 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 		_add_pickup(String(p["kind"]), level.center_of(p["cell"]), amount)
 	if wild_model != "":
 		_place_wild(wild_model)
+	_place_relays()
+
+
+## Pick successive chambers about a third and two thirds of the way out, preferring
+## short detours. Use walking distance around the lander and walls for the clock.
+func _place_relays() -> void:
+	var from := level.distances(level.start)
+	var to_exit := level.distances(level.exit)
+	var remaining := from[level.exit.y * level.size + level.exit.x]
+	for leg in 2:
+		var best := INF
+		var chosen := Vector2i(-1, -1)
+		for room in level.rooms:
+			var cell := room.get_center()
+			var index := cell.y * level.size + cell.x
+			if cell == level.start or cell == level.exit or from[index] <= 0 or to_exit[index] < 0:
+				continue
+			var detour := from[index] + to_exit[index] - remaining
+			var cost := absf(from[index] - remaining / (3.0 - leg)) + detour
+			if cost < best:
+				best = cost
+				chosen = cell
+		if chosen.x < 0:
+			relays.clear()
+			return
+		# Between cell centers so a crate or wild creature can occupy the same room.
+		relays.append(level.center_of(chosen) - Vector2.ONE * level.cell_size * 0.42)
+		var index := chosen.y * level.size + chosen.x
+		if leg == 0:
+			from = level.distances(chosen)
+			remaining = to_exit[index]
+		else:
+			var walk_seconds := from[index] * level.cell_size / float(cfg["player"]["speed"])
+			relay_seconds = walk_seconds * float(cfg["relays"]["travel_allowance"]) + float(cfg["relays"]["combat_seconds"])
 
 
 ## Puts the wild creature in a room away from the crash site and the beacon (a random one, so finding
@@ -212,7 +272,7 @@ func _spawn(kind: String, at: Vector2, awake: bool) -> Dictionary:
 		"awake": awake, "cooldown": rng.randf_range(0.0, 0.6), "windup": 0.0, "stagger": 0.0, "flash": 0.0,
 		"speed": float(k["speed"]), "damage": float(k["damage"]) * damage_mult, "attack_every": float(k["attack_every"]),
 		"reach": float(k["reach"]), "cells": roundi(int(k["cells"]) * cell_mult), "height": float(k["height"]), "radius": float(k["radius"]),
-		"spit": k.get("spit", {}), "spit_timer": rng.randf_range(0.5, 1.5), "guardian": false,
+		"spit": k.get("spit", {}), "spit_timer": rng.randf_range(0.5, 1.5), "spit_lane": null, "guardian": false,
 		# Heavy creatures shrug off shots: no stagger, and a hit doesn't spoil their wind-up.
 		"poise": bool(k.get("poise", false)), "slam": k.get("slam", {}), "slamming": false,
 		"flank": float(k.get("flank", 0.0)) * (1.0 if rng.randf() < 0.5 else -1.0),
@@ -264,7 +324,49 @@ func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false, req
 	if not extracting:
 		_reinforce(dt)
 	_update_wild(dt)
+	_update_survivor(dt)
 	_update_extraction(dt)
+	_update_relays(dt)
+
+
+func _update_relays(dt: float) -> void:
+	if relays.is_empty() or weapon_rank == 2 or state != "playing" or extracting:
+		return
+	var settings: Dictionary = cfg["relays"]
+	var radius := float(settings["radius"])
+	var on_first := pos.distance_to(relays[0]) <= radius
+	if relay_left > 0.0:
+		if relay_left >= dt and pos.distance_to(relays[1]) <= radius:
+			relay_left = 0.0
+			_upgrade_rounds()
+		else:
+			relay_left = maxf(0.0, relay_left - dt)
+			if relay_left == 0.0:
+				events.append({"type": "relay_expired"})
+	elif on_first and not _on_first_relay:
+		relay_left = relay_seconds
+		if weapon_rank == 0:
+			_upgrade_rounds()
+		else:
+			events.append({"type": "relay_restart"})
+		# The transmitter carries around corners. Only the local pack hears it.
+		var field := _distances_from(level.cell_at(pos))
+		for e: Dictionary in enemies:
+			var cell := level.cell_at(e["pos"])
+			if e["guardian"] or not level.is_open(cell):
+				continue
+			var steps := field[cell.y * level.size + cell.x]
+			if steps >= 0 and steps <= int(settings["alert_steps"]):
+				e["awake"] = true
+	_on_first_relay = on_first
+
+
+func _upgrade_rounds() -> void:
+	var upgrade: Dictionary = weapon["upgrades"][weapon_rank]
+	# Each volley keeps its own ammunition, including rounds fired just before the relay.
+	weapon = weapon.merged(upgrade["stats"], true)
+	weapon_rank += 1
+	events.append({"type": "weapon_upgrade", "rank": weapon_rank})
 
 
 ## Reaching the beacon starts the uplink; from then on it charges while the survivor holds the
@@ -278,6 +380,7 @@ func _update_extraction(dt: float) -> void:
 		if d > float(cfg["extract_radius"]):
 			return
 		extracting = true
+		relay_left = 0.0
 		events.append({"type": "extract_start"})
 	var waves: Array = x.get("waves", [])
 	while waves_sent < waves.size() and extract_progress >= float(waves[waves_sent]["at"]):
@@ -466,13 +569,13 @@ func _static_stop(eye: Vector3, ray: Vector3) -> Dictionary:
 	return {"distance": distance, "surface": surface}
 
 
-func _enemy_trace(origin: Vector3, ray: Vector3, distance: float) -> Dictionary:
+func _enemy_trace(origin: Vector3, ray: Vector3, distance: float, round_radius := 0.0) -> Dictionary:
 	var flat := Vector2(ray.x, ray.z)
 	var planar_scale := flat.length()
 	var forward_dir := flat / planar_scale
 	var target := {}
 	for enemy: Dictionary in enemies:
-		var hit := _body_entry(enemy, origin, forward_dir, planar_scale, ray.y, distance)
+		var hit := _body_entry(enemy, origin, forward_dir, planar_scale, ray.y, distance, round_radius)
 		if hit < distance:
 			distance = hit
 			target = enemy
@@ -481,10 +584,10 @@ func _enemy_trace(origin: Vector3, ray: Vector3, distance: float) -> Dictionary:
 
 ## Intersect the enemy's upright body cylinder. Choose the first surface, including when
 ## a wide creature is in front of the center of a narrower one.
-func _body_entry(enemy: Dictionary, origin: Vector3, forward_dir: Vector2, planar_scale: float, rise: float, limit: float) -> float:
+func _body_entry(enemy: Dictionary, origin: Vector3, forward_dir: Vector2, planar_scale: float, rise: float, limit: float, round_radius: float) -> float:
 	var delta: Vector2 = enemy["pos"] - Vector2(origin.x, origin.z)
 	var side := delta.cross(forward_dir)
-	var radius := hit_radius(enemy)
+	var radius := hit_radius(enemy) + round_radius
 	var disc := radius * radius - side * side
 	if disc < 0.0:
 		return INF
@@ -519,7 +622,7 @@ func shoot() -> bool:
 		_launch_volley(origin)
 	else:
 		trace = trace_shot()
-		events.append({"type": "shot", "at": trace["at"]})
+		events.append({"type": "shot", "at": trace["at"], "rank": weapon_rank})
 	if heat >= 0.999:
 		heat = 1.0
 		overheated = true
@@ -529,7 +632,7 @@ func shoot() -> bool:
 		if not e["awake"] and pos.distance_to(e["pos"]) < float(cfg["sight"]) * 0.6 and level.line_of_sight(pos, e["pos"]):
 			e["awake"] = true
 	if not trace.is_empty():
-		_resolve_impacts([trace], origin)
+		_resolve_impacts([trace], origin, weapon)
 	return true
 
 
@@ -539,19 +642,24 @@ func _launch_volley(origin: Vector3) -> void:
 	if spread > 0.0:
 		for offset: float in [-spread, spread]:
 			directions.append(sight_direction().rotated(Vector3.UP, offset))
+		if weapon.has("spark_share"):
+			for offset: float in [-spread * 1.6, spread * 1.6]:
+				directions.append(sight_direction().rotated(Vector3.UP, offset))
 	var rounds: Array[Dictionary] = []
 	for ray: Vector3 in directions:
 		var terrain := _static_stop(origin, ray)
 		rounds.append({"ray": ray, "limit": terrain["distance"], "surface": terrain["surface"], "port": rounds.size()})
-	var volley := {"origin": origin, "basis": Basis.looking_at(directions[0]), "distance": 0.0, "rounds": rounds}
+	var volley := {"origin": origin, "basis": Basis.looking_at(directions[0]), "distance": 0.0,
+		"rounds": rounds, "ammo": weapon, "rank": weapon_rank}
 	volleys.append(volley)
-	events.append({"type": "shot", "at": origin + directions[0] * rounds[0]["limit"]})
+	events.append({"type": "shot", "at": origin + directions[0] * rounds[0]["limit"], "rank": weapon_rank})
 
 
 func _advance_rounds(dt: float) -> void:
-	var stride := float(weapon["round_speed"]) * dt
 	for i in range(volleys.size() - 1, -1, -1):
 		var volley := volleys[i]
+		var ammo: Dictionary = volley["ammo"]
+		var stride := float(ammo["round_speed"]) * dt
 		var origin: Vector3 = volley["origin"]
 		var traveled: float = volley["distance"]
 		var rounds: Array = volley["rounds"]
@@ -560,21 +668,23 @@ func _advance_rounds(dt: float) -> void:
 			var round_data: Dictionary = rounds[j]
 			var ray: Vector3 = round_data["ray"]
 			var remaining := float(round_data["limit"]) - traveled
-			var trace := _enemy_trace(origin + ray * traveled, ray, minf(stride, remaining))
+			var trace := _enemy_trace(origin + ray * traveled, ray, minf(stride, remaining), float(ammo.get("round_radius", 0.0)))
 			if trace["target"].is_empty():
 				if remaining > stride:
 					continue
 				trace["surface"] = round_data["surface"]
 			rounds.remove_at(j)
+			if round_data["port"] >= 3:
+				trace["power"] = ammo["spark_share"]
 			impacts.append(trace)
 		volley["distance"] = traveled + stride
 		if not impacts.is_empty():
-			_resolve_impacts(impacts, origin)
+			_resolve_impacts(impacts, origin, ammo)
 		if rounds.is_empty():
 			volleys.remove_at(i)
 
 
-func _resolve_impacts(traces: Array, origin: Vector3) -> void:
+func _resolve_impacts(traces: Array, origin: Vector3, ammo: Dictionary) -> void:
 	var hits := {}
 	for trace: Dictionary in traces:
 		var target: Dictionary = trace["target"]
@@ -587,16 +697,16 @@ func _resolve_impacts(traces: Array, origin: Vector3) -> void:
 		hits[target["id"]].append(trace)
 	for group: Array in hits.values():
 		if group[0]["target"]["hp"] > 0.0:
-			_hit(group, origin)
+			_hit(group, origin, ammo)
 
 
-func _hit(traces: Array, origin: Vector3) -> void:
+func _hit(traces: Array, origin: Vector3, ammo: Dictionary) -> void:
 	var trace: Dictionary = traces[0]
 	var target: Dictionary = trace["target"]
 	var height := hit_height(target)
 	var vital := level.on_floor(target["pos"], height * 0.70) - origin
-	var weak_radius := minf(hit_radius(target), height * 0.65) * float(weapon["weak_spot"])
-	var base_damage := float(weapon["damage"])
+	var weak_radius := minf(hit_radius(target), height * 0.65) * float(ammo["weak_spot"])
+	var base_damage := float(ammo["damage"])
 	if rule_is("armored") and Vector2(origin.x, origin.z).distance_to(target["pos"]) > float(rule["range"]):
 		base_damage *= float(rule["mult"])
 	var crit := false
@@ -605,7 +715,7 @@ func _hit(traces: Array, origin: Vector3) -> void:
 	for bolt: Dictionary in traces:
 		var ray: Vector3 = bolt["ray"]
 		var weak := (vital - ray * maxf(0.0, vital.dot(ray))).length() <= weak_radius
-		var damage := base_damage * (float(weapon["weak_mult"]) if weak else 1.0)
+		var damage := base_damage * float(bolt.get("power", 1.0)) * (float(ammo["weak_mult"]) if weak else 1.0)
 		shielded = _damage(target, damage, weak) or shielded
 		crit = crit or weak
 		dealt += damage
@@ -614,11 +724,11 @@ func _hit(traces: Array, origin: Vector3) -> void:
 	target["hits"] += 1
 	# A hit staggers light creatures: knocked back, their wind-up spoiled. Heavy ones barely flinch.
 	if not target["poise"]:
-		target["stagger"] = float(weapon.get("stagger", 0.15))
+		target["stagger"] = float(ammo.get("stagger", 0.15))
 		target["windup"] = 0.0
 		var ray: Vector3 = trace["ray"]
 		var push := Vector2(ray.x, ray.z).normalized()
-		target["pos"] = _slide(target["pos"], push * float(weapon.get("knockback", 0.3)) / (target["radius"] / 0.35), target["radius"] * 0.8)
+		target["pos"] = _slide(target["pos"], push * float(ammo.get("knockback", 0.3)) / (target["radius"] / 0.35), target["radius"] * 0.8)
 	var rush: Dictionary = target["rush"]
 	if not rush.is_empty() and target["hits"] >= int(rush["after_hits"]) and target["rush_ready"] <= 0.0 and target["windup"] <= 0.0:
 		target["rush_time"] = float(rush["seconds"])
@@ -626,17 +736,21 @@ func _hit(traces: Array, origin: Vector3) -> void:
 		target["hits"] = 0
 		events.append({"type": "rush", "id": target["id"]})
 	events.append({"type": "hit", "id": target["id"], "at": trace["at"], "crit": crit, "shielded": shielded})
-	if rule_is("conductive"):
-		# The arc jumps on to the nearest other creature close by.
+	if rule_is("conductive") or ammo.has("arc_share"):
+		# One jump per hit. A conductive province carries a forked round a little farther.
 		var next = null
-		var best := float(rule["range"])
+		var best := float(ammo.get("arc_range", 0.0))
+		var share := float(ammo.get("arc_share", 0.0))
+		if rule_is("conductive"):
+			best = float(rule["range"]) + best * 0.25
+			share = maxf(share, float(rule["share"]))
 		for e in enemies:
 			var gap: float = e["pos"].distance_to(target["pos"])
 			if e != target and gap < best and level.line_of_sight(e["pos"], target["pos"]):
 				best = gap
 				next = e
 		if next != null:
-			_damage(next, dealt * float(rule["share"]), false)
+			_damage(next, dealt * share, false)
 			next["flash"] = 0.1
 			next["awake"] = true
 			events.append({"type": "arc", "from": trace["at"], "to": level.on_floor(next["pos"], hit_height(next) * 0.60), "id": next["id"]})
@@ -781,10 +895,13 @@ func _update_enemies(dt: float) -> void:
 			events.append({"type": "charge_windup", "id": e["id"]})
 			continue
 		var spit: Dictionary = e["spit"]
-		if not spit.is_empty() and sees:
-			e["spit_timer"] -= dt
-			if dist >= float(spit["range"][0]) and dist <= float(spit["range"][1]):
+		if not spit.is_empty():
+			if sees:
+				e["spit_timer"] -= dt
+			if sees and dist >= float(spit["range"][0]) and dist <= float(spit["range"][1]):
 				e["spit_windup"] = e["spit_timer"] <= 0.38
+				if e["spit_lane"] == null or e["spit_timer"] <= 0.0:
+					e["spit_lane"] = _crossfire_spot(e, at)
 				if e["spit_timer"] <= 0.0:
 					e["spit_windup"] = false
 					e["spit_timer"] = float(spit["every"]) * rng.randf_range(0.85, 1.2)
@@ -795,9 +912,17 @@ func _update_enemies(dt: float) -> void:
 						"vel": to / dist * float(spit["speed"]), "damage": float(spit["damage"]) * damage_mult}
 					projectiles.append(projectile)
 					events.append({"type": "spit", "id": e["id"], "projectile": projectile.duplicate()})
+				# Move between shots and plant again for the visible wind-up.
+				var lane: Vector2 = e["spit_lane"]
+				if lane.is_finite() and not e["spit_windup"] and lane.distance_to(at) > 0.12:
+					var step_to := at.move_toward(lane, float(e["speed"]) * dt)
+					e["pos"] = _slide(at, step_to - at, radius)
+					continue
 				# Spitters keep their distance instead of closing in.
 				if dist < float(spit["range"][1]) * 0.75:
 					continue
+			else:
+				e["spit_lane"] = null
 		# Straight at the survivor only when the whole body fits along the way; otherwise round the
 		# corners along the flow field, so wide creatures don't wedge themselves in a doorway.
 		# A ranged enemy holding position above does not need a movement sweep.
@@ -828,6 +953,29 @@ func _update_enemies(dt: float) -> void:
 		if next.distance_to(at) < speed * dt * 0.32:
 			next = _slide(at, at.direction_to(goal) * speed * dt, radius)
 		e["pos"] = next
+
+
+## When two crawlers fire from much the same angle, one holds the lane and the
+## other looks for a clear lateral move. In a narrow passage both can stay put.
+func _crossfire_spot(e: Dictionary, at: Vector2) -> Vector2:
+	var offset := at - pos
+	for partner: Dictionary in enemies:
+		if partner["id"] >= e["id"] or not partner["awake"] or partner["spit"].is_empty():
+			continue
+		var other: Vector2 = partner["pos"] - pos
+		if other.length() > float(partner["spit"]["range"][1]) or not level.line_of_sight(partner["pos"], pos):
+			continue
+		var gap := other.angle_to(offset)
+		if absf(gap) >= 0.5:
+			continue
+		var turn := 0.58 if gap >= 0.0 else -0.58
+		for angle: float in [turn, -turn]:
+			var side := offset.rotated(angle)
+			var candidate := pos + side
+			if absf(other.angle_to(side)) > absf(gap) and level.line_of_sight(candidate, pos) \
+					and _clear_path(at, candidate, float(e["radius"]) * 0.8):
+				return candidate
+	return Vector2.INF
 
 
 ## Sample the footprint used by movement along a straight segment.
@@ -1038,6 +1186,44 @@ func calm_progress() -> float:
 	return 1.0 if wild["calmed"] else clampf(float(wild["calm"]) / float(_disc("calm_seconds", 3.0)), 0.0, 1.0)
 
 
+func _update_survivor(dt: float) -> void:
+	match rescue:
+		Rescue.SIGNAL:
+			if surveyor_at.distance_to(pos) < 6.0 and level.line_of_sight(surveyor_at, pos):
+				rescue = Rescue.WAVE
+		Rescue.WAVE:
+			greeting_time += dt
+			surveyor_facing = surveyor_at.direction_to(pos)
+			if greeting_time >= 1.2 and level.ridge_pod.distance_to(pos) <= 3.0 and level.line_of_sight(surveyor_at, pos):
+				_step_off = level.ridge_pod + level.ridge_pod.direction_to(pos) * 1.52
+				greeting_time = 0.0
+				rescue = Rescue.DESCEND
+		Rescue.DESCEND:
+			greeting_time += dt
+			var t := clampf(greeting_time / 0.65, 0.0, 1.0)
+			var roof := level.ridge_pod + level.ridge_pod.direction_to(level.lander_at) * 0.27
+			surveyor_at = roof.lerp(_step_off, t)
+			surveyor_lift = POD_ROOF * (1.0 - t * t) + 0.18 * sin(t * PI)
+			if t >= 1.0:
+				rescue = Rescue.FOLLOW
+		Rescue.FOLLOW:
+			var gap := surveyor_at.distance_to(pos)
+			if gap <= 1.45:
+				return
+			var target := pos
+			if not _clear_path(surveyor_at, pos, 0.24):
+				target = _downhill(surveyor_at, level.cell_at(pos))
+				# Align with this cell before turning a tight corner.
+				if not _clear_path(surveyor_at, target, 0.24):
+					target = level.center_of(level.cell_at(surveyor_at))
+			var travel := minf(gap - 1.25, float(cfg["player"]["speed"]) * 1.15 * dt)
+			var next := _slide(surveyor_at, surveyor_at.direction_to(target) * minf(travel, surveyor_at.distance_to(target)), 0.24)
+			if not surveyor_at.is_equal_approx(next):
+				surveyor_facing = surveyor_at.direction_to(next)
+				surveyor_stride += surveyor_at.distance_to(next) * 4.4
+				surveyor_at = next
+
+
 func abandon() -> void:
 	if state == "playing":
 		state = "abandoned"
@@ -1047,5 +1233,6 @@ func abandon() -> void:
 func result() -> Dictionary:
 	var kept := cells if state == "extracted" else floori(cells * float(cfg["death_keep"]))
 	var found := String(wild["model"]) if not wild.is_empty() and wild["calmed"] and state == "extracted" else ""
-	return {"state": state, "cells": cells, "kept": kept, "kills": kills, "time": time, "creature": found,
+	var home := state == "extracted" and rescue == Rescue.FOLLOW and surveyor_at.distance_to(exit_pos()) <= float(cfg["extraction"]["hold_radius"]) + 1.5
+	return {"state": state, "cells": cells, "kept": kept, "kills": kills, "time": time, "creature": found, "survivor": home,
 		"wild": String(wild.get("model", "")), "calmed": not wild.is_empty() and bool(wild["calmed"])}

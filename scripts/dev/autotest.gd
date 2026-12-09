@@ -1462,6 +1462,7 @@ const TYPE_CYCLE := ["alkali", "alkaline", "transition", "metalloid", "carbon", 
 func _check_scavenge() -> void:
 	var cfg: Dictionary = Game.scavenge
 	var maps_ok := true
+	var relays_ok := true
 	for seed_value in range(1, 41) + [84, 136]:
 		var province: String = Game.regions[seed_value % Game.regions.size()]["type"]
 		var s = ScavengeSim.new(cfg, seed_value, province, 0)
@@ -1469,11 +1470,23 @@ func _check_scavenge() -> void:
 		var dist: PackedInt32Array = lv.distances(lv.start)
 		var reachable: bool = lv.rooms.all(func(r: Rect2i): return dist[r.get_center().y * lv.size + r.get_center().x] >= 0)
 		var spread: int = dist[lv.exit.y * lv.size + lv.exit.x]
+		if s.relays.size() == 2:
+			var first: Vector2i = lv.cell_at(s.relays[0])
+			var second: Vector2i = lv.cell_at(s.relays[1])
+			var leg: int = lv.distances(first)[second.y * lv.size + second.x]
+			relays_ok = relays_ok and dist[first.y * lv.size + first.x] > 0 and leg > 0 \
+				and first != lv.exit and second != lv.exit and second != lv.start \
+				and s.relay_seconds > leg * lv.cell_size / float(cfg["player"]["speed"])
+		else:
+			relays_ok = false
 		var placed: bool = s.pickups.all(func(p): return lv.is_open(lv.cell_at(p["pos"]))) and s.enemies.all(func(e): return lv.is_open(lv.cell_at(e["pos"])))
 		if lv.rooms.size() < 5 or not reachable or spread < 12 or not placed or s.enemies.is_empty():
 			print("    seed %d: %d rooms, reachable %s, exit %d steps away, placed %s" % [seed_value, lv.rooms.size(), reachable, spread, placed])
 			maps_ok = false
 	_check(maps_ok, "42 scavenge maps across all provinces have connected rooms, an open route around the lander, and a distant exit")
+	_check(relays_ok, "both relays are reachable on all 42 maps, with time to cross their actual walking route")
+	_check_weapon_relays(cfg)
+	_check_ridge_rescue(cfg)
 
 	# Consecutive array indices across a row boundary are not adjacent cells.
 	var edges := ScavengeSim.Level.new()
@@ -1630,6 +1643,67 @@ func _check_scavenge() -> void:
 	Game._normalize()
 	_check(Game.cells() == stake + 12 and typeof(Game.save["cells"]) == TYPE_INT and int(Game.save["scavenges"]) == 2, "banked cells add up and survive a save round trip")
 	_check_stage_costs(stake)
+
+
+func _check_ridge_rescue(cfg: Dictionary) -> void:
+	var before := Game.save
+	Game.new_game(["A", "B", "C"])
+	_check(Game.ridge_region().is_empty() and ScavengeSim.new(cfg, 7).rescue == ScavengeSim.Rescue.ABSENT,
+		"the ridge is quiet before a first core")
+	_win("nw2")
+	_win("n2")
+	_win("nw2")
+	_check(Game.ridge_waiting("nw") and not Game.ridge_waiting("n"), "later cores and replays leave the lamp in the first Warden's region")
+	Game.save.erase("ridge_region")
+	Game.adopt_save(Game.save_text())
+	_check(Game.ridge_waiting("nw"), "a save from before the encounter finds the signal from its route and installed cores")
+
+	var sites_ok := true
+	for seed_value in [3, 7, 20, 52, 87, 99, 136, 174]:
+		var run := ScavengeSim.new(cfg, seed_value, "transition", 0, "", true)
+		var lv := run.level
+		var roof := lv.ridge_pod
+		var approach := roof + roof.direction_to(run.pos) * 2.3
+		var index := lv._index(lv.cell_at(approach))
+		var from := lv.distances(lv.start)
+		var onward := lv.distances(lv.exit)
+		sites_ok = sites_ok and lv.line_of_sight(run.pos, roof) and lv.line_of_sight(roof, lv.lander_at) \
+			and lv.floor_height(roof) - lv.floor_height(lv.lander_at) > 0.8 and not lv.footprint_open(roof, 0.25) \
+			and from[index] > 0 and onward[index] > 0 and from[index] + onward[index] >= from[lv._index(lv.exit)] + 4
+	_check(sites_ok, "the visible uphill pod adds a reachable detour off the extraction route across different canyon layouts")
+
+	var sim := ScavengeSim.new(cfg, 87, "transition", 0, "Ti", true)
+	sim.enemies.clear()
+	sim.pos = sim.level.ridge_pod + sim.level.ridge_pod.direction_to(sim.pos) * 2.4
+	sim.step(0.04, Vector2.ZERO)
+	_check(sim.rescue == ScavengeSim.Rescue.WAVE and sim.surveyor_lift > 1.0, "the surveyor greets the player from the roof")
+	for frame in 55:
+		sim.step(0.04, Vector2.ZERO)
+	_check(sim.rescue == ScavengeSim.Rescue.FOLLOW and is_zero_approx(sim.surveyor_lift), "approaching the pod brings the surveyor down onto the trail")
+	sim.wild["calmed"] = true
+	sim.pos = sim.exit_pos() + Vector2(1.1, 0)
+	sim.extract_progress = float(cfg["extract_seconds"]) - 0.01
+	sim.step(0.04, Vector2.ZERO)
+	_check(sim.state == "extracted" and not sim.result()["survivor"], "extracting ahead of a distant escort leaves the ridge encounter available")
+	sim.state = "playing"
+	for frame in 1000:
+		sim._update_survivor(0.04)
+	sim.abandon()
+	Game.bank_scavenge(sim.result(), "nw")
+	sim.state = "dead"
+	Game.bank_scavenge(sim.result(), "nw")
+	_check(Game.ridge_waiting("nw"), "neither abandoning nor dying banks the surveyor")
+	sim.state = "playing"
+	sim.step(0.04, Vector2.ZERO)
+	var res := sim.result()
+	Game.bank_scavenge(res, "n")
+	_check(res["survivor"] and Game.ridge_waiting("nw"), "the surveyor can navigate to extraction and belongs to their own region")
+	Game.bank_scavenge(res, "nw")
+	Game.mark_camp_seen()
+	Game.adopt_save(Game.save_text())
+	_check(Game.save.get("survivor_home", false) and not Game.ridge_waiting("nw") and Game.save.get("camp_seen") == 2 \
+		and Game.pending_find().get("model") == "Ti", "the shelter survives reloading and a creature can come home on the same trip")
+	Game.save = before
 
 
 ## The fight itself: the pistol heats and overheats, dead-center hits strike weak spots, heavy
@@ -1883,6 +1957,99 @@ func _check(ok: bool, what: String) -> void:
 	print("%s  %s" % ["PASS" if ok else "FAIL", what])
 	if not ok:
 		fails += 1
+
+
+func _check_weapon_relays(cfg: Dictionary) -> void:
+	for seed_value in [27, 36]:
+		var runner := ScavengeSim.new(cfg, seed_value)
+		runner.enemies.clear()
+		runner.pos = runner.relays[0]
+		runner.step(0.05, Vector2.ZERO)
+		var bot := ScavengeBot.new(runner)
+		while runner.relay_left > 0.0 and runner.state == "playing":
+			bot.step(1.0 / 30.0)
+		_check(runner.weapon_rank == 2, "a walking survivor can round the tight corner on relay route %d" % seed_value)
+	var s := ScavengeSim.new(cfg, 42)
+	s.enemies.clear()
+	var issued := s.weapon
+	s.pos = s.relays[1]
+	s.step(0.05, Vector2.ZERO)
+	_check(s.weapon_rank == 0, "crossing the second relay first grants no ammunition")
+	s.pos = s.relays[0]
+	s.step(0.05, Vector2.ZERO)
+	_check(s.weapon_rank == 1 and s.relay_left == s.relay_seconds, "the first relay loads new rounds and starts the timed leg")
+	s.pos = s.start_pos()
+	s.relay_left = 0.02
+	s.step(0.05, Vector2.ZERO)
+	s.pos = s.relays[1]
+	s.step(0.05, Vector2.ZERO)
+	_check(s.weapon_rank == 1 and s.relay_left == 0.0, "an expired link keeps the first upgrade and closes the second")
+	s.pos = s.relays[0]
+	s.step(0.05, Vector2.ZERO)
+	s.pos = s.relays[1]
+	s.step(0.05, Vector2.ZERO)
+	s.step(0.05, Vector2.ZERO)
+	_check(s.weapon_rank == 2 and not s.events.any(func(e): return e["type"] == "weapon_upgrade")
+		and ScavengeSim.new(cfg, 42).weapon == issued and s.weapon != issued,
+		"a retry completes once, and a new run draws the original ammunition")
+
+	s.level.grid.fill(1)
+	s.level.grade_axis = Vector2.ZERO
+	s.level.lander_at = Vector2.INF
+	s.pos = Vector2(12, 12)
+	s.yaw = 0.0
+	for gun: Dictionary in cfg["weapons"]:
+		s.weapon = gun
+		s.weapon_rank = 0
+		s.enemies.clear()
+		s.volleys.clear()
+		s.shot_cooldown = 0.0
+		s.heat = 0.0
+		s.pitch = 0.0
+		var target := s._spawn("brute", s.pos + Vector2(2, 0), true)
+		var other := s._spawn("brute", s.pos + Vector2(2, 1.5), true)
+		if gun["id"] == "neon":
+			target["pos"] += Vector2.DOWN * (ScavengeSim.hit_radius(target) + 0.035)
+			s.shoot()
+		s._upgrade_rounds()
+		s._upgrade_rounds()
+		if gun["id"] == "ferrite":
+			s.pitch = atan2(ScavengeSim.hit_height(target) * 0.7 - ScavengeSim.EYE_HEIGHT, 2.0)
+		if gun["id"] == "neon":
+			s._advance_rounds(0.1)
+			_check(is_equal_approx(s.volleys[0]["distance"], float(gun["round_speed"]) * 0.1), "a plasma orb in flight keeps its launch speed")
+			s._advance_rounds(0.3)
+			_check(target["hp"] == target["max_hp"], "an orb fired before the relay keeps its original width")
+		s.shot_cooldown = 0.0
+		s.shoot()
+		if gun["id"] == "cinder":
+			_check(s.volleys[0]["rounds"].size() == 5, "Starburst launches three shards and two outer sparks")
+		if gun.has("round_speed"):
+			s._advance_rounds(0.5)
+		var dealt := float(target["max_hp"]) - float(target["hp"])
+		match gun["id"]:
+			"arc":
+				_check(is_equal_approx(other["max_hp"] - other["hp"], dealt * 0.2) and dealt > 0.0, "Forked arc jumps once for a fifth of the hit")
+			"ferrite":
+				_check(is_equal_approx(dealt, float(gun["damage"]) * 2.43), "Helix slugs gain damage on a weak spot")
+			"neon":
+				_check(is_equal_approx(dealt, float(gun["damage"])), "a binary orb can graze a target just outside the original orb")
+			"cinder":
+				_check(is_equal_approx(dealt, 3.3 * float(gun["damage"])), "all five Starburst hits add 10% to a point-blank blast")
+	s.enemies.clear()
+	var anchor := s._spawn("crawler", s.pos + Vector2(6, 0), true)
+	var mover := s._spawn("crawler", s.pos + Vector2(6, 0.3), true)
+	anchor["spit_timer"] = 0.0
+	mover["spit_timer"] = 0.0
+	for i in 20:
+		s._update_enemies(0.05)
+	_check(anchor["pos"] == s.pos + Vector2(6, 0) and absf(s.pos.direction_to(mover["pos"]).angle()) > 0.25,
+		"one crawler holds its firing angle while its partner moves to a second angle")
+	s.level.grid.fill(0)
+	for x in range(4, 12):
+		s.level.grid[s.level.size * 6 + x] = 1
+	mover["pos"] = s.pos + Vector2(6, 0.3)
+	_check(not s._crossfire_spot(mover, mover["pos"]).is_finite(), "the flanking crawler stays in its lane when walls block both alternatives")
 
 
 func _check_scavenge_armory(cfg: Dictionary) -> void:

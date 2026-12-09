@@ -57,6 +57,7 @@ const HABITAT_FOG := [
 
 
 static var _field_metal: ShaderMaterial
+static var _field_fabric: ShaderMaterial
 
 
 static func fog(tid: String) -> Color:
@@ -320,6 +321,12 @@ static func instrument(scene: PackedScene) -> Node3D:
 			mat.vertex_color_use_as_albedo = true
 			if mat.resource_name in ["alloy","matte"]:
 				piece.set_surface_override_material(surface,_field_metal)
+			elif mat.resource_name in ["cloth", "fabric"]:
+				if _field_fabric == null:
+					_field_fabric = ShaderMaterial.new()
+					_field_fabric.shader = preload("res://assets/art/scavenge/field-fabric.gdshader")
+					_field_fabric.set_shader_parameter("wear", preload("res://assets/art/scavenge/armor-wear-v1.png"))
+				piece.set_surface_override_material(surface, _field_fabric)
 	return instance
 
 

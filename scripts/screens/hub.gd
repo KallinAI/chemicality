@@ -3,6 +3,7 @@ extends Control
 
 const UI = preload("res://scripts/ui.gd")
 const SurveyMap = preload("res://scripts/screens/survey_map.gd")
+const RidgeCamp = preload("res://scripts/screens/ridge_camp.gd")
 const CompanionReveal = preload("res://scripts/screens/companion_reveal.gd")
 
 const CENTER := SurveyMap.CENTER
@@ -17,6 +18,11 @@ var journal_button: Button
 var guide_button: Button
 var mission_button: Button
 var scavenge_button: Button
+var camp_button: Button
+var camp: RidgeCamp
+var map_heading: Label
+var map_hint: Label
+var survey_hint := ""
 var next_stage: Dictionary
 ## The region the creature card points at (where scavenging finds new companions).
 var discovery_region := ""
@@ -55,18 +61,21 @@ func _build() -> void:
 	UI.set_button_rich(guide_button, guide_text, UI.BG)
 	add_child(UI.place(guide_button, 462, 6, 112, 20))
 	add_child(UI.place(UI.button("Menu", func(): main.goto("title"), 8), 580, 6, 48, 20))
-	add_child(UI.place(UI.label("PLANETARY SURVEY", 8, UI.ACCENT), 18, 48, 220, 12))
+	map_heading = UI.label("PLANETARY SURVEY", 8, UI.ACCENT)
+	add_child(UI.place(map_heading, 18, 48, 132, 12))
+	camp_button = UI.button("Camp", func(): _show_camp(not camp.visible), 7)
+	add_child(UI.place(camp_button, 166, 46, 69, 18))
 	# Scavenge runs: the survivor goes out on foot for reactor cells.
-	scavenge_button = UI.primary(UI.button("SCAVENGE  /  %d CELLS" % Game.cells(), func(): main.goto("scavenge"), 7), UI.CHARGE)
-	scavenge_button.tooltip_text = "Explore %s on foot, in first person, for reactor cells." % Game.region(Game.scavenge_region()).get("name", "the wilds")
+	scavenge_button = UI.primary(UI.button("SCAVENGE  /  %d CELLS" % Game.cells(), _set_out, 7), UI.CHARGE)
 	add_child(UI.place(scavenge_button, 240, 46, 120, 18))
 	var current := Game.current_region()
-	var survey_hint := "Choose a direction. The glowing stage suits your squad."
+	survey_hint = "Choose a direction. The glowing stage suits your squad."
 	if current != "":
 		survey_hint = "Finish %s to open the next direction." % Game.region(current)["name"]
 	elif Game.regions_completed() >= Game.regions.size():
 		survey_hint = "All regions secured. Return to the beacon."
-	add_child(UI.place(UI.label(survey_hint, 7, UI.DIM), 18, 64, 340, 12))
+	map_hint = UI.label(survey_hint, 7, UI.DIM)
+	add_child(UI.place(map_hint, 18, 64, 340, 12))
 	_stage_nodes()
 	_region_guides()
 	_mission_card()
@@ -74,8 +83,55 @@ func _build() -> void:
 	_discovery_card()
 	_squad_strip()
 	_core_tooltips()
+	camp = RidgeCamp.new()
+	add_child(UI.place(camp, 13, 79, 350, 251))
+	camp.set_out.connect(_set_out)
+	_scavenge_tip()
+	camp_button.disabled = survey.delivery != "" and survey.delivery_age < SurveyMap.INSTALL_AT
+	survey.core_docked.connect(_camp_on_arrival)
 	if not Game.pending_find().is_empty():
 		_find_dialog()
+	else:
+		_camp_on_arrival()
+
+
+func _camp_on_arrival(_cls := "") -> void:
+	if survey.delivery != "" and survey.delivery_age < SurveyMap.INSTALL_AT:
+		return
+	camp_button.disabled = false
+	var visit := 2 if Game.save.get("survivor_home", false) else int(Game.cores() > 0)
+	if int(Game.save.get("camp_seen", 0)) < visit and not camp.visible and Game.pending_find().is_empty():
+		_show_camp(true)
+
+
+func _show_camp(on: bool) -> void:
+	survey.camp_open = on
+	if on:
+		camp.open()
+	else:
+		camp.close()
+	for button in stage_buttons.values() + guide_buttons.values():
+		button.visible = not on
+	camp_button.text = "Survey map" if on else "Camp"
+	map_heading.text = "WRECK CAMP" if on else "PLANETARY SURVEY"
+	map_hint.text = survey_hint
+	if on:
+		map_hint.text = "Overlooking %s" % Game.region(Game.ridge_region())["name"] if Game.ridge_region() != "" else ""
+	_scavenge_tip()
+
+
+func _departure_region() -> String:
+	if camp.visible and Game.ridge_waiting(Game.ridge_region()):
+		return Game.ridge_region()
+	return Game.scavenge_region()
+
+
+func _scavenge_tip() -> void:
+	scavenge_button.tooltip_text = "Explore %s on foot for reactor cells." % Game.region(_departure_region()).get("name", "the wilds")
+
+
+func _set_out() -> void:
+	main.goto("scavenge", {"region": _departure_region()})
 
 
 func _stage_nodes() -> void:
