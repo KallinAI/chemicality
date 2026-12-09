@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deploy with a privately supplied Cloudflare token file (never written to Git)."""
+"""Deploy VanillaK Games using the saved Cloudflare API token."""
 import argparse
 import json
 import os
@@ -11,10 +11,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
+    config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    saved_token = config_home / "vanillak" / "cloudflare-deploy-token"
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--token-file", type=Path, required=True)
+    parser.add_argument("--token-file", type=Path, default=saved_token,
+                        help="Use this token file in place of the saved deployment credential.")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    if not args.token_file.is_file():
+        parser.error(f"Missing Cloudflare credential at {args.token_file}. Supply a private file with --token-file.")
     config = json.loads((ROOT / "web/wrangler.jsonc").read_text())
     if not args.dry_run and not any(db.get("binding") == "RUN_LOGS" for db in config.get("d1_databases", [])):
         raise SystemExit("Run tools/web/setup_logs.py with a D1-enabled token before deploying gameplay uploads.")
