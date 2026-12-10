@@ -131,7 +131,7 @@ class Model:
     def hull(self, sections, color, **kwargs):
         self.sweep(sections, color, profile=CHINE, flat=True, **kwargs)
 
-    def save(self, name, *, texture=None, textured_finishes=()):
+    def save(self, name, *, texture=None, textured_finishes=(), joint_parents=None):
         DEST.mkdir(parents=True, exist_ok=True)
         blob = bytearray()
         doc = {
@@ -215,6 +215,14 @@ class Model:
                 {"name": joint, "mesh": len(doc["meshes"]), "translation": self.joints[joint].tolist()}
             )
             doc["meshes"].append({"name": joint, "primitives": primitives})
+        if joint_parents:
+            nodes = doc["nodes"]
+            by_name = {node["name"]: i for i, node in enumerate(nodes)}
+            for child, parent in joint_parents.items():
+                child_id = by_name[child]
+                nodes[0]["children"].remove(child_id)
+                nodes[by_name[parent]].setdefault("children", []).append(child_id)
+                nodes[child_id]["translation"] = (self.joints[child] - self.joints[parent]).tolist()
         blob.extend(b"\0" * ((-len(blob)) % 4))
         doc["buffers"] = [{"byteLength": len(blob)}]
         header = json.dumps(doc, separators=(",", ":")).encode()

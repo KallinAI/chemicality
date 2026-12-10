@@ -442,11 +442,19 @@ func _add_web_effect_samples(samples: Node3D) -> void:
 	samples.add_child(cell)
 	samples.add_child(_spark_burst(Vector3(0.6, 0.7, 1.5), SHOT_COLOR, 3, 0.06, 1.0))
 	samples.add_child(_charge_lane())
-	var relay := MeshInstance3D.new()
-	relay.mesh = BoxMesh.new()
-	relay.material_override = beacon_signal
-	relay.position = Vector3(0.6, 1.3, 1.0)
-	samples.add_child(relay)
+	# A corridor can hide these shaders until the first turn. Give each a
+	# visible surface in the prewarm even on a run without a field companion.
+	var skin := ShaderMaterial.new()
+	skin.shader = WildView.SKIN
+	var sculpt_skin := ShaderMaterial.new()
+	sculpt_skin.shader = WildView.SCULPT_SKIN
+	var materials := [skin, sculpt_skin, beacon_signal]
+	for i in materials.size():
+		var sample := MeshInstance3D.new()
+		sample.mesh = BoxMesh.new()
+		sample.material_override = materials[i]
+		sample.position = Vector3((i - 1) * 1.1, 1.3, 1.0)
+		samples.add_child(sample)
 
 
 func _enemy_sprite(e: Dictionary) -> void:
@@ -572,7 +580,7 @@ func _sync_wild(dt: float) -> void:
 	var at: Vector2 = sim.wild["pos"]
 	var startled := clampf((startled_until - sim.time) * 2.2, 0.0, 1.0)
 	var greeting := clampf((settled_at + 0.65 - sim.time) / 0.65, 0.0, 1.0)
-	wild_actor.pose(at, sim.pos, sim.time, dt, startled, greeting)
+	wild_actor.pose(at, sim.pos, sim.time, dt, startled, greeting, sim.wild["calmed"])
 	wild_ring.position = sim.level.on_floor(at,0.015)
 	if sim.wild["calmed"]:
 		var bond := clampf((sim.time - settled_at) / 0.85, 0.0, 1.0)
