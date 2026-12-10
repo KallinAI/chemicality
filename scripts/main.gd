@@ -52,6 +52,10 @@ func _ready() -> void:
 	cloud.needs_username.connect(func(): open_username(true))
 	_listen_for_paste()
 	var args := OS.get_cmdline_user_args()
+	if "--scavenge-performance" in args:
+		Game.persist = false
+		add_child(preload("res://scripts/dev/scavenge_performance.gd").new())
+		return
 	if "--autotest" in args:
 		Game.persist = false
 		add_child(preload("res://scripts/dev/autotest.gd").new())

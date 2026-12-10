@@ -30,7 +30,7 @@ def export_preset():
         "scavenge/arc-pistol-v3.png", "scavenge/ferrite-rail-v1.webp", "scavenge/neon-cyclotron-v1.webp",
         "scavenge/cinder-scattergun-v1.webp", "scavenge/night-sky-v1.png",
         "scavenge/expedition-sky.gdshader", "scavenge/grade.gdshaderinc", "scavenge/relay-signal.gdshader",
-        "scavenge/wild-skin.gdshader", "scavenge/field-metal.gdshader", "scavenge/field-fabric.gdshader", "scavenge/armor-wear-v1.png",
+        "scavenge/field-creature.gdshader", "scavenge/wild-skin.gdshader", "scavenge/field-metal.gdshader", "scavenge/field-fabric.gdshader", "scavenge/armor-wear-v1.png",
         "scavenge/vent-vapor.gdshader", "scavenge/native-surface.gdshader", "scavenge/bank-growth.gdshader", "scavenge/canyon.gdshader", "scavenge/ground-light.gdshader", "scavenge/charge-lane.gdshader",
         "scavenge/shield-impact.gdshader", "scavenge/carapace.gdshader", "scavenge/crawler-v2.glb",
         "scavenge/skitter-v3.glb", "scavenge/brute-v3.glb", "scavenge/titan-v3.glb",

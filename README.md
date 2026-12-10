@@ -159,6 +159,7 @@ python3 tools/test.py balance --ring=2 --squad=Na:30,Cu:30,Cl:30,Si:28,Ne:28,U:2
 python3 tools/test.py campaign         # the bot plays the campaign region by region, recruiting as it goes (~1.5 min)
 python3 tools/test.py ui               # headless click-through playtest
 godot --headless --fixed-fps 60 --script tools/playtest/scavenge_chapters.gd  # play and time all 16 FPS missions
+godot --resolution 1280x720 -- --scavenge-performance  # GPU frame pacing and deployment times for all 16
 godot --path . -- --presentation-test=/tmp/towers_presentation  # all 358 forms and 121 attacks
 ```
 
