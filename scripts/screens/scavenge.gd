@@ -130,6 +130,7 @@ var marker_crit := false
 var marker_shield := false
 var guardian_seen := false
 var wild_actor: WildView
+var companion_actor: WildView
 var ridge: RidgeView
 var beacon_dish: Node3D
 var beacon_signal: ShaderMaterial
@@ -154,8 +155,22 @@ func _ready() -> void:
 	region_col = Game.type_color(tid) if tid != "" else UI.ACCENT
 	run_seed = int(params.get("seed", Time.get_ticks_usec() % 2147483647))
 	var wild := String(params.get("wild", Game.roll_sighting(region, run_seed)))
-	sim = Sim.new(Game.scavenge, run_seed, tid, Game.region_tier(region), wild, Game.ridge_waiting(region))
-	sim.rescue_mission = params.get("ridge_mission", false) and sim.rescue != Sim.Rescue.ABSENT
+	var camp_rescue := bool(params.get("ridge_mission", false)) and Game.ridge_waiting(region)
+	var order_id := region + "3" if camp_rescue else String(params.get("field_mission", ""))
+	var order := Game.field_mission(order_id)
+	if not order.is_empty():
+		var available: bool = camp_rescue or Game.save.get("field_missions", {}).has(order_id) or Game.field_mission_available(Game.stage_by_id(order_id))
+		if order["region"] != region or not available:
+			order = {}
+	var place_pod: bool = (Game.ridge_waiting(region) and order.is_empty()) or order.get("goal") == "surveyor"
+	sim = Sim.new(Game.scavenge, run_seed, tid, Game.region_tier(region), wild, place_pod)
+	# A field without two suitable relay rooms uses the emergency cell supply objective.
+	if order.get("goal") == "relays" and sim.relays.size() < 2:
+		order = order.duplicate()
+		order.merge({"goal":"cells", "target":18, "order":"Collect backup power cells"}, true)
+	sim.mission = order
+	sim.mission_id = order_id if not order.is_empty() else ""
+	sim.rescue_mission = order.get("goal") == "surveyor" and sim.rescue != Sim.Rescue.ABSENT
 	weapon_model = WeaponArt.MODELS[sim.weapon["id"]]
 	shot_color = Color(sim.weapon["color"])
 	seen.resize(sim.level.size * sim.level.size)
@@ -215,7 +230,7 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 	if Game.cores() > 0:
 		ridge = RidgeView.new()
 		world.add_child(ridge)
-		ridge.build(sim, terrain.get_node("GroundedLander"), Game.save.get("survivor_home", false))
+		ridge.build(sim, terrain.get_node("GroundedLander"), Game.save.get("survivor_home", false) and not sim.rescue_mission)
 		if ridge.pod != null:
 			for piece: MeshInstance3D in ridge.pod.find_children("*", "MeshInstance3D", true, false):
 				_trace_mesh(piece)
@@ -1251,6 +1266,15 @@ func _update_hud() -> void:
 				goal = "%s  ·  %s  ·  %s" % [action, _bearing(sim.relays[0]), sim.weapon["upgrades"][sim.weapon_rank]["name"]]
 		elif not sim.wild.is_empty() and sim.wild["calmed"]:
 			goal = "%s is following you" % _wild_name()
+		if not sim.mission.is_empty() and sim.mission.get("goal") != "surveyor":
+			goal = "Objective complete · Extract " + _bearing(sim.exit_pos()) if sim.mission_ready() else "%s · %d/%d" % [sim.mission["order"], sim.mission_progress(), sim.mission["target"]]
+			if sim.mission["goal"] == "relays" and not sim.mission_ready():
+				if pad >= 0:
+					goal = ("Link pad II" if pad == 1 else "Activate pad I") + " · " + _bearing(sim.relays[pad])
+					if pad == 1:
+						goal += " · %ds" % ceili(sim.relay_left)
+			if sim.mission["goal"] == "guardian" and not sim.mission_ready():
+				goal += " · " + _bearing(sim.exit_pos())
 		UI.set_text(objective, goal)
 
 
@@ -1380,6 +1404,20 @@ func _walk_feedback(dt: float) -> void:
 ## Sounds and effects for what just happened in the run.
 func _react(ev: Dictionary) -> void:
 	match ev["type"]:
+		"companion_shot":
+			var bolt := MeshInstance3D.new()
+			var mesh := BoxMesh.new()
+			var start: Vector3 = ev["from"]
+			var end: Vector3 = ev["to"]
+			mesh.size = Vector3(0.027, 0.027, start.distance_to(end))
+			var mat := _unshaded(Game.type_color(sim.companion["type"]).lightened(0.35))
+			mesh.material = mat
+			bolt.mesh = mesh
+			bolt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			world.add_child(bolt)
+			bolt.position = (start + end) * 0.5
+			bolt.look_at(end)
+			bolt.create_tween().tween_callback(bolt.queue_free).set_delay(0.09)
 		"shot":
 			shot_at = ev["at"]
 			shot_rank = ev["rank"]
@@ -1619,6 +1657,9 @@ func _aim_camera() -> void:
 
 
 func _sync_world(dt: float) -> void:
+	if companion_actor != null:
+		var aiming := sim.companion_target.is_finite()
+		companion_actor.pose(sim.companion_at, sim.companion_target if aiming else sim.pos, sim.time, dt, 0.05 if aiming else 0.0, 0.0, true)
 	if ridge != null:
 		ridge.sync(sim, dt)
 	for view in round_views:
@@ -1759,6 +1800,7 @@ func _intro() -> Armory:
 	armory.region = region
 	armory.rule = sim.rule
 	armory.rescue_mission = sim.rescue_mission
+	armory.mission = sim.mission
 	armory.elapsed_at_entry = float(params.get("armory_elapsed", 0.0))
 	armory.launch.connect(_begin)
 	armory.back.connect(_leave)
@@ -1790,6 +1832,13 @@ func _look_control(box: Control, y: float, x := 172.0, width := 296.0) -> void:
 func _begin() -> void:
 	if not (overlay is Armory) or overlay.deploy.disabled:
 		return
+	var selected := (overlay as Armory).companions.get_selected_id()
+	sim.companion = Game.machine_by_id(selected)
+	if not sim.companion.is_empty():
+		Game.save["field_companion"] = selected
+		sim.companion_at = sim.start_pos()
+		companion_actor = WildView.new(Game.model(sim.companion["model"]), sim.companion_at, sim.level)
+		world.add_child(companion_actor)
 	hud.show()
 	started = true
 	_close_overlay()
@@ -1829,6 +1878,8 @@ func _finish() -> void:
 		banked = true
 		Game.bank_scavenge(res, region)
 	var titles := {"extracted": "EXTRACTED", "dead": "OVERRUN", "abandoned": "TURNED BACK"}
+	if res["field_mission"] != "":
+		titles["extracted"] = "MISSION COMPLETE"
 	var box := _panel(String(titles.get(res["state"], "RUN OVER")), UI.GOOD if res["state"] == "extracted" else UI.BAD)
 	var found := String(res["creature"])
 	var lines := "Cells collected: %d\nCells kept: %d\nCreatures defeated: %d\nTime: %d:%02d" % [res["cells"], res["kept"], res["kills"], int(res["time"]) / 60, int(res["time"]) % 60]

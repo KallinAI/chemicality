@@ -846,7 +846,21 @@ func _check_unlocks_and_discoveries() -> void:
 	_check(per_region.size() == 9 and per_region["n"] == 6, "6 stages per region plus the finale (%d stages)" % Game.stages.size())
 	var tw: Array = Game.econ["tier_waves"]
 	_check(Game.wave_key(Game.stage_by_id("nw3b")) == String(tw[0]) and tw.size() == Game.regions.size(), "the first region uses the first wave set throughout, even its Behemoth stage (%s)" % Game.wave_key(Game.stage_by_id("nw3b")))
-	for id in ["nw1b", "nw2", "nw2b", "nw3", "nw3b"]:
+	_check(Game.scavenge["campaign_missions"].size() == 16, "two field orders for each campaign region")
+	_win("nw1b")
+	var warden := Game.stage_by_id("nw2")
+	_check(Game.field_mission_available(warden) and not Game.pay_stage(warden), "the first field order gates the Warden")
+	Game.bank_scavenge({"state":"dead", "field_mission":"nw2"}, "nw")
+	_check(not Game.stage_unlocked(warden), "failed extraction keeps the field order open")
+	Game.bank_scavenge({"state":"extracted", "field_mission":"nw2"}, "nw")
+	_check(Game.stage_unlocked(warden), "finishing the field order unlocks the Warden")
+	_win("nw2")
+	_win("nw2b")
+	var outer := Game.stage_by_id("nw3")
+	_check(not Game.stage_unlocked(outer) and Game.field_mission("nw3")["goal"] == "surveyor", "the first core assigns the ridge rescue to the second field slot")
+	Game.bank_scavenge({"state":"extracted", "survivor":true}, "nw")
+	_check(Game.stage_unlocked(outer), "rescuing the surveyor opens the outer defenses")
+	for id in ["nw3", "nw3b"]:
 		_win(id)
 	_check(Game.current_region() == "" and Game.regions_completed() == 1 and Game.stage_unlocked(Game.stage_by_id("ne1")) and Game.has_core("transition"),
 		"finishing a region (and its Warden's core) opens every other direction again")
@@ -1469,6 +1483,26 @@ const TYPE_CYCLE := ["alkali", "alkaline", "transition", "metalloid", "carbon", 
 ## cells, creatures fight back, and only extraction keeps the whole haul.
 func _check_scavenge() -> void:
 	var cfg: Dictionary = Game.scavenge
+	var escort := ScavengeSim.new(cfg, 42, "transition")
+	escort.companion = {"model":"Li"}
+	escort.companion_at = escort.pos
+	escort.enemies.clear()
+	var foe := escort._spawn("crawler", escort.pos + escort.forward() * 1.5, true)
+	var health := float(foe["hp"])
+	escort.static_impact = func(_start, _dir, _limit): return 0.0
+	escort._update_companion(0.02)
+	_check(foe["hp"] == health, "a companion cannot shoot through cover")
+	escort.static_impact = Callable()
+	escort._update_companion(1.2)
+	_check(foe["hp"] < health and escort.events.any(func(ev): return ev["type"] == "companion_shot"), "the companion shoots nearby awake hostiles")
+	escort.mission = cfg["campaign_missions"]["nw2"]
+	escort.mission_id = "nw2"
+	escort.pos = escort.exit_pos()
+	escort._update_extraction(0.02)
+	_check(not escort.extracting, "the beacon waits for the field objective")
+	escort.cells = int(escort.mission["target"])
+	escort._update_extraction(0.02)
+	_check(escort.extracting, "meeting the field objective enables extraction")
 	var maps_ok := true
 	var relays_ok := true
 	for seed_value in range(1, 41) + [84, 136]:

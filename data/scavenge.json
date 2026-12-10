@@ -1,4 +1,118 @@
 {
+  "campaign_missions": {
+    "n2": {
+      "name": "Salt Flat Supply Run",
+      "region": "n",
+      "goal": "cells",
+      "target": 18,
+      "order": "Collect reactor cells"
+    },
+    "n3": {
+      "name": "Break the Salt Blockade",
+      "region": "n",
+      "goal": "guardian",
+      "target": 1,
+      "order": "Defeat the beacon guardian"
+    },
+    "ne2": {
+      "name": "Recover the Cliff Stores",
+      "region": "ne",
+      "goal": "caches",
+      "target": 2,
+      "order": "Recover supply caches"
+    },
+    "ne3": {
+      "name": "Clear the Chalk Pass",
+      "region": "ne",
+      "goal": "kills",
+      "target": 8,
+      "order": "Defeat hostiles"
+    },
+    "e2": {
+      "name": "Sweep the Silicon Road",
+      "region": "e",
+      "goal": "kills",
+      "target": 5,
+      "order": "Defeat hostiles"
+    },
+    "e3": {
+      "name": "Link the Survey Array",
+      "region": "e",
+      "goal": "relays",
+      "target": 2,
+      "order": "Activate weapon pads"
+    },
+    "se2": {
+      "name": "Recover the Graphite Stores",
+      "region": "se",
+      "goal": "caches",
+      "target": 2,
+      "order": "Recover supply caches"
+    },
+    "se3": {
+      "name": "Break the Quarry Siege",
+      "region": "se",
+      "goal": "guardian",
+      "target": 1,
+      "order": "Defeat the beacon guardian"
+    },
+    "s2": {
+      "name": "Fuel the Marsh Crossing",
+      "region": "s",
+      "goal": "cells",
+      "target": 16,
+      "order": "Collect reactor cells"
+    },
+    "s3": {
+      "name": "Recover the Marsh Reserves",
+      "region": "s",
+      "goal": "caches",
+      "target": 3,
+      "order": "Recover supply caches"
+    },
+    "sw2": {
+      "name": "Clear the Glowfall Approach",
+      "region": "sw",
+      "goal": "kills",
+      "target": 5,
+      "order": "Defeat hostiles"
+    },
+    "sw3": {
+      "name": "Break the Basin Blockade",
+      "region": "sw",
+      "goal": "guardian",
+      "target": 1,
+      "order": "Defeat the beacon guardian"
+    },
+    "w2": {
+      "name": "Light the Neon Relay",
+      "region": "w",
+      "goal": "relays",
+      "target": 1,
+      "order": "Activate weapon pads"
+    },
+    "w3": {
+      "name": "Clear the Beacon Corridor",
+      "region": "w",
+      "goal": "kills",
+      "target": 8,
+      "order": "Defeat hostiles"
+    },
+    "nw2": {
+      "name": "Fuel the Rust Convoy",
+      "region": "nw",
+      "goal": "cells",
+      "target": 18,
+      "order": "Collect reactor cells"
+    },
+    "nw3": {
+      "name": "Recover the Foundry Stores",
+      "region": "nw",
+      "goal": "caches",
+      "target": 3,
+      "order": "Recover supply caches"
+    }
+  },
   "_doc": "First-person expeditions that earn reactor cells. Distances are in meters; one map cell is cell_size meters across.",
   "map_size": 33,
   "cell_size": 2.0,
