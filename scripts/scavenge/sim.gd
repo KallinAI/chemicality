@@ -44,6 +44,13 @@ var hp := 100.0
 var max_hp := 100.0
 var cells := 0
 var kills := 0
+var caches := 0
+var mission_id := ""
+var mission: Dictionary = {}
+var companion: Dictionary = {}
+var companion_at := Vector2.ZERO
+var companion_target := Vector2.INF
+var companion_cooldown := 0.0
 var time := 0.0
 ## "playing", then "extracted", "dead" or "abandoned".
 var state := "playing"
@@ -404,6 +411,7 @@ func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false, req
 	_collect()
 	if not extracting:
 		_reinforce(dt)
+	_update_companion(dt)
 	_update_wild(dt)
 	_update_survivor(dt)
 	_update_extraction(dt)
@@ -464,7 +472,7 @@ func _update_extraction(dt: float) -> void:
 	var d := pos.distance_to(exit_pos())
 	var x: Dictionary = cfg.get("extraction", {})
 	if not extracting:
-		if d > float(cfg["extract_radius"]):
+		if d > float(cfg["extract_radius"]) or not mission_ready():
 			return
 		if (rescue_mission or rescue >= Rescue.FOLLOW) and (rescue != Rescue.EVACUATE or waiting_for_escort()):
 			return
@@ -1234,6 +1242,8 @@ func _collect() -> void:
 			hp = minf(max_hp, hp + p["amount"])
 		else:
 			cells += int(p["amount"])
+			if p["kind"] == "cache":
+				caches += 1
 		pickups.remove_at(i)
 		events.append({"type": "pickup", "id": p["id"], "kind": p["kind"], "amount": p["amount"]})
 
@@ -1282,30 +1292,83 @@ func _reinforce_spot(walk_band = null):
 
 
 ## Spotting, calming and then leading the wild creature.
+func _follow(wpos: Vector2, dt: float, offset: float) -> Vector2:
+	var d := wpos.distance_to(pos)
+	var ahead := forward()
+	var side := ahead.orthogonal()
+	if side.dot(wpos - pos) < 0.0:
+		side = -side
+	var goal := pos - ahead * 3.2 + side * offset
+	# Pass around the shoulder when the player turns to face the companion.
+	if ahead.dot(wpos - pos) > 0.0 and absf(side.dot(wpos - pos)) < 1.6:
+		goal = pos + side * 2.0
+	if not _clear_path(pos, goal, 0.25) or not _clear_path(wpos, goal, 0.25):
+		if _clear_path(wpos, pos, 0.25):
+			# Hold back in a tight doorway until there's room to follow.
+			goal = pos + pos.direction_to(wpos) * minf(d, 3.2)
+		else:
+			goal = _downhill(wpos, level.cell_at(pos))
+			if not _clear_path(wpos, goal, 0.25):
+				goal = level.center_of(level.cell_at(wpos))
+	var step := wpos.move_toward(goal, float(cfg["player"]["speed"]) * 1.1 * dt)
+	return _slide(wpos, step - wpos, 0.25)
+
+
+func _update_companion(dt: float) -> void:
+	if companion.is_empty() or state != "playing":
+		return
+	companion_at = _follow(companion_at, dt, 1.45)
+	companion_cooldown -= dt
+	if companion_cooldown > 0:
+		return
+	companion_target = Vector2.INF
+	companion_cooldown = 0.2
+	var best := 12.0
+	var target := {}
+	var muzzle := level.on_floor(companion_at, 0.55)
+	for enemy: Dictionary in enemies:
+		var at: Vector2 = enemy["pos"]
+		var distance := companion_at.distance_to(at)
+		if not enemy["awake"] or distance >= best or distance < 0.01 or not level.line_of_sight(companion_at, at):
+			continue
+		var aim := level.on_floor(at, hit_height(enemy) * 0.5)
+		if float(_static_stop(muzzle, muzzle.direction_to(aim))["distance"]) < muzzle.distance_to(aim):
+			continue
+		best = distance
+		target = enemy
+	if target.is_empty():
+		return
+	companion_target = target["pos"]
+	companion_cooldown = 1.1
+	var impact := level.on_floor(companion_target, hit_height(target) * 0.5)
+	events.append({"type":"companion_shot", "from":muzzle, "to":impact})
+	_damage(target, 6.0, false)
+	if target["hp"] <= 0:
+		_kill(target)
+
+
+func mission_progress() -> int:
+	match mission.get("goal", ""):
+		"relays": return weapon_rank
+		"cells": return cells
+		"kills": return kills
+		"caches": return caches
+		"surveyor": return int(rescue == Rescue.EVACUATE)
+		"guardian": return int(not enemies.any(func(e): return e["guardian"]))
+	return 0
+
+
+func mission_ready() -> bool:
+	return mission.is_empty() or mission_progress() >= int(mission["target"])
+
+
 func _update_wild(dt: float) -> void:
 	if wild.is_empty():
 		return
 	var wpos: Vector2 = wild["pos"]
 	var d := wpos.distance_to(pos)
 	if wild["calmed"]:
-		var ahead := forward()
-		var side := ahead.orthogonal()
-		if side.dot(wpos - pos) < 0.0:
-			side = -side
-		var goal := pos - ahead * 3.2 + side * 0.85
-		# Pass around the shoulder when the player turns to face the companion.
-		if ahead.dot(wpos - pos) > 0.0 and absf(side.dot(wpos - pos)) < 1.6:
-			goal = pos + side * 2.0
-		if not _clear_path(pos, goal, 0.25) or not _clear_path(wpos, goal, 0.25):
-			if _clear_path(wpos, pos, 0.25):
-				# Hold back in a tight doorway until there's room to follow.
-				goal = pos + pos.direction_to(wpos) * minf(d, 3.2)
-			else:
-				goal = _downhill(wpos, level.cell_at(pos))
-				if not _clear_path(wpos, goal, 0.25):
-					goal = level.center_of(level.cell_at(wpos))
-		var step := wpos.move_toward(goal, float(cfg["player"]["speed"]) * 1.1 * dt)
-		wild["pos"] = _slide(wpos, step - wpos, 0.25)
+		wild["pos"] = _follow(wpos, dt, 0.85)
 		return
 	if not wild["seen"] and d < float(cfg["sight"]) and level.line_of_sight(pos, wpos) and forward().dot((wpos - pos).normalized()) > 0.5:
 		wild["seen"] = true
@@ -1469,5 +1532,5 @@ func result() -> Dictionary:
 	var kept := cells if state == "extracted" else floori(cells * float(cfg["death_keep"]))
 	var found := String(wild["model"]) if not wild.is_empty() and wild["calmed"] and state == "extracted" else ""
 	var home := state == "extracted" and rescue == Rescue.EVACUATE and surveyor_at.distance_to(exit_pos()) <= float(cfg["extraction"]["hold_radius"]) + 1.5
-	return {"state": state, "cells": cells, "kept": kept, "kills": kills, "time": time, "creature": found, "survivor": home,
+	return {"field_mission": mission_id if state == "extracted" and mission_ready() else "", "state": state, "cells": cells, "kept": kept, "kills": kills, "time": time, "creature": found, "survivor": home,
 		"wild": String(wild.get("model", "")), "calmed": not wild.is_empty() and bool(wild["calmed"])}

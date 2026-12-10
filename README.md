@@ -105,6 +105,8 @@ The window opens at the largest integer multiple of 640x360 that fits your scree
   set for the 1st through 8th region (now ring-1 waves for regions 1-3, ring-2 for 4-6, ring-3 for 7-8). Within a
   region, `hp_mult` in `stages.json` rises from 1.0 to 1.45 toward the Behemoth. Securing all 8 regions unlocks
   **The Beacon**, the finale.
+- **Campaign field missions.** Each region has two required first-person Scavenge missions, marked F1 and F2 on the map. Complete the objective and extract to open defense stages 2A and 3A respectively. The first region’s second order is the surveyor rescue, which can be completed as soon as the first core comes home. Free Scavenge runs are still available for collecting cells and discovering creatures.
+- **Field companions.** Choose one of your named creatures at the Scavenge armory. It follows behind you and automatically fires at nearby, alerted enemies with a clear line of sight. You can still calm a wild creature and bring it home on the same run.
 - **Wild creature discoveries.** Scavenge runs can reveal a creature. Common creatures live in their class's region,
   and local Uncommon creatures become eligible after two stages there. Rare and Legendary creatures can appear on
   any scavenge run. Calm a creature and extract to meet it at camp, where you can name it and bring it along at

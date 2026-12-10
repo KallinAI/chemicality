@@ -13,6 +13,8 @@ var weapon: Dictionary
 var region: String
 var rule: Dictionary
 var rescue_mission := false
+var mission: Dictionary = {}
+var companions := OptionButton.new()
 var elapsed_at_entry := 0.0
 var wheel := Wheel.new()
 var deploy: Button
@@ -29,13 +31,13 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(UI.place(UI.rect(Color("#060c14cc")), 0, 0, 640, 360))
 	add_child(UI.place(UI.panel(), 59, 22, 522, 316))
-	add_child(UI.place(UI.label("Ridge rescue" if rescue_mission else "Scavenge armory", 17, UI.TEXT), 77, 33, 226, 27))
+	add_child(UI.place(UI.label(String(mission.get("name", "Ridge rescue" if rescue_mission else "Scavenge armory")), 12 if not mission.is_empty() else 17, UI.TEXT), 77, 33, 226, 27))
 	var reg := Game.region(region)
 	var province := UI.label(String(reg.get("name", "The wilds")).to_upper(), 9, Game.type_color(reg.get("type", "")).lightened(0.35))
 	province.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(UI.place(province, 306, 39, 190, 17))
 	var choices := Game.scavenge_regions()
-	if choices.size() > 1 and not rescue_mission:
+	if choices.size() > 1 and not rescue_mission and mission.is_empty():
 		var at := choices.find(region)
 		for shift: int in [-1, 1]:
 			var next := String(choices[posmod(at + shift, choices.size())])
@@ -56,7 +58,9 @@ func _ready() -> void:
 	details = UI.wrap_label("", 141, 8, UI.DIM)
 	plate.add_child(UI.place(details, 11, 56, 141, 43))
 	var brief := "Step onto the gold weapon pad I to change your rounds. Reach pad II before the link expires for the final upgrade. Defend the exit to keep all cells."
-	if rescue_mission:
+	if not mission.is_empty() and not rescue_mission:
+		brief = "%s (%d), then hold the extraction beacon to complete this campaign mission." % [mission["order"], mission["target"]]
+	elif rescue_mission:
 		brief = "Clear the guards at the lit pod. Cover the surveyor at the field radio, then defeat the beacon guardian and hold the landing zone together."
 	add_child(UI.place(UI.wrap_label(brief, 265, 8, UI.TEXT), 298, 188, 265, 39))
 	if not rule.is_empty():
@@ -64,9 +68,17 @@ func _ready() -> void:
 	UI.rule(self, 77, 268, 486, UI.BORDER)
 	add_child(UI.place(UI.label("WASD move   /   Mouse aim & fire   /   Space dash   /   Esc pause", 7, UI.DIM), 78, 278, 294, 14))
 	add_child(UI.place(UI.button("Back", back.emit, 9), 77, 302, 82, 23))
+	companions.add_theme_font_size_override("font_size", 8)
+	companions.tooltip_text = "Choose a companion to follow you and fire at nearby enemies."
+	for m in Game.save.get("machines", []):
+		companions.add_item("%s · %s" % [m["name"], Game.model_name(m["model"])], int(m["id"]))
+		if int(Game.save.get("field_companion", -1)) == int(m["id"]):
+			companions.select(companions.item_count - 1)
+	add_child(UI.place(UI.label("Companion", 8, UI.TEXT), 165, 299, 65, 12))
+	add_child(UI.place(companions, 225, 296, 207, 19))
 	field_status = UI.label("Preparing field…", 8, UI.DIM)
 	field_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	add_child(UI.place(field_status, 165, 303, 270, 21))
+	add_child(UI.place(field_status, 165, 317, 267, 15))
 	deploy = UI.primary(UI.button("SET OUT", launch.emit, 10))
 	add_child(UI.place(deploy, 442, 301, 121, 25))
 	wheel.configure(weapons, weapon, elapsed_at_entry)

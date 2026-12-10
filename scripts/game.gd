@@ -324,7 +324,7 @@ func recommended_stage() -> Dictionary:
 	var cur := current_region()
 	if cur != "":
 		for st in region_stages(cur):
-			if not save.get("cleared", {}).has(st["id"]) and stage_unlocked(st):
+			if not save.get("cleared", {}).has(st["id"]) and (stage_unlocked(st) or field_mission_available(st)):
 				return st
 	if regions_completed() >= regions.size():
 		return stage_by_id("beacon")
@@ -354,11 +354,27 @@ func stage_unlocked(stage: Dictionary) -> bool:
 	var req := String(stage.get("requires", ""))
 	if req != "" and not cleared.has(req):
 		return false
+	if field_mission_available(stage):
+		return false
 	var cur := current_region()
 	return cur == "" or cur == String(stage["region"])
 
 
+## Field orders are keyed by the defense stage they open.
+func field_mission(id: String) -> Dictionary:
+	if ridge_region() != "" and id == ridge_region() + "3":
+		return {"name":"Ridge Rescue", "region":ridge_region(), "goal":"surveyor", "target":1, "order":"Escort the surveyor home"}
+	return scavenge["campaign_missions"].get(id, {})
+
+
+func field_mission_available(stage: Dictionary) -> bool:
+	var id := String(stage["id"])
+	return scavenge["campaign_missions"].has(id) and current_region() == stage.get("region", "") and save["cleared"].has(stage["requires"]) and not save.get("field_missions", {}).has(id)
+
+
 func unlock_hint(stage: Dictionary) -> String:
+	if field_mission_available(stage):
+		return "Complete %s in Scavenge." % field_mission(stage["id"])["name"]
 	if stage.get("finale", false):
 		return "Secure all 8 regions to power the beacon (%d/8)." % regions_completed()
 	var req := String(stage.get("requires", ""))
@@ -578,6 +594,11 @@ func _normalize() -> void:
 	save["points"] = pts
 	if not save.has("cleared"):
 		save["cleared"] = {}
+	if not save.has("field_missions"):
+		save["field_missions"] = {}
+		for id in scavenge["campaign_missions"]:
+			if save["cleared"].has(id):
+				save["field_missions"][id] = true
 	if not save.has("cores"):
 		save["cores"] = {}
 	if not save.has("mastery"):
@@ -595,6 +616,8 @@ func _normalize() -> void:
 			if has_core(String(region(rid).get("type", ""))):
 				save["ridge_region"] = rid
 				break
+	if ridge_region() != "" and save.get("survivor_home", false):
+		save["field_missions"][ridge_region() + "3"] = true
 	if not save.has("met"):
 		save["met"] = {}
 	# Stages cost reactor cells now; saves from before that get the same stake a new game starts with.
@@ -763,6 +786,7 @@ func new_game(starter_names: Array, picks: Array = []) -> void:
 		"machines": [],
 		"bench": [],
 		"cleared": {},
+		"field_missions": {},
 		"total_stages": 0,
 		"run_counter": 0,
 		"points": pts,
@@ -946,7 +970,7 @@ func can_afford(stage: Dictionary) -> bool:
 ## Spends a stage's cells as it launches. A lost stage hands part of them back (apply_results).
 func pay_stage(stage: Dictionary) -> bool:
 	var cost := stage_cost(stage)
-	if cells() < cost:
+	if not stage_unlocked(stage) or cells() < cost:
 		return false
 	save["cells"] = cells() - cost
 	save["paid"] = {"stage": String(stage["id"]), "cells": cost}
@@ -969,8 +993,15 @@ func stage_refund(stage: Dictionary, waves_cleared: int, waves_total: int) -> in
 ## brought home from `rid` waits at camp for a name (pending_find); runs without one count toward the
 ## next sighting's pity bonus.
 func bank_scavenge(result: Dictionary, rid := "") -> int:
+	var id := String(result.get("field_mission", ""))
+	if result.get("state") == "extracted" and scavenge["campaign_missions"].has(id):
+		var stage := stage_by_id(id)
+		if stage["region"] == rid and field_mission_available(stage) and (field_mission(id)["goal"] != "surveyor" or result.get("survivor", false)):
+			save["field_missions"][id] = true
+			add_log("Completed %s. Route to %s open." % [field_mission(id)["name"], stage["name"]])
 	if result.get("state") == "extracted" and result.get("survivor", false) and ridge_waiting(rid):
 		save["survivor_home"] = true
+		save["field_missions"][rid + "3"] = true
 	var found := String(result.get("creature", ""))
 	if found != "" and models.has(found):
 		queue_find(found, rid if rid != "" else String(homes_of(found)[0]))

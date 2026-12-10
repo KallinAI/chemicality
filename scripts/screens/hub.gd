@@ -78,6 +78,7 @@ func _build() -> void:
 	map_hint = UI.label(survey_hint, 7, UI.DIM)
 	add_child(UI.place(map_hint, 18, 64, 340, 12))
 	_stage_nodes()
+	_field_nodes()
 	_region_guides()
 	_mission_card()
 	_region_progress()
@@ -167,6 +168,27 @@ func _stage_nodes() -> void:
 		stage_buttons[String(st["id"])] = b
 
 
+func _field_nodes() -> void:
+	for id: String in Game.scavenge["campaign_missions"]:
+		var mission: Dictionary = Game.field_mission(id)
+		var stage := Game.stage_by_id(id)
+		var i := Game.region_index(mission["region"])
+		var first := int(stage["ring"]) == 2
+		var angle := -PI / 2.0 + i * TAU / Game.regions.size() + 0.39
+		var at := CENTER + Vector2.from_angle(angle) * (54.0 if first else 77.0)
+		var b := UI.button("F1" if first else "F2", _open_field.bind(id), 6)
+		var done: bool = Game.save.get("field_missions", {}).has(id)
+		b.disabled = not (done or Game.field_mission_available(stage))
+		b.tooltip_text = "%s / %s (%d), then extract. Opens %s." % [mission["name"], mission["order"], mission["target"], stage["name"]]
+		b.add_theme_color_override("font_color", UI.GOOD if done else UI.CHARGE)
+		add_child(UI.place(b, at.x - 9, at.y - 6, 18, 12))
+		stage_buttons["field_" + id] = b
+
+
+func _open_field(id: String) -> void:
+	main.goto("scavenge", {"region": Game.stage_by_id(id)["region"], "field_mission": id})
+
+
 func _stage_tip(st: Dictionary) -> String:
 	var tip := "%s / %s\n%s" % [st["name"], Game.stage_place(st), st["blurb"]]
 	if not Game.stage_unlocked(st):
@@ -189,6 +211,16 @@ func _mission_card() -> void:
 	card.add_theme_stylebox_override("panel", UI.sb(UI.PANEL, col.darkened(0.2)))
 	add_child(UI.place(card, 376, 40, 256, 116))
 	add_child(UI.place(UI.rect(col), 377, 41, 3, 112))
+	if Game.field_mission_available(next_stage):
+		var id := String(next_stage["id"])
+		var field: Dictionary = Game.field_mission(id)
+		add_child(UI.place(UI.label("NEXT MISSION  /  SCAVENGE", 7, UI.CHARGE), 388, 48, 232, 10))
+		add_child(UI.place(UI.label(field["name"], 12, col.lightened(0.3)), 388, 62, 232, 18))
+		var brief := "%s (%d) and extract to open %s." % [field["order"], field["target"], next_stage["name"]]
+		add_child(UI.place(UI.wrap_label(brief, 232, 8, UI.TEXT), 388, 86, 232, 36))
+		mission_button = UI.primary(UI.button("START FIELD MISSION", _open_field.bind(id), 9), UI.CHARGE)
+		add_child(UI.place(mission_button, 388, 130, 232, 20))
+		return
 	var heading := "NEXT MISSION" if Game.current_region() != "" else "SUGGESTED DIRECTION"
 	if bool(next_stage.get("finale", false)):
 		heading = "BEACON RESTORED" if Game.save["cleared"].has(next_stage["id"]) else "RETURN TO THE BEACON"
@@ -229,19 +261,31 @@ func _region_progress() -> void:
 	var chain := _ordered_stages(rid)
 	var title := String(Game.region(rid).get("name", "THE BEACON"))
 	add_child(UI.place(UI.label(title.to_upper(), 8, UI.ACCENT), 388, 172, 178, 12))
-	var count := UI.label("%d/%d" % [Game.region_cleared(rid), chain.size()], 8, UI.DIM)
+	var route := []
+	var completed := Game.region_cleared(rid)
+	for st: Dictionary in chain:
+		var id := String(st["id"])
+		if Game.scavenge["campaign_missions"].has(id):
+			var done: bool = Game.save.get("field_missions", {}).has(id)
+			completed += int(done)
+			route.append({"id":"field_" + id, "label":"F1" if st["ring"] == 2 else "F2",
+				"action":_open_field.bind(id), "open":done or Game.field_mission_available(st),
+				"done":done, "tip":Game.field_mission(id)["name"]})
+		route.append({"id":id, "label":"%d%s" % [int(st["ring"]), "B" if id.ends_with("b") else "A"],
+			"action":_open_stage.bind(st), "open":Game.stage_unlocked(st), "done":Game.save["cleared"].has(id), "tip":_stage_tip(st)})
+	var count := UI.label("%d/%d" % [completed, route.size()], 8, UI.DIM)
 	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(UI.place(count, 576, 172, 44, 12))
-	for i in chain.size():
-		var st: Dictionary = chain[i]
-		var done: bool = Game.save["cleared"].has(st["id"])
-		var b := UI.button("%d%s" % [int(st["ring"]), "B" if String(st["id"]).ends_with("b") else "A"], _open_stage.bind(st), 7)
-		b.disabled = not Game.stage_unlocked(st)
-		b.add_theme_stylebox_override("normal", UI.sb(Game.stage_color(st).darkened(0.45) if done else UI.PANEL_DARK, UI.ACCENT if st == next_stage else UI.BORDER, 1))
-		b.tooltip_text = _stage_tip(st)
-		var width := 230.0 / maxi(1, chain.size()) - 3
-		add_child(UI.place(b, 388 + i * (width + 3), 191, width, 16))
-		progress_buttons[String(st["id"])] = b
+	for i in route.size():
+		var entry: Dictionary = route[i]
+		var b := UI.button(entry["label"], entry["action"], 7)
+		b.disabled = not entry["open"]
+		b.tooltip_text = entry["tip"]
+		if entry["done"]:
+			b.add_theme_color_override("font_color", UI.GOOD)
+		var width := 230.0 / route.size()
+		add_child(UI.place(b, 388 + i * width, 191, width - 3, 16))
+		progress_buttons[entry["id"]] = b
 	var cls := String(Game.region(rid)["type"])
 	var note := "Core docked / Behemoth at 3B" if Game.has_core(cls) else "Warden at 2A guards the %s core" % Game.type_name(cls)
 	var core_note := UI.label(note, 7, UI.DIM)
