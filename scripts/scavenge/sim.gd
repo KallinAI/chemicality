@@ -45,6 +45,8 @@ var max_hp := 100.0
 var cells := 0
 var kills := 0
 var caches := 0
+const Fieldwork = preload("res://scripts/scavenge/fieldwork.gd")
+var fieldwork: Fieldwork
 var mission_id := ""
 var mission: Dictionary = {}
 var companion: Dictionary = {}
@@ -110,6 +112,7 @@ enum Boarding {CLEAR, GUARDIAN, PERIMETER}
 const POD_ROOF := 1.30
 var rescue := Rescue.ABSENT
 var rescue_mission := false
+var optional_rescue: Dictionary = {}
 var radio_at := Vector2.INF
 var radio_progress := 0.0
 var radio_contested := false
@@ -131,8 +134,12 @@ var _flow := PackedInt32Array()
 var _flow_from := Vector2i(-1, -1)
 
 
-func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wild_model := "", ridge_waiting := false) -> void:
+func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wild_model := "", ridge_waiting := false, story: Dictionary = {}, discover_rescue := false) -> void:
 	cfg = config
+	mission = story
+	if story.has("fieldwork"):
+		cfg = config.duplicate()
+		cfg.merge(config["campaign_field"], true)
 	rng.seed = seed_value
 	# A separate draw keeps all map, creature and loot rolls reproducible.
 	var armory_rng := RandomNumberGenerator.new()
@@ -192,6 +199,18 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 	if rescue == Rescue.SIGNAL:
 		_place_field_radio()
 		_post_pod_guards()
+
+	if discover_rescue:
+		optional_rescue = story
+		mission = {}
+	elif story.has("fieldwork"):
+		_begin_fieldwork(story)
+
+
+func _begin_fieldwork(story: Dictionary) -> void:
+	mission = story
+	fieldwork = Fieldwork.new(level, story["fieldwork"])
+	rescue_mission = story["goal"] == "surveyor"
 
 
 ## The crawler covers the approach, the skitter starts on the other flank, and the brute holds the pod.
@@ -414,6 +433,8 @@ func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false, req
 	_update_companion(dt)
 	_update_wild(dt)
 	_update_survivor(dt)
+	if working_route() and state == "playing":
+		fieldwork.advance(self, dt)
 	_update_extraction(dt)
 	_update_relays(dt)
 
@@ -510,9 +531,9 @@ func _update_extraction(dt: float) -> void:
 		events.append({"type": "extract_paused"})
 
 
-func _send_wave(pack: Array, index: int) -> void:
+func _send_wave(pack: Array, index: int, at_station := false) -> void:
 	var at
-	if rescue == Rescue.EVACUATE:
+	if rescue == Rescue.EVACUATE and not at_station:
 		var entry := _intercept_site(exit_pos(), _last_wave_bearing)
 		if entry.is_finite():
 			at = entry
@@ -525,9 +546,11 @@ func _send_wave(pack: Array, index: int) -> void:
 	for kind in pack:
 		var spot: Vector2 = at + Vector2(rng.randf_range(-0.6, 0.6), rng.randf_range(-0.6, 0.6))
 		var hostile := _spawn(String(kind), at if _blocked(spot, float(cfg["kinds"][kind]["radius"])) else spot, true)
-		if rescue == Rescue.EVACUATE and kind == "skitter" and not runner:
+		if not at_station and rescue == Rescue.EVACUATE and kind == "skitter" and not runner:
 			hostile["station"] = Rescue.EVACUATE
 			runner = true
+	if at_station:
+		return
 	events.append({"type": "wave", "index": index, "at": at, "count": (cfg.get("extraction", {}).get("waves", []) as Array).size()})
 
 
@@ -578,7 +601,7 @@ func _update_hazards(dt: float) -> void:
 			if pos.distance_to(f["pos"]) <= float(rule["radius"]) + float(cfg["player"]["radius"]):
 				_hurt(float(rule["damage"]) * damage_mult, f["pos"])
 	if rule_is("irradiated"):
-		if velocity.length() < float(rule["speed"]):
+		if velocity.length() < float(rule["speed"]) and not under_field_shield():
 			still_time += dt
 			if still_time > float(rule["grace"]):
 				_hurt(float(rule["dps"]) * damage_mult * dt, pos, true)
@@ -586,7 +609,11 @@ func _update_hazards(dt: float) -> void:
 			still_time = 0.0
 
 
-## How strongly radiation is building on a survivor standing still, 0..1 (1 = taking damage).
+## Active mission instruments shelter their immediate work area from radiation.
+func under_field_shield() -> bool:
+	return working_route() and pos.distance_squared_to(fieldwork.sites[fieldwork.index]) <= 3.0 * 3.0
+
+
 func radiation() -> float:
 	if not rule_is("irradiated"):
 		return 0.0
@@ -748,6 +775,8 @@ func shoot() -> bool:
 	_since_shot = 0.0
 	var origin := eye_position()
 	var trace := {}
+	if working_route():
+		fieldwork.hit_fuse(self, origin, sight_direction())
 	if weapon.has("round_speed"):
 		_launch_volley(origin)
 	else:
@@ -1358,7 +1387,13 @@ func mission_progress() -> int:
 	return 0
 
 
+func working_route() -> bool:
+	return fieldwork != null and fieldwork.active() and (not rescue_mission or rescue == Rescue.EVACUATE)
+
+
 func mission_ready() -> bool:
+	if fieldwork != null:
+		return not fieldwork.active() and (mission["goal"] != "guardian" or mission_progress() >= 1) and (not rescue_mission or rescue == Rescue.EVACUATE)
 	return mission.is_empty() or mission_progress() >= int(mission["target"])
 
 
@@ -1420,6 +1455,9 @@ func _update_survivor(dt: float) -> void:
 			surveyor_lift = POD_ROOF * (1.0 - t * t) + 0.18 * sin(t * PI)
 			if t >= 1.0:
 				rescue = Rescue.FOLLOW
+				if not optional_rescue.is_empty():
+					_begin_fieldwork(optional_rescue)
+					optional_rescue = {}
 				events.append({"type": "escort_joined"})
 		Rescue.FOLLOW, Rescue.EVACUATE:
 			if rescue == Rescue.FOLLOW and pos.distance_to(radio_at) < float(cfg["rescue"]["cover_radius"]):
@@ -1532,5 +1570,5 @@ func result() -> Dictionary:
 	var kept := cells if state == "extracted" else floori(cells * float(cfg["death_keep"]))
 	var found := String(wild["model"]) if not wild.is_empty() and wild["calmed"] and state == "extracted" else ""
 	var home := state == "extracted" and rescue == Rescue.EVACUATE and surveyor_at.distance_to(exit_pos()) <= float(cfg["extraction"]["hold_radius"]) + 1.5
-	return {"field_mission": mission_id if state == "extracted" and mission_ready() else "", "state": state, "cells": cells, "kept": kept, "kills": kills, "time": time, "creature": found, "survivor": home,
+	return {"field_mission": mission_id if state == "extracted" and not mission.is_empty() and mission_ready() else "", "state": state, "cells": cells, "kept": kept, "kills": kills, "time": time, "creature": found, "survivor": home,
 		"wild": String(wild.get("model", "")), "calmed": not wild.is_empty() and bool(wild["calmed"])}

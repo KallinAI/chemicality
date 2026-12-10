@@ -1241,7 +1241,7 @@ func _suite_campaign() -> void:
 			if not _campaign_stage(st):
 				stuck = true
 				break
-			for attempt in 3:
+			for attempt in 5:
 				if not Game.field_mission_available(st):
 					break
 				_campaign_scavenge(st, String(st["id"]))
@@ -1249,7 +1249,8 @@ func _suite_campaign() -> void:
 				stuck = true
 				break
 	if not stuck:
-		_campaign_stage(Game.stage_by_id("beacon"))
+		stuck = not _campaign_stage(Game.stage_by_id("beacon"))
+	_check(not stuck, "all regional chapters and the Beacon finale can be completed in one campaign")
 	var pts := {}
 	for t in Game.type_order:
 		if Game.points(t) > 0:
@@ -1313,13 +1314,15 @@ func _campaign_scavenge(stage: Dictionary, field_id := "") -> void:
 		rid = Game.scavenge_region()
 	var seed_value := 9000 + _scav_runs
 	var wild := Game.roll_sighting(rid, seed_value)
-	var sim = ScavengeSim.new(Game.scavenge, seed_value, String(Game.region(rid)["type"]), Game.region_tier(rid), wild, field_id != "" and Game.field_mission(field_id).get("goal") == "surveyor")
-	if field_id != "":
-		sim.mission_id = field_id
-		sim.mission = Game.field_mission(field_id)
-		sim.rescue_mission = sim.mission["goal"] == "surveyor"
+	var mission := Game.field_mission(field_id)
+	var sim = ScavengeSim.new(Game.scavenge, seed_value, String(Game.region(rid)["type"]),
+		Game.region_tier(rid), wild, mission.get("goal") == "surveyor", mission)
+	sim.mission_id = field_id
+	if not mission.is_empty():
+		sim.companion = Game.save["machines"][0]
+		sim.companion_at = sim.start_pos()
 	var bot = ScavengeBot.new(sim)
-	while sim.state == "playing" and sim.time < 400.0:
+	while sim.state == "playing" and sim.time < (480.0 if not mission.is_empty() else 400.0):
 		bot.step(1.0 / 30.0)
 	if sim.state == "playing":
 		sim.abandon()

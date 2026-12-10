@@ -1022,8 +1022,6 @@ func bank_scavenge(result: Dictionary, rid := "") -> int:
 	if result.get("state") == "extracted":
 		if result.get("survivor", false) and ridge_waiting(rid):
 			save["survivor_home"] = true
-			if id == "":
-				id = rid + "2"
 		var stage := stage_by_id(id)
 		if stage.get("region") == rid and field_mission_available(stage):
 			var chapter := field_mission(id)

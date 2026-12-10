@@ -1,4 +1,17 @@
 {
+  "campaign_field": {
+    "map_size": 47, "rooms": 12, "reinforce_every": 54,
+    "tier_hp_step": 0.055, "tier_damage_step": 0.015,
+    "medkits": 6, "medkit_hp": 45,
+    "extraction": {
+      "hold_radius": 7, "spawn_band": [5, 11],
+      "waves": [
+        {"at": 0, "pack": ["skitter", "crawler"]},
+        {"at": 14, "pack": ["crawler", "skitter", "skitter"]},
+        {"at": 29, "pack": ["brute", "crawler"]}
+      ]
+    }
+  },
   "campaign_missions": [
     {
       "name": "Ridge Rescue",
@@ -6,7 +19,29 @@
       "target": 1,
       "order": "Escort the surveyor home",
       "brief": "The first core wakes the radio. Someone on the ridge is answering our test call.",
-      "report": "The survivor draws a network of survey stations in the dust. One of them heard a ship."
+      "report": "The survivor draws a network of survey stations in the dust. One of them heard a ship.",
+      "fieldwork": [
+        {
+          "action": "salvage",
+          "site": "Surveyor’s flight case",
+          "signal": "Surveyor: My receiver is inside. We can call from higher ground."
+        },
+        {
+          "action": "install",
+          "site": "Ridge antenna",
+          "signal": "A weak carrier breaks through the static."
+        },
+        {
+          "action": "align",
+          "site": "Rescue repeater",
+          "signal": "Surveyor: That signal came from a ship. Record it."
+        },
+        {
+          "action": "transmit",
+          "site": "Flight recorder",
+          "signal": "Carrier recorded. Get us home."
+        }
+      ]
     },
     {
       "name": "The Listening Post",
@@ -14,7 +49,34 @@
       "target": 1,
       "order": "Power the listening post at pad I",
       "brief": "The surveyor recognizes a station that kept listening after the crash. Bring back its last recording.",
-      "report": "Under the static, a pilot repeats a call sign. There really is someone up there."
+      "report": "Under the static, a pilot repeats a call sign. There really is someone up there.",
+      "fieldwork": [
+        {
+          "action": "salvage",
+          "site": "Receiver coil",
+          "signal": "This coil still hums on the survey frequency."
+        },
+        {
+          "action": "install",
+          "site": "Listening post",
+          "signal": "A buried recording starts to play."
+        },
+        {
+          "action": "decode",
+          "site": "Tape archive",
+          "signal": "Two voices. One is repeating a call sign."
+        },
+        {
+          "action": "align",
+          "site": "Long-range dish",
+          "signal": "The voice gets clearer as the dish turns."
+        },
+        {
+          "action": "transmit",
+          "site": "Copy station",
+          "signal": "ORBIT: …Kestrel… Kestrel calling surface…"
+        }
+      ]
     },
     {
       "name": "Dead Letter Office",
@@ -22,7 +84,34 @@
       "target": 2,
       "order": "Search two stores for flight records",
       "brief": "The recording carries no date. Find the surface records that match the pilot’s call sign.",
-      "report": "The last two records are a day apart. The ship is still making regular passes."
+      "report": "The last two records are a day apart. The ship is still making regular passes.",
+      "fieldwork": [
+        {
+          "action": "decode",
+          "site": "Dispatch ledger",
+          "signal": "The same call sign appears twice."
+        },
+        {
+          "action": "salvage",
+          "site": "First flight strip",
+          "signal": "Dispatch stamp recovered. Look for the matching strip."
+        },
+        {
+          "action": "install",
+          "site": "Date reader",
+          "signal": "Reader online. The second strip is in the field archive."
+        },
+        {
+          "action": "decode",
+          "site": "Second flight strip",
+          "signal": "Same pilot. Different dates. They are still flying."
+        },
+        {
+          "action": "transmit",
+          "site": "Dispatch radio",
+          "signal": "Camp: We have a live lead. Bring the records home."
+        }
+      ]
     },
     {
       "name": "Second Bearing",
@@ -30,7 +119,35 @@
       "target": 2,
       "order": "Link both direction finders",
       "brief": "One receiver gives us a direction. Synchronize a second before its clock drifts.",
-      "report": "The bearings cross above the crash site. Our next chance to answer is overhead."
+      "report": "The bearings cross above the crash site. Our next chance to answer is overhead.",
+      "fieldwork": [
+        {
+          "action": "align",
+          "site": "West direction finder",
+          "signal": "First bearing locked. One line is not a position."
+        },
+        {
+          "action": "salvage",
+          "site": "Clock reference",
+          "signal": "Reference oscillator recovered."
+        },
+        {
+          "action": "install",
+          "site": "East direction finder",
+          "signal": "Both stations now share a clock."
+        },
+        {
+          "action": "align",
+          "site": "Cross-bearing dish",
+          "signal": "The bearings intersect directly over camp.",
+          "timed_link": true
+        },
+        {
+          "action": "transmit",
+          "site": "Pass predictor",
+          "signal": "Camp: We have their next pass. Prepare to answer."
+        }
+      ]
     },
     {
       "name": "Cold Start",
@@ -38,7 +155,34 @@
       "target": 18,
       "order": "Collect transmitter power cells",
       "brief": "The ship can listen on its reserve battery. Answering takes a separate bank of cells.",
-      "report": "Our transmitter finally keys up. Its own feedback drowns out the pilot."
+      "report": "Our transmitter finally keys up. Its own feedback drowns out the pilot.",
+      "fieldwork": [
+        {
+          "action": "salvage",
+          "site": "Starter cell",
+          "signal": "The transmitter needs a separate power supply."
+        },
+        {
+          "action": "install",
+          "site": "Battery cradle",
+          "signal": "Starter circuit live. The main bus is still cold."
+        },
+        {
+          "action": "salvage",
+          "site": "Power contactor",
+          "signal": "Heavy contactor recovered."
+        },
+        {
+          "action": "install",
+          "site": "Main power bus",
+          "signal": "Amplifier online. Try a call."
+        },
+        {
+          "action": "transmit",
+          "site": "Test transmitter",
+          "signal": "Camp: Can you hear us? …hear us? …hear us?"
+        }
+      ]
     },
     {
       "name": "The Stuck Carrier",
@@ -46,7 +190,34 @@
       "target": 1,
       "order": "Clear the beacon guardian",
       "brief": "A damaged surface beacon is stuck on transmit. Reach its guarded service port and extract its fault log.",
-      "report": "The log identifies the feedback as our own distress call, looping through the old network."
+      "report": "The log identifies the feedback as our own distress call, looping through the old network.",
+      "fieldwork": [
+        {
+          "action": "isolate",
+          "site": "Feedback mast",
+          "signal": "Three blown couplers. The echo is coming from downstream."
+        },
+        {
+          "action": "decode",
+          "site": "Service terminal",
+          "signal": "Fault log points to a stuck carrier."
+        },
+        {
+          "action": "salvage",
+          "site": "Service key",
+          "signal": "Key recovered. Open the beacon controller."
+        },
+        {
+          "action": "install",
+          "site": "Beacon controller",
+          "signal": "Carrier fault confirmed. The guardian is guarding the exit."
+        },
+        {
+          "action": "transmit",
+          "site": "Diagnostic uplink",
+          "signal": "Surveyor: Our own call is looping through the network."
+        }
+      ]
     },
     {
       "name": "Break the Loop",
@@ -54,7 +225,35 @@
       "target": 2,
       "order": "Reset both ends of the feedback loop",
       "brief": "A reset at only one end will echo back. Break the loop at both pads within the relay window.",
-      "report": "For the first time the channel goes quiet. Then three short clicks arrive from orbit."
+      "report": "For the first time the channel goes quiet. Then three short clicks arrive from orbit.",
+      "fieldwork": [
+        {
+          "action": "decode",
+          "site": "Loop monitor",
+          "signal": "Resetting one end will feed the echo straight back."
+        },
+        {
+          "action": "salvage",
+          "site": "Isolation plug",
+          "signal": "First isolator recovered."
+        },
+        {
+          "action": "install",
+          "site": "Return circuit",
+          "signal": "Return path isolated. Open the outgoing branch."
+        },
+        {
+          "action": "isolate",
+          "site": "Outgoing coupler",
+          "signal": "Outgoing branch isolated. Listen to the quiet receiver.",
+          "timed_link": true
+        },
+        {
+          "action": "transmit",
+          "site": "Quiet receiver",
+          "signal": "Three short clicks from orbit. Then silence."
+        }
+      ]
     },
     {
       "name": "The Reply Key",
@@ -62,7 +261,34 @@
       "target": 2,
       "order": "Recover the survey codebooks",
       "brief": "The clicks are in the old survey code. The surveyor remembers where crews stowed their keys.",
-      "report": "The pilot’s message reads: SEND YOUR POSITION."
+      "report": "The pilot’s message reads: SEND YOUR POSITION.",
+      "fieldwork": [
+        {
+          "action": "salvage",
+          "site": "First codebook",
+          "signal": "Ground alphabet recovered. The clicks use an older key."
+        },
+        {
+          "action": "install",
+          "site": "Cipher reader",
+          "signal": "Reader takes the key. Find the orbital supplement."
+        },
+        {
+          "action": "decode",
+          "site": "Orbital supplement",
+          "signal": "The first word is SEND."
+        },
+        {
+          "action": "align",
+          "site": "Reply antenna",
+          "signal": "The pilot is repeating the whole message."
+        },
+        {
+          "action": "transmit",
+          "site": "Code desk",
+          "signal": "ORBIT: SEND YOUR POSITION."
+        }
+      ]
     },
     {
       "name": "Missing Fix",
@@ -70,7 +296,34 @@
       "target": 2,
       "order": "Synchronize two position references",
       "brief": "The crash erased the ship’s navigation fix. Two surface clocks can reconstruct our position.",
-      "report": "We have coordinates, but they describe where we were when we crashed."
+      "report": "We have coordinates, but they describe where we were when we crashed.",
+      "fieldwork": [
+        {
+          "action": "decode",
+          "site": "Navigation log",
+          "signal": "The wreck lost its last fix on impact."
+        },
+        {
+          "action": "align",
+          "site": "Reference clock A",
+          "signal": "First timing pulse captured."
+        },
+        {
+          "action": "salvage",
+          "site": "Timing cartridge",
+          "signal": "Carry the pulse to the second clock."
+        },
+        {
+          "action": "install",
+          "site": "Reference clock B",
+          "signal": "A pair of coordinates appears."
+        },
+        {
+          "action": "transmit",
+          "site": "Navigation return",
+          "signal": "Surveyor: Wait. That fix is from the day we crashed."
+        }
+      ]
     },
     {
       "name": "Drift Tables",
@@ -78,7 +331,34 @@
       "target": 3,
       "order": "Recover three clock calibration records",
       "brief": "The clocks have drifted since impact. Retrieve their calibration histories before sending a position.",
-      "report": "The corrected fix places the wreck in the pilot’s next search corridor."
+      "report": "The corrected fix places the wreck in the pilot’s next search corridor.",
+      "fieldwork": [
+        {
+          "action": "decode",
+          "site": "Maintenance ledger",
+          "signal": "The two clock rates have drifted apart."
+        },
+        {
+          "action": "salvage",
+          "site": "Calibration standard",
+          "signal": "Original clock standard recovered."
+        },
+        {
+          "action": "install",
+          "site": "Field comparator",
+          "signal": "Comparator running. Read the corrected offset."
+        },
+        {
+          "action": "align",
+          "site": "Timing receiver",
+          "signal": "The corrected position is inside their search corridor."
+        },
+        {
+          "action": "transmit",
+          "site": "Position uplink",
+          "signal": "Camp: Coordinates sent. Listening for a readback."
+        }
+      ]
     },
     {
       "name": "A Voice on the Wire",
@@ -86,7 +366,34 @@
       "target": 24,
       "order": "Charge the long-range amplifier",
       "brief": "A coded ping fits through the noise. A spoken message needs more power.",
-      "report": "The pilot reads back our position and asks for a sustained homing signal."
+      "report": "The pilot reads back our position and asks for a sustained homing signal.",
+      "fieldwork": [
+        {
+          "action": "salvage",
+          "site": "Amplifier valve",
+          "signal": "Voice transmission needs the high-power valve."
+        },
+        {
+          "action": "install",
+          "site": "Voice amplifier",
+          "signal": "The voice channel opens under heavy static."
+        },
+        {
+          "action": "align",
+          "site": "Microphone relay",
+          "signal": "A human voice rises above the noise."
+        },
+        {
+          "action": "decode",
+          "site": "Readback recorder",
+          "signal": "Pilot reads back the first coordinate correctly."
+        },
+        {
+          "action": "transmit",
+          "site": "Voice link",
+          "signal": "ORBIT: I have your position. Give me a homing tone."
+        }
+      ]
     },
     {
       "name": "Open Channel",
@@ -94,7 +401,34 @@
       "target": 1,
       "order": "Secure the guarded broadcast site",
       "brief": "The surveyor needs an uninterrupted test from a live beacon. Clear its guardian before the uplink.",
-      "report": "The pilot hears our tone, then loses it as the planet turns."
+      "report": "The pilot hears our tone, then loses it as the planet turns.",
+      "fieldwork": [
+        {
+          "action": "isolate",
+          "site": "Guarded service panel",
+          "signal": "The damaged contacts are clear. The tone generator can go live."
+        },
+        {
+          "action": "salvage",
+          "site": "Tone generator",
+          "signal": "Homing oscillator recovered."
+        },
+        {
+          "action": "install",
+          "site": "Broadcast mast",
+          "signal": "Continuous tone on air."
+        },
+        {
+          "action": "align",
+          "site": "Tracking head",
+          "signal": "Contact fading at the horizon."
+        },
+        {
+          "action": "transmit",
+          "site": "Carrier monitor",
+          "signal": "ORBIT: Lost the tone. I need the next station to take over."
+        }
+      ]
     },
     {
       "name": "Hand-Off",
@@ -102,7 +436,35 @@
       "target": 2,
       "order": "Pass the signal between two stations",
       "brief": "A single station drops below the horizon. Link the next station before the first loses contact.",
-      "report": "The pilot follows the tone across the hand-off. The network can guide a descent."
+      "report": "The pilot follows the tone across the hand-off. The network can guide a descent.",
+      "fieldwork": [
+        {
+          "action": "align",
+          "site": "First tracking mast",
+          "signal": "First mast has the pilot."
+        },
+        {
+          "action": "salvage",
+          "site": "Phase bridge",
+          "signal": "Bridge module recovered. Match both transmitters."
+        },
+        {
+          "action": "install",
+          "site": "Handoff cabinet",
+          "signal": "Standby signal is in phase."
+        },
+        {
+          "action": "align",
+          "site": "Second tracking mast",
+          "signal": "The second mast picks up the tone.",
+          "timed_link": true
+        },
+        {
+          "action": "transmit",
+          "site": "Handoff monitor",
+          "signal": "ORBIT: Still with you. I can follow that down."
+        }
+      ]
     },
     {
       "name": "Landing Window",
@@ -110,7 +472,34 @@
       "target": 2,
       "order": "Retrieve the landing survey records",
       "brief": "The pilot has fuel for one approach. Recover the ground surveys and choose a safe arrival window.",
-      "report": "Camp receives a time and an approach heading. Everyone starts packing."
+      "report": "Camp receives a time and an approach heading. Everyone starts packing.",
+      "fieldwork": [
+        {
+          "action": "salvage",
+          "site": "Landing survey",
+          "signal": "West approach ends in broken ground."
+        },
+        {
+          "action": "install",
+          "site": "Terrain reader",
+          "signal": "A second approach crosses the plateau."
+        },
+        {
+          "action": "decode",
+          "site": "Wind archive",
+          "signal": "Crosswinds settle just before dusk."
+        },
+        {
+          "action": "align",
+          "site": "Approach beacon",
+          "signal": "Approach heading confirmed."
+        },
+        {
+          "action": "transmit",
+          "site": "Landing desk",
+          "signal": "ORBIT: One approach. Dusk, on your heading."
+        }
+      ]
     },
     {
       "name": "Reserve Power",
@@ -118,7 +507,39 @@
       "target": 30,
       "order": "Fill the emergency power bank",
       "brief": "A full transmission will drain the ship. Bring home enough reserve power for a second attempt.",
-      "report": "The reserve is charged. One station still stands between the pilot and the ship."
+      "report": "The reserve is charged. One station still stands between the pilot and the ship.",
+      "fieldwork": [
+        {
+          "action": "salvage",
+          "site": "Reserve cell bank",
+          "signal": "First reserve bank secured."
+        },
+        {
+          "action": "install",
+          "site": "Emergency feed",
+          "signal": "Backup feed established."
+        },
+        {
+          "action": "salvage",
+          "site": "Bypass fuse",
+          "signal": "This fuse keeps the reserve isolated during a surge."
+        },
+        {
+          "action": "install",
+          "site": "Reserve switch",
+          "signal": "Full reserve available for a second transmission."
+        },
+        {
+          "action": "isolate",
+          "site": "Primary feeder",
+          "signal": "Main feed disconnected. Run the load test on reserve alone."
+        },
+        {
+          "action": "transmit",
+          "site": "Load tester",
+          "signal": "Camp: Backup power holds. Bring everyone to the ship."
+        }
+      ]
     },
     {
       "name": "Final Handshake",
@@ -126,7 +547,35 @@
       "target": 2,
       "order": "Synchronize the final uplink",
       "brief": "The pilot is on approach. Carry the timing signal across both pads and return for the final transmission.",
-      "report": "Orbit confirms lock. All eight cores are home. The pilot is waiting for the Beacon."
+      "report": "Orbit confirms lock. All eight cores are home. The pilot is waiting for the Beacon.",
+      "fieldwork": [
+        {
+          "action": "decode",
+          "site": "Approach receiver",
+          "signal": "ORBIT: On approach. Waiting for beacon lock."
+        },
+        {
+          "action": "align",
+          "site": "Near uplink",
+          "signal": "Near station tracking. The far link needs its key."
+        },
+        {
+          "action": "salvage",
+          "site": "Handshake key",
+          "signal": "Final timing key secured."
+        },
+        {
+          "action": "install",
+          "site": "Far uplink",
+          "signal": "All eight stations answer together.",
+          "timed_link": true
+        },
+        {
+          "action": "transmit",
+          "site": "Guidance channel",
+          "signal": "ORBIT: Locked. Send final guidance from the Beacon."
+        }
+      ]
     }
   ],
   "_doc": "First-person expeditions that earn reactor cells. Distances are in meters; one map cell is cell_size meters across.",

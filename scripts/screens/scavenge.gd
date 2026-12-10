@@ -87,6 +87,8 @@ var upgrade_detail: Label
 var upgrade_until := 0.0
 var gun: Control
 var overlay: Control
+var field_radio: Label
+var radio_until := 0.0
 var toast: Label
 var toast_time := 0.0
 var cells_label: Label
@@ -131,6 +133,8 @@ var marker_shield := false
 var guardian_seen := false
 var wild_actor: WildView
 var companion_actor: WildView
+const FieldworkView = preload("res://scripts/scavenge/fieldwork_view.gd")
+var station_view: FieldworkView
 var ridge: RidgeView
 var beacon_dish: Node3D
 var beacon_signal: ShaderMaterial
@@ -163,14 +167,12 @@ func _ready() -> void:
 		if order["region"] != region or not available:
 			order = {}
 	var place_pod: bool = (Game.ridge_waiting(region) and order.is_empty()) or order.get("goal") == "surveyor"
-	sim = Sim.new(Game.scavenge, run_seed, tid, Game.region_tier(region), wild, place_pod)
-	# A field without two suitable relay rooms uses the emergency cell supply objective.
-	if order.get("goal") == "relays" and sim.relays.size() < 2:
-		order = order.duplicate()
-		order.merge({"goal":"cells", "target":18, "order":"Collect backup power cells"}, true)
-	sim.mission = order
+	var discover_rescue: bool = place_pod and order.is_empty() and Game.field_mission_available(Game.stage_by_id(region + "2"))
+	if discover_rescue:
+		order_id = region + "2"
+		order = Game.field_mission(order_id)
+	sim = Sim.new(Game.scavenge, run_seed, tid, Game.region_tier(region), wild, place_pod, order, discover_rescue)
 	sim.mission_id = order_id if not order.is_empty() else ""
-	sim.rescue_mission = order.get("goal") == "surveyor" and sim.rescue != Sim.Rescue.ABSENT
 	weapon_model = WeaponArt.MODELS[sim.weapon["id"]]
 	shot_color = Color(sim.weapon["color"])
 	seen.resize(sim.level.size * sim.level.size)
@@ -769,6 +771,10 @@ func _build_hud() -> void:
 	cells_label = UI.label("", 16, UI.CHARGE)
 	cells_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hud.add_child(UI.place(cells_label, 568, 320, 51, 22))
+	field_radio = UI.outlined(UI.wrap_label("", 360, 9, RESCUE_COLOR), 2)
+	field_radio.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hud.add_child(UI.place(field_radio, 140, 62, 360, 32))
+	field_radio.hide()
 	toast = UI.outlined(UI.label("", 9, UI.CHARGE), 2)
 	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud.add_child(UI.place(toast, 170, 204, 300, 14))
@@ -1074,7 +1080,8 @@ func _draw_minimap() -> void:
 	if mission.is_finite():
 		var mark: Vector2 = mission / lv.cell_size * px
 		minimap.draw_arc(mark, 4.1, 0.0, TAU, 20, RESCUE_COLOR, 1.3, true)
-		minimap.draw_circle(sim.surveyor_at / lv.cell_size * px, 1.8, RESCUE_COLOR)
+		if sim.rescue != Sim.Rescue.ABSENT:
+			minimap.draw_circle(sim.surveyor_at / lv.cell_size * px, 1.8, RESCUE_COLOR)
 	if not sim.wild.is_empty() and (sim.wild["seen"] or sim.wild["calmed"]):
 		var rc := Game.rarity_color(String(Game.model(String(sim.wild["model"]))["rarity"]))
 		minimap.draw_circle(sim.wild["pos"] / lv.cell_size * px, 2.0, rc)
@@ -1092,6 +1099,10 @@ func _draw_minimap() -> void:
 
 
 func _mission_target() -> Vector2:
+	if sim.working_route():
+		return sim.fieldwork.station()
+	if sim.fieldwork != null and not sim.fieldwork.active() and not sim.extracting:
+		return sim.exit_pos()
 	if sim.extracting or sim.rescue == Sim.Rescue.ABSENT:
 		return Vector2.INF
 	if not sim.rescue_mission and sim.rescue < Sim.Rescue.FOLLOW:
@@ -1109,7 +1120,7 @@ func _mission_target() -> Vector2:
 
 func _map_route(here: Vector2i) -> void:
 	map_trail.clear()
-	var at := Vector2.INF if sim.relay_left > 0.0 else _mission_target()
+	var at := Vector2.INF if sim.relay_left > 0.0 and sim.fieldwork == null else _mission_target()
 	if not at.is_finite():
 		var pad := sim.active_relay()
 		if pad < 0:
@@ -1131,11 +1142,15 @@ func _map_route(here: Vector2i) -> void:
 
 
 func _draw_waypoint() -> void:
-	var at := Vector2.INF if sim.relay_left > 0.0 else _mission_target()
+	var at := Vector2.INF if sim.relay_left > 0.0 and sim.fieldwork == null else _mission_target()
 	var col := RESCUE_COLOR
 	var nameplate := ""
 	var height := 2.4
-	if at.is_finite():
+	if sim.working_route():
+		nameplate = sim.fieldwork.steps[sim.fieldwork.index - int(sim.fieldwork.needs_restart)]["site"]
+	elif at == sim.exit_pos():
+		nameplate = "EXTRACTION"
+	elif at.is_finite():
 		nameplate = "POD" if sim.rescue < Sim.Rescue.FOLLOW else ("FIELD RADIO" if sim.rescue < Sim.Rescue.EVACUATE else "EXTRACTION")
 		if sim.rescue < Sim.Rescue.FOLLOW:
 			height = 3.6
@@ -1184,6 +1199,7 @@ func _bearing(at: Vector2) -> String:
 
 
 func _update_hud() -> void:
+	field_radio.visible = sim.time < radio_until
 	if displayed_hp != sim.hp:
 		if (displayed_hp < 30) != (sim.hp < 30) or displayed_hp < 0.0:
 			hp_label.add_theme_color_override("font_color", UI.BAD if sim.hp < 30 else UI.TEXT)
@@ -1202,9 +1218,9 @@ func _update_hud() -> void:
 	UI.set_text(beacon_label, "EXIT  " + _bearing(sim.exit_pos()))
 	if exposure_gauge != null:
 		var level := mini(10, floori(sim.radiation() * 10.0))
+		UI.set_text(exposure_status, "SHIELDED" if sim.under_field_shield() else ("DAMAGE" if level == 10 else ("MOVE" if level > 0 else "CLEAR")))
 		if level != exposure_level:
 			exposure_level = level
-			UI.set_text(exposure_status, "DAMAGE" if level == 10 else ("MOVE" if level > 0 else "CLEAR"))
 			exposure_status.add_theme_color_override("font_color", UI.BAD if level == 10 else (UI.WARN if level > 0 else UI.TEXT))
 			exposure_gauge.queue_redraw()
 	uplink_bar.visible = sim.extracting
@@ -1266,15 +1282,17 @@ func _update_hud() -> void:
 				goal = "%s  ·  %s  ·  %s" % [action, _bearing(sim.relays[0]), sim.weapon["upgrades"][sim.weapon_rank]["name"]]
 		elif not sim.wild.is_empty() and sim.wild["calmed"]:
 			goal = "%s is following you" % _wild_name()
-		if not sim.mission.is_empty() and sim.mission.get("goal") != "surveyor":
-			goal = "Objective complete · Extract " + _bearing(sim.exit_pos()) if sim.mission_ready() else "%s · %d/%d" % [sim.mission["order"], sim.mission_progress(), sim.mission["target"]]
-			if sim.mission["goal"] == "relays" and not sim.mission_ready():
-				if pad >= 0:
-					goal = ("Link pad II" if pad == 1 else "Activate pad I") + " · " + _bearing(sim.relays[pad])
-					if pad == 1:
-						goal += " · %ds" % ceili(sim.relay_left)
-			if sim.mission["goal"] == "guardian" and not sim.mission_ready():
-				goal += " · " + _bearing(sim.exit_pos())
+		if sim.working_route():
+			var work = sim.fieldwork
+			goal = work.instruction()
+			if work.link_left > 0:
+				goal += " · link %ds · %s" % [ceili(work.link_left), _bearing(work.station())]
+			elif work.work > 0.0:
+				goal += "  ·  %d%%" % floori(100 * work.work / work.duration())
+			else:
+				goal += "  ·  " + _bearing(work.station())
+		elif sim.fieldwork != null and not sim.rescue_mission:
+			goal = ("Return to extraction" if sim.mission_ready() else "Defeat the beacon guardian") + "  ·  " + _bearing(sim.exit_pos())
 		UI.set_text(objective, goal)
 
 
@@ -1404,6 +1422,27 @@ func _walk_feedback(dt: float) -> void:
 ## Sounds and effects for what just happened in the run.
 func _react(ev: Dictionary) -> void:
 	match ev["type"]:
+		"fuse_trip":
+			sfx.play("shield_break", 0.7)
+			_burst(ev["at"], UI.CHARGE, 14, 0.055, 2.2)
+		"link_restart", "link_lost":
+			minimap_cell = Vector2i(-1,-1)
+			_say("Carrier restored" if ev["type"] == "link_restart" else "Carrier lost · reconnect at the last station", UI.WARN)
+		"scan_strip":
+			sfx.play("armory_tick", 0.7)
+			minimap_cell = Vector2i(-1,-1)
+		"station_start":
+			sfx.play("armory_tick", 0.7)
+		"station_done":
+			field_radio.text = ev["signal"]
+			radio_until = sim.time + 7.0
+			if String(ev["signal"]).begins_with("Three short clicks"):
+				var reply := create_tween()
+				for click in 3:
+					reply.tween_interval(0.32)
+					reply.tween_callback(sfx.play.bind("armory_tick", 0.9))
+			sfx.play("armory_latch", 0.7)
+			minimap_cell = Vector2i(-1,-1)
 		"companion_shot":
 			var bolt := MeshInstance3D.new()
 			var mesh := BoxMesh.new()
@@ -1540,7 +1579,7 @@ func _react(ev: Dictionary) -> void:
 					_say("Transmitting pickup coordinates. Incoming hostiles!", RESCUE_COLOR)
 					sfx.play("spawn")
 				"radio_sent":
-					_say("Pickup inbound. Clear the guardian and hold the beacon.", RESCUE_COLOR)
+					_say("We have a carrier. Find my flight case." if sim.working_route() else "Pickup inbound. Clear the guardian and hold the beacon.", RESCUE_COLOR)
 					sfx.play("greeting")
 		"relay_expired", "relay_restart":
 			_refresh_relays()
@@ -1657,6 +1696,11 @@ func _aim_camera() -> void:
 
 
 func _sync_world(dt: float) -> void:
+	if sim.fieldwork != null:
+		if station_view == null:
+			station_view = FieldworkView.new(sim)
+			world.add_child(station_view)
+		station_view.sync(sim)
 	if companion_actor != null:
 		var aiming := sim.companion_target.is_finite()
 		companion_actor.pose(sim.companion_at, sim.companion_target if aiming else sim.pos, sim.time, dt, 0.05 if aiming else 0.0, 0.0, true)
@@ -1883,8 +1927,6 @@ func _finish() -> void:
 	var box := _panel(String(titles.get(res["state"], "RUN OVER")), UI.GOOD if res["state"] == "extracted" else UI.BAD)
 	var found := String(res["creature"])
 	var lines := "Cells collected: %d\nCells kept: %d\nCreatures defeated: %d\nTime: %d:%02d" % [res["cells"], res["kept"], res["kills"], int(res["time"]) / 60, int(res["time"]) % 60]
-	if res["field_mission"] != "":
-		lines = sim.mission["report"]
 	box.add_child(UI.place(UI.wrap_label(lines, 174, 9, UI.TEXT), 172, 134, 174, 64))
 	box.add_child(UI.place(UI.label("Reactor cells banked: %d" % Game.cells(), 9, UI.CHARGE), 172, 202, 174, 14))
 	if found != "":

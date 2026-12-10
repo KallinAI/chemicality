@@ -16,6 +16,9 @@ var greedy := true
 var camp := false
 var rng := RandomNumberGenerator.new()
 var _paths := {}
+var _last_walk_check := 0.0
+var _last_walk_at := Vector2.INF
+var _detour := Vector2.INF
 var _noticed := {}
 var _aim_offset := 0.0
 var _aim_timer := 0.0
@@ -74,6 +77,11 @@ func think(dt: float) -> Dictionary:
 
 
 func step(dt: float) -> void:
+	if sim.fieldwork != null:
+		var controls := chapter_controls()
+		sim.look(controls.turn, controls.lift)
+		sim.step(dt, controls.move, 0, 0, controls.fire, controls.dash)
+		return
 	var input := think(dt)
 	var dodge := _dodge()
 	if dodge != Vector2.ZERO:
@@ -214,3 +222,104 @@ func _next_waypoint(goal: Vector2) -> Vector2:
 	var here: Vector2i = sim.level.cell_at(sim.pos)
 	var next: Vector2 = sim.level.downhill(here, _field(goal))
 	return next if sim._clear_path(sim.pos, next, radius) else sim.level.center_of(here)
+
+
+## Cross the chapter's route while aiming independently of travel. Both the balance
+## simulation and the screen playthrough use these same movement and weapon inputs.
+func chapter_controls() -> Dictionary:
+	var goal: Vector2 = sim.exit_pos()
+	if sim.working_route():
+		goal = sim.fieldwork.station()
+	elif (sim.rescue_mission or not sim.optional_rescue.is_empty()) and sim.rescue < Sim.Rescue.EVACUATE:
+		goal = sim.level.ridge_pod + sim.level.ridge_pod.direction_to(sim.start_pos()) * 2.1 if sim.rescue <= sim.Rescue.DESCEND else sim.radio_at
+	if not sim.extracting:
+		if sim.relay_left > 0 and sim.weapon_rank == 1:
+			goal = sim.relays[1]
+		elif sim.weapon_rank == 0 and sim.time < 30 and not sim.rescue_mission and sim.optional_rescue.is_empty() and not sim.relays.is_empty():
+			goal = sim.relays[0]
+		if sim.hp < sim.max_hp * 0.50:
+			var closest := 14.0
+			for item in sim.pickups:
+				var d: float = sim.pos.distance_to(item.pos)
+				if item.kind == "medkit" and d < closest and sim.level.line_of_sight(sim.pos,item.pos):
+					closest = d
+					goal = item.pos
+	var waypoint := _chapter_waypoint(goal)
+	var move: Vector2 = sim.pos.direction_to(waypoint)
+	if sim.pos.distance_to(goal) < 0.6 or (sim.extracting and sim.in_extraction_zone()):
+		move = Vector2.ZERO
+	var direction := move.angle() if move != Vector2.ZERO else float(sim.yaw)
+	var pitch := 0.0
+	var closest := 18.0
+	var fire := false
+	for e in sim.enemies:
+		var d: float = sim.pos.distance_to(e.pos)
+		if d >= closest or d < 0.01 or not sim.level.line_of_sight(sim.pos,e.pos):
+			continue
+		var aim: Vector3 = sim.level.on_floor(e.pos,sim.hit_height(e)*0.65) - sim.eye_position()
+		if not _clear_aim(aim):
+			continue
+		closest = d
+		direction = sim.pos.angle_to_point(e.pos)
+		pitch = atan2(aim.y,d)
+		fire = true
+	if sim.extracting and sim.in_extraction_zone() and closest < 12:
+		move = Vector2.from_angle(direction+1.55) if sim.pos.distance_to(goal)<2.3 else sim.pos.direction_to(goal)
+	if sim.working_route() and sim.fieldwork.steps[sim.fieldwork.index].action == "align" and sim.pos.distance_to(sim.fieldwork.station()) < 4 and closest > 5:
+		direction = sim.pos.angle_to_point(sim.fieldwork.station())
+		fire = false
+	if sim.working_route() and not sim.fieldwork.needs_restart and sim.fieldwork.steps[sim.fieldwork.index].action == "isolate" and closest > 4:
+		var aim: Vector3 = sim.fieldwork.fuse_position(sim.level) - sim.eye_position()
+		if aim.length()<15 and _clear_aim(aim):
+			direction = Vector2(aim.x,aim.z).angle()
+			pitch = atan2(aim.y,Vector2(aim.x,aim.z).length())
+			fire = true
+	if sim.radiation() > 0.35 or _hazard_escape() != Vector2.ZERO:
+		move = Vector2.from_angle(direction + PI*0.5)
+	var turn := angle_difference(sim.yaw, direction)
+	var facing := Vector2.from_angle(sim.yaw + turn)
+	var forward := move.dot(facing)
+	var strafe := move.dot(Vector2(-facing.y, facing.x))
+	var movement := Vector2(signf(strafe) if absf(strafe) > 0.38 else 0.0,
+		signf(forward) if absf(forward) > 0.38 else 0.0)
+	return {"turn": turn, "lift": pitch - sim.pitch, "move": movement,
+		"fire": fire and (sim.heat < 0.87 or closest < 4), "dash": _big_attack_coming()}
+
+
+func _clear_aim(aim: Vector3) -> bool:
+	var distance := aim.length()
+	if sim.static_impact.is_valid():
+		return float(sim.static_impact.call(sim.eye_position(), aim.normalized(), distance)) + 0.15 >= distance
+	return float(sim._static_stop(sim.eye_position(), aim.normalized()).distance) + 0.15 >= distance
+
+
+## A shortcut can meet the solid beacon or a wing from the side. Walk around the
+## obstruction using a nearby visible cell on the same route.
+func _chapter_waypoint(goal: Vector2) -> Vector2:
+	if sim.time >= _last_walk_check + 1.5:
+		var stalled: bool = _last_walk_at.distance_to(sim.pos) < 0.45 and sim.pos.distance_to(goal) > 3.0
+		_last_walk_check = sim.time
+		_last_walk_at = sim.pos
+		if stalled:
+			var field := _field(goal)
+			var cell: Vector2i = sim.level.cell_at(sim.pos)
+			var best := INF
+			for y in range(cell.y - 3, cell.y + 4):
+				for x in range(cell.x - 3, cell.x + 4):
+					var neighbor := Vector2i(x, y)
+					if not sim.level.is_open(neighbor):
+						continue
+					var steps := field[y * sim.level.size + x]
+					var at: Vector2 = sim.level.center_of(neighbor)
+					if steps < 0 or at.distance_to(sim.pos) < 1.6 or steps >= best:
+						continue
+					if Geometry2D.get_closest_point_to_segment(sim.exit_pos(), sim.pos, at).distance_to(sim.exit_pos()) < Sim.BEACON_RADIUS + float(sim.cfg.player.radius) - 0.01:
+						continue
+					if sim._clear_path(sim.pos, at, float(sim.cfg.player.radius)):
+						best = steps
+						_detour = at
+	if _detour.is_finite():
+		if sim.pos.distance_to(_detour) > 0.5:
+			return _detour
+		_detour = Vector2.INF
+	return _next_waypoint(goal)
