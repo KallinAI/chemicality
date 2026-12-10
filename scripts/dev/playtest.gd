@@ -672,6 +672,15 @@ func _ridge_trip() -> void:
 	sim.enemies.clear()
 	for frame in 240:
 		sim._update_survivor(0.04)
+	# Exercise the field HUD transitions here. The chapter playthrough driver covers travel and combat.
+	while sim.working_route():
+		var station: Vector2 = sim.fieldwork.station()
+		sim.pos = station + Vector2.RIGHT * 0.4
+		sim.yaw = PI
+		sim.fieldwork.advance(sim, 0.1)
+		if sim.fieldwork.jammed:
+			sim.enemies.clear()
+	run._update_hud()
 	sim.pos = sim.exit_pos() + Vector2(1.2, 0)
 	for frame in 1000:
 		sim._update_survivor(0.04)
