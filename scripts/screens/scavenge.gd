@@ -58,6 +58,9 @@ var sfx: Sfx
 var region := ""
 var region_col := Color.WHITE
 var camera: Camera3D
+var frame_window := 0.0
+var sampled_frames := 0
+var slow_frames := 0
 var world_view: SubViewport
 var world: Node3D
 var preparation: FieldPreparation
@@ -138,6 +141,7 @@ var station_view: FieldworkView
 var ridge: RidgeView
 var beacon_dish: Node3D
 var beacon_signal: ShaderMaterial
+var solid_bounds: Dictionary[MeshInstance3D, AABB] = {}
 var solid_meshes: Dictionary[MeshInstance3D, TriangleMesh] = {}
 var terrain_faces: Array[TriangleMesh] = []
 var wild_ring: MeshInstance3D
@@ -264,6 +268,8 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 			var view := RoundsView.new(ammo["id"], offset, capacity, rank)
 			round_views.append(view)
 			world.add_child(view)
+	_prepare_companion(armory)
+	armory.companions.item_selected.connect(func(_index: int): _prepare_companion(armory))
 	_build_hud()
 	hud.hide()
 	if preparing_optics:
@@ -368,6 +374,11 @@ func _build_world_view(tid: String) -> Vector2i:
 
 func _trace_mesh(piece: MeshInstance3D) -> void:
 	solid_meshes[piece] = piece.mesh.generate_triangle_mesh()
+	# Both relay dishes turn during play. Trace their current transforms directly.
+	for moving: Node3D in [beacon_dish, ridge.dish if ridge != null else null]:
+		if moving != null and (piece == moving or moving.is_ancestor_of(piece)):
+			return
+	solid_bounds[piece] = (piece.global_transform * piece.get_aabb()).grow(0.002)
 
 
 func _trace_static(origin: Vector3, direction: Vector3, limit: float) -> float:
@@ -379,6 +390,8 @@ func _trace_static(origin: Vector3, direction: Vector3, limit: float) -> float:
 			end = hit["position"]
 			nearest = origin.distance_to(end)
 	for piece: MeshInstance3D in solid_meshes:
+		if solid_bounds.has(piece) and not solid_bounds[piece].intersects_segment(origin, end):
+			continue
 		var hit := solid_meshes[piece].intersect_segment(piece.to_local(origin), piece.to_local(end))
 		if not hit.is_empty():
 			end = piece.to_global(hit["position"])
@@ -464,7 +477,7 @@ func _add_web_effect_samples(samples: Node3D) -> void:
 	var skin := ShaderMaterial.new()
 	skin.shader = WildView.SKIN
 	var sculpt_skin := ShaderMaterial.new()
-	sculpt_skin.shader = WildView.SCULPT_SKIN
+	sculpt_skin.shader = preload("res://assets/art/scavenge/field-creature.gdshader")
 	var materials := [skin, sculpt_skin, beacon_signal]
 	for i in materials.size():
 		var sample := MeshInstance3D.new()
@@ -1334,6 +1347,7 @@ func _process(dt: float) -> void:
 	_set_world_rendering(playing)
 	if not playing or dt <= 0.0:
 		return
+	_track_frame_pacing(dt)
 	var before := sim.time
 	# Keep movement and timers on pace through a missed frame, using the original
 	# collision step limit. Cap catch-up after a tab switch or a long system stall.
@@ -1355,6 +1369,28 @@ func _process(dt: float) -> void:
 	gun.queue_redraw()
 	minimap.queue_redraw()
 	effects_layer.queue_redraw()
+
+
+## Reduce only the 3D render target when sustained frame times exceed 20 ms.
+## Keep the chosen size for this expedition so brief quiet periods cannot cause oscillation.
+func _track_frame_pacing(dt: float) -> void:
+	if world_view.size.x <= SCREEN_SIZE.x:
+		return
+	frame_window += minf(dt, 0.1)
+	sampled_frames += 1
+	slow_frames += int(dt > 0.020)
+	if frame_window < 2.0:
+		return
+	if slow_frames * 3 >= sampled_frames * 2:
+		var scale_factor := maxf(1.0, world_view.size.x / SCREEN_SIZE.x - 0.25)
+		var target := Vector2i(SCREEN_SIZE * scale_factor)
+		world_view.size = target
+		var container := world_view.get_parent() as SubViewportContainer
+		container.size = target
+		container.scale = SCREEN_SIZE / Vector2(target)
+	frame_window = 0.0
+	sampled_frames = 0
+	slow_frames = 0
 
 
 func _set_world_rendering(running: bool) -> void:
@@ -1873,16 +1909,23 @@ func _look_control(box: Control, y: float, x := 172.0, width := 296.0) -> void:
 	box.add_child(UI.place(slider, x + 94, y, width - 132, 15))
 
 
-func _begin() -> void:
-	if not (overlay is Armory) or overlay.deploy.disabled:
-		return
-	var selected := (overlay as Armory).companions.get_selected_id()
-	sim.companion = Game.machine_by_id(selected)
+## Load the chosen model while the field is being prepared, before the first combat frame.
+func _prepare_companion(armory: Armory) -> void:
+	if companion_actor != null:
+		companion_actor.queue_free()
+		companion_actor = null
+	sim.companion = Game.machine_by_id(armory.companions.get_selected_id())
 	if not sim.companion.is_empty():
-		Game.save["field_companion"] = selected
 		sim.companion_at = sim.start_pos()
 		companion_actor = WildView.new(Game.model(sim.companion["model"]), sim.companion_at, sim.level)
 		world.add_child(companion_actor)
+
+
+func _begin() -> void:
+	if not (overlay is Armory) or overlay.deploy.disabled:
+		return
+	if not sim.companion.is_empty():
+		Game.save["field_companion"] = sim.companion["id"]
 	hud.show()
 	started = true
 	_close_overlay()

@@ -835,6 +835,12 @@ func _scavenge_rescue() -> void:
 	var center_ray: Vector3 = run.camera.project_ray_normal(viewport_size * 0.5)
 	check(logical_size.is_equal_approx(Vector2(640,360)) and center_ray.dot(-run.camera.global_basis.z) > 0.999,
 		"the higher-resolution world fills the HUD and its center ray meets the sight")
+	for frame in 80:
+		run._track_frame_pacing(0.030)
+	var adapted := Vector2(run.world_view.size)
+	check(adapted.x == maxf(640.0, viewport_size.x - 160.0) and
+		(run.world_view.get_parent().scale * adapted).is_equal_approx(Vector2(640,360)),
+		"sustained slow frames scale the field while its HUD and aiming coordinates stay aligned")
 	var hull: Vector3 = sim.level.on_floor(sim.level.lander_at,0.65)
 	var start_eye: Vector3 = sim.eye_position()
 	check(run._trace_static(start_eye,start_eye.direction_to(hull),start_eye.distance_to(hull)+0.1) < start_eye.distance_to(hull),

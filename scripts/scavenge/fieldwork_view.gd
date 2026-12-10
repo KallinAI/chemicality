@@ -9,6 +9,9 @@ var dishes: Array[Node3D] = []
 var payloads: Array[Node3D] = []
 var strips: Array[Node3D] = []
 var indicators: Array[StandardMaterial3D] = []
+var displayed_site := -2
+var displayed_step := -1
+var displayed_live := false
 
 func _init(sim) -> void:
 	var route = sim.fieldwork
@@ -66,22 +69,32 @@ func globe_mesh() -> SphereMesh:
 
 func sync(sim) -> void:
 	var route = sim.fieldwork
-	for i in lamps.size():
-		var action: String = route.steps[i]["action"]
-		var live: bool = i == route.index and sim.working_route()
-		var done: bool = i < route.index
-		if action in ["decode","isolate"]:
-			var current := int(route.fuse_hits) if action == "isolate" else floori(route.work / 5.0)
+	var live: bool = sim.working_route()
+	var cursor := int(route.fuse_hits) if live and route.steps[route.index].action == "isolate" else floori(route.work / 5.0)
+	if route.index != displayed_site or live != displayed_live or cursor != displayed_step:
+		displayed_site = route.index
+		displayed_step = cursor
+		displayed_live = live
+		for i in lamps.size():
+			var done: bool = i < route.index
+			var selected: bool = live and i == route.index
+			var action: String = route.steps[i].action
+			payloads[i].visible = (action == "salvage" and not done) or (action == "install" and done)
+			indicators[i].albedo_color = GREEN if done else (AMBER if selected else BLUE.darkened(0.65))
+			if not selected:
+				lamps[i].scale = Vector3.ONE * 0.8
 			for j in strips[i].get_child_count():
 				var strip := strips[i].get_child(j) as Node3D
-				strip.visible = not done and (not live or j >= current)
+				strip.visible = not done and (not selected or j >= cursor)
 				if action == "isolate":
-					strip.get_child(-1).visible = live and j == current
-				if live and j == current:
-					strip.rotation.y = sim.time * 2.0
-					strip.scale = Vector3.ONE * (0.85 + sin(sim.time*5)*0.13)
-		payloads[i].visible = (action == "salvage" and not done) or (action == "install" and done)
-		indicators[i].albedo_color = GREEN if done else (AMBER if live else BLUE.darkened(0.65))
-		lamps[i].scale = Vector3.ONE * (1.3 + 0.3*sin(sim.time*4.5) if live else 0.8)
-		if live and dishes[i] != null:
-			dishes[i].rotation.y = sim.time * (0.7 if route.work == 0 else 0.16)
+					strip.get_child(-1).visible = selected and j == cursor
+	if not live:
+		return
+	var i: int = route.index
+	lamps[i].scale = Vector3.ONE * (1.3 + 0.3*sin(sim.time*4.5))
+	if dishes[i] != null:
+		dishes[i].rotation.y = sim.time * (0.7 if route.work == 0 else 0.16)
+	if cursor < strips[i].get_child_count():
+		var current := strips[i].get_child(cursor) as Node3D
+		current.rotation.y = sim.time * 2.0
+		current.scale = Vector3.ONE * (0.85 + sin(sim.time*5)*0.13)

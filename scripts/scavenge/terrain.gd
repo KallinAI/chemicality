@@ -60,7 +60,9 @@ static var _field_metal: ShaderMaterial
 static var _field_fabric: ShaderMaterial
 ## Survey these surfaces on the CPU before committing the mesh to the renderer.
 var ground := SurfaceTool.new()
-var walls := SurfaceTool.new()
+# Keep individual wall uploads small and let the renderer cull unseen chambers.
+const SECTOR_CELLS := 10
+var wall_sectors: Dictionary[Vector2i, SurfaceTool] = {}
 
 
 static func fog(tid: String) -> Color:
@@ -110,7 +112,6 @@ func populate(scene: Node3D, level: Level, tid: String, seed: int, prep: FieldPr
 func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 	var slot := maxi(0, Visuals.ORDER.find(tid))
 	ground.begin(Mesh.PRIMITIVE_TRIANGLES)
-	walls.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# Four neighbouring cells share each floor vertex and its baked cliff shade.
 	var stride := level.size + 1
 	var floor_vertices := PackedVector3Array()
@@ -139,6 +140,14 @@ func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 			_quad(ground, floor_points, [], floor_colors)
 			if level.is_open(cell):
 				continue
+			var sector := cell / SECTOR_CELLS
+			if not wall_sectors.has(sector):
+				var surface := SurfaceTool.new()
+				surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+				# A sector may begin with a fracture before its first plateau.
+				surface.set_normal(Vector3.UP)
+				wall_sectors[sector] = surface
+			var walls := wall_sectors[sector]
 			var cap: Array[Vector3] = []
 			var center := Vector3.ZERO
 			for vertex: Vector2i in corners:
@@ -164,25 +173,26 @@ func _commit_canyon_mesh(slot: int, accent: Color, wreck_at: Vector2, exit_at: V
 	ground.set_material(_canyon_material(slot, accent, wreck_at, exit_at, true))
 	if not await prep.checkpoint():
 		return null
-	var faces: PackedVector3Array = ground.commit_to_arrays()[Mesh.ARRAY_VERTEX]
-	faces.append_array(walls.commit_to_arrays()[Mesh.ARRAY_VERTEX])
-	prep.add_terrain_faces(faces)
-	if not await prep.checkpoint():
-		return null
-	walls.generate_normals()
-	if not await prep.checkpoint():
-		return null
-	walls.index()
-	if not await prep.checkpoint():
-		return null
+	prep.add_terrain_faces(ground.commit_to_arrays()[Mesh.ARRAY_VERTEX])
 	ground.index()
+	var node := MeshInstance3D.new()
+	node.mesh = ground.commit()
+	ground = null
 	var cliff_material := _canyon_material(slot, accent, wreck_at, exit_at)
 	cliff_material.set_shader_parameter("surveyed_banks", true)
-	walls.set_material(cliff_material)
-	var node := MeshInstance3D.new()
-	node.mesh = walls.commit(ground.commit())
-	ground = null
-	walls = null
+	for sector in wall_sectors:
+		if not await prep.checkpoint():
+			node.free()
+			return null
+		var walls := wall_sectors[sector]
+		prep.add_terrain_faces(walls.commit_to_arrays()[Mesh.ARRAY_VERTEX])
+		walls.generate_normals()
+		walls.index()
+		walls.set_material(cliff_material)
+		var section := MeshInstance3D.new()
+		section.mesh = walls.commit()
+		node.add_child(section)
+	wall_sectors.clear()
 	return node
 
 

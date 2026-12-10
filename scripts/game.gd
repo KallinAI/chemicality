@@ -60,7 +60,7 @@ func _ready() -> void:
 	rng.randomize()
 	# Dev modes must never migrate or overwrite the real save, so decide before loading it.
 	for a in OS.get_cmdline_user_args():
-		if a in ["--autotest", "--demo"] or a.begins_with("--playtest") or a.begins_with("--screen=") or a.begins_with("--replay=") or a.begins_with("--presentation-test"):
+		if a in ["--autotest", "--demo", "--scavenge-performance"] or a.begins_with("--playtest") or a.begins_with("--screen=") or a.begins_with("--replay=") or a.begins_with("--presentation-test"):
 			persist = false
 	_load_data()
 	load_game()
