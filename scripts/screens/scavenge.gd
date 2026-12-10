@@ -156,7 +156,7 @@ func _ready() -> void:
 	run_seed = int(params.get("seed", Time.get_ticks_usec() % 2147483647))
 	var wild := String(params.get("wild", Game.roll_sighting(region, run_seed)))
 	var camp_rescue := bool(params.get("ridge_mission", false)) and Game.ridge_waiting(region)
-	var order_id := region + "3" if camp_rescue else String(params.get("field_mission", ""))
+	var order_id := region + "2" if camp_rescue else String(params.get("field_mission", ""))
 	var order := Game.field_mission(order_id)
 	if not order.is_empty():
 		var available: bool = camp_rescue or Game.save.get("field_missions", {}).has(order_id) or Game.field_mission_available(Game.stage_by_id(order_id))
@@ -1879,10 +1879,12 @@ func _finish() -> void:
 		Game.bank_scavenge(res, region)
 	var titles := {"extracted": "EXTRACTED", "dead": "OVERRUN", "abandoned": "TURNED BACK"}
 	if res["field_mission"] != "":
-		titles["extracted"] = "MISSION COMPLETE"
+		titles["extracted"] = "CHAPTER %d · %s" % [sim.mission["chapter"], sim.mission["name"]]
 	var box := _panel(String(titles.get(res["state"], "RUN OVER")), UI.GOOD if res["state"] == "extracted" else UI.BAD)
 	var found := String(res["creature"])
 	var lines := "Cells collected: %d\nCells kept: %d\nCreatures defeated: %d\nTime: %d:%02d" % [res["cells"], res["kept"], res["kills"], int(res["time"]) / 60, int(res["time"]) % 60]
+	if res["field_mission"] != "":
+		lines = sim.mission["report"]
 	box.add_child(UI.place(UI.wrap_label(lines, 174, 9, UI.TEXT), 172, 134, 174, 64))
 	box.add_child(UI.place(UI.label("Reactor cells banked: %d" % Game.cells(), 9, UI.CHARGE), 172, 202, 174, 14))
 	if found != "":

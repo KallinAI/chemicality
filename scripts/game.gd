@@ -295,7 +295,7 @@ func region_cleared(rid: String) -> int:
 
 
 func region_complete(rid: String) -> bool:
-	return region_cleared(rid) >= region_stages(rid).size()
+	return save.get("cleared", {}).has(rid + "3b") and save.get("field_missions", {}).has(rid + "2") and save.get("field_missions", {}).has(rid + "3b")
 
 
 func regions_completed() -> int:
@@ -323,8 +323,12 @@ func region_tier(rid: String) -> int:
 func recommended_stage() -> Dictionary:
 	var cur := current_region()
 	if cur != "":
+		for suffix in ["2", "3b"]:
+			var anchor := stage_by_id(cur + suffix)
+			if field_mission_available(anchor):
+				return anchor
 		for st in region_stages(cur):
-			if not save.get("cleared", {}).has(st["id"]) and (stage_unlocked(st) or field_mission_available(st)):
+			if not save.get("cleared", {}).has(st["id"]) and stage_unlocked(st):
 				return st
 	if regions_completed() >= regions.size():
 		return stage_by_id("beacon")
@@ -354,27 +358,44 @@ func stage_unlocked(stage: Dictionary) -> bool:
 	var req := String(stage.get("requires", ""))
 	if req != "" and not cleared.has(req):
 		return false
-	if field_mission_available(stage):
+	if req != "" and field_mission_available(stage_by_id(req)):
 		return false
 	var cur := current_region()
 	return cur == "" or cur == String(stage["region"])
 
 
-## Field orders are keyed by the defense stage they open.
+## A field slot belongs to a cleared milestone. Its chapter follows the saved route.
+func field_slot(stage: Dictionary) -> bool:
+	var rid := String(stage.get("region", ""))
+	return rid != "" and stage.get("id") in [rid + "2", rid + "3b"]
+
+
 func field_mission(id: String) -> Dictionary:
-	if ridge_region() != "" and id == ridge_region() + "3":
-		return {"name":"Ridge Rescue", "region":ridge_region(), "goal":"surveyor", "target":1, "order":"Escort the surveyor home"}
-	return scavenge["campaign_missions"].get(id, {})
+	var stage := stage_by_id(id)
+	if not field_slot(stage):
+		return {}
+	var rid := String(stage["region"])
+	var index := (save.get("route", []) as Array).find(rid)
+	if index < 0:
+		return {}
+	var chapter := index * 2 + int(id == rid + "3b")
+	var mission: Dictionary = scavenge["campaign_missions"][chapter].duplicate()
+	mission.merge({"region":rid, "chapter":chapter + 1})
+	return mission
 
 
 func field_mission_available(stage: Dictionary) -> bool:
+	if not field_slot(stage) or current_region() != stage["region"]:
+		return false
 	var id := String(stage["id"])
-	return scavenge["campaign_missions"].has(id) and current_region() == stage.get("region", "") and save["cleared"].has(stage["requires"]) and not save.get("field_missions", {}).has(id)
+	var done: Dictionary = save.get("field_missions", {})
+	return save["cleared"].has(id) and not done.has(id) and (id.ends_with("2") or done.has(String(stage["region"]) + "2"))
 
 
 func unlock_hint(stage: Dictionary) -> String:
-	if field_mission_available(stage):
-		return "Complete %s in Scavenge." % field_mission(stage["id"])["name"]
+	var previous := String(stage.get("requires", ""))
+	if previous != "" and field_mission_available(stage_by_id(previous)):
+		return "Complete %s in Scavenge." % field_mission(previous)["name"]
 	if stage.get("finale", false):
 		return "Secure all 8 regions to power the beacon (%d/8)." % regions_completed()
 	var req := String(stage.get("requires", ""))
@@ -594,11 +615,6 @@ func _normalize() -> void:
 	save["points"] = pts
 	if not save.has("cleared"):
 		save["cleared"] = {}
-	if not save.has("field_missions"):
-		save["field_missions"] = {}
-		for id in scavenge["campaign_missions"]:
-			if save["cleared"].has(id):
-				save["field_missions"][id] = true
 	if not save.has("cores"):
 		save["cores"] = {}
 	if not save.has("mastery"):
@@ -616,8 +632,16 @@ func _normalize() -> void:
 			if has_core(String(region(rid).get("type", ""))):
 				save["ridge_region"] = rid
 				break
-	if ridge_region() != "" and save.get("survivor_home", false):
-		save["field_missions"][ridge_region() + "3"] = true
+	if not save.has("field_story_version"):
+		var done := {}
+		for rid: String in save["route"]:
+			# Preserve access already earned under the previous route rules.
+			if save["cleared"].has(rid + "2b") or (rid == ridge_region() and save.get("survivor_home", false)):
+				done[rid + "2"] = true
+			if save["cleared"].has(rid + "3b") and (rid != save["route"].back() or save["cleared"].has("beacon")):
+				done[rid + "3b"] = true
+		save["field_missions"] = done
+		save["field_story_version"] = 1
 	if not save.has("met"):
 		save["met"] = {}
 	# Stages cost reactor cells now; saves from before that get the same stake a new game starts with.
@@ -646,7 +670,7 @@ func _legacy_route() -> Array:
 	var best := ""
 	for r in regions:
 		var rid := String(r["id"])
-		if region_complete(rid):
+		if save["cleared"].has(rid + "3b"):
 			route.append(rid)
 		elif region_cleared(rid) > (region_cleared(best) if best != "" else 0):
 			best = rid
@@ -787,6 +811,7 @@ func new_game(starter_names: Array, picks: Array = []) -> void:
 		"bench": [],
 		"cleared": {},
 		"field_missions": {},
+		"field_story_version": 1,
 		"total_stages": 0,
 		"run_counter": 0,
 		"points": pts,
@@ -994,14 +1019,19 @@ func stage_refund(stage: Dictionary, waves_cleared: int, waves_total: int) -> in
 ## next sighting's pity bonus.
 func bank_scavenge(result: Dictionary, rid := "") -> int:
 	var id := String(result.get("field_mission", ""))
-	if result.get("state") == "extracted" and scavenge["campaign_missions"].has(id):
+	if result.get("state") == "extracted":
+		if result.get("survivor", false) and ridge_waiting(rid):
+			save["survivor_home"] = true
+			if id == "":
+				id = rid + "2"
 		var stage := stage_by_id(id)
-		if stage["region"] == rid and field_mission_available(stage) and (field_mission(id)["goal"] != "surveyor" or result.get("survivor", false)):
-			save["field_missions"][id] = true
-			add_log("Completed %s. Route to %s open." % [field_mission(id)["name"], stage["name"]])
-	if result.get("state") == "extracted" and result.get("survivor", false) and ridge_waiting(rid):
-		save["survivor_home"] = true
-		save["field_missions"][rid + "3"] = true
+		if stage.get("region") == rid and field_mission_available(stage):
+			var chapter := field_mission(id)
+			if chapter["goal"] != "surveyor" or result.get("survivor", false):
+				save["field_missions"][id] = true
+				add_log("Chapter %d · %s. %s" % [chapter["chapter"], chapter["name"], chapter["report"]])
+				if region_complete(rid):
+					add_log("%s secured (%d/8)." % [region(rid)["name"], regions_completed()])
 	var found := String(result.get("creature", ""))
 	if found != "" and models.has(found):
 		queue_find(found, rid if rid != "" else String(homes_of(found)[0]))

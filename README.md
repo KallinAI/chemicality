@@ -93,7 +93,7 @@ The window opens at the largest integer multiple of 640x360 that fits your scree
   late bloomer; rules in `machines.json`). The map suggests the region they counter best, and each region's opening stage has a gentler HP setting, so any trio can win its opener.
 - **New creatures start at level 1** and level up at the normal XP rate.
 - **Campaign: one region at a time.** Pick any of the 8 directions from the crash site. Once you clear a region's first
-  stage you're committed: the other directions stay locked until you clear all 6 of its stages. Then pick the next.
+  stage you're committed: the other directions stay locked until you clear all six defenses and extract from the field chapter after 3B. Then pick the next.
   Cleared stages can always be replayed. Each region's stages, in order:
   - **1A, 1B:** openers with a Titan.
   - **2A:** a Warden guards the region's element core.
@@ -105,13 +105,13 @@ The window opens at the largest integer multiple of 640x360 that fits your scree
   set for the 1st through 8th region (now ring-1 waves for regions 1-3, ring-2 for 4-6, ring-3 for 7-8). Within a
   region, `hp_mult` in `stages.json` rises from 1.0 to 1.45 toward the Behemoth. Securing all 8 regions unlocks
   **The Beacon**, the finale.
-- **Campaign field missions.** Each region has two required first-person Scavenge missions, marked F1 and F2 on the map. Complete the objective and extract to open defense stages 2A and 3A respectively. The first region’s second order is the surveyor rescue, which can be completed as soon as the first core comes home. Free Scavenge runs are still available for collecting cells and discovering creatures.
+- **Campaign field missions.** Sixteen story chapters follow the order you visit the regions. After each Warden at 2A, complete a Scavenge chapter to continue to 2B. After each Behemoth at 3B, extract from the next chapter to secure the region. The sixteenth chapter opens the Beacon finale. Free Scavenge runs remain available.
 - **Field companions.** Choose one of your named creatures at the Scavenge armory. It follows behind you and automatically fires at nearby, alerted enemies with a clear line of sight. You can still calm a wild creature and bring it home on the same run.
 - **Wild creature discoveries.** Scavenge runs can reveal a creature. Common creatures live in their class's region,
   and local Uncommon creatures become eligible after two stages there. Rare and Legendary creatures can appear on
   any scavenge run. Calm a creature and extract to meet it at camp, where you can name it and bring it along at
   level 1 or let it go. Pending reveals are saved until you decide.
-- **Command center.** The planetary map sits beside the next mission, a six-stage region route, local guide progress
+- **Command center.** The planetary map sits beside the next mission, the region’s six defenses and two field chapters, local guide progress
   and your ready squad. **Journal** opens the story and activity notes on a separate screen.
 - **Field guide.** Every species by element, including its forms and attacks. Species you haven't met show as
   silhouettes. Region book icons show progress for local species.
