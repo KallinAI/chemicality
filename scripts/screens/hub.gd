@@ -169,17 +169,19 @@ func _stage_nodes() -> void:
 
 
 func _field_nodes() -> void:
-	for id: String in Game.scavenge["campaign_missions"]:
-		var mission: Dictionary = Game.field_mission(id)
-		var stage := Game.stage_by_id(id)
-		var i := Game.region_index(mission["region"])
+	for stage: Dictionary in Game.stages:
+		if not Game.field_slot(stage):
+			continue
+		var id := String(stage["id"])
+		var mission := Game.field_mission(id)
+		var i := Game.region_index(stage["region"])
 		var first := int(stage["ring"]) == 2
 		var angle := -PI / 2.0 + i * TAU / Game.regions.size() + 0.39
 		var at := CENTER + Vector2.from_angle(angle) * (54.0 if first else 77.0)
 		var b := UI.button("F1" if first else "F2", _open_field.bind(id), 6)
 		var done: bool = Game.save.get("field_missions", {}).has(id)
 		b.disabled = not (done or Game.field_mission_available(stage))
-		b.tooltip_text = "%s / %s (%d), then extract. Opens %s." % [mission["name"], mission["order"], mission["target"], stage["name"]]
+		b.tooltip_text = "Field chapter after " + String(stage["name"]) if mission.is_empty() else "Chapter %d · %s" % [mission["chapter"], mission["name"]]
 		b.add_theme_color_override("font_color", UI.GOOD if done else UI.CHARGE)
 		add_child(UI.place(b, at.x - 9, at.y - 6, 18, 12))
 		stage_buttons["field_" + id] = b
@@ -214,9 +216,9 @@ func _mission_card() -> void:
 	if Game.field_mission_available(next_stage):
 		var id := String(next_stage["id"])
 		var field: Dictionary = Game.field_mission(id)
-		add_child(UI.place(UI.label("NEXT MISSION  /  SCAVENGE", 7, UI.CHARGE), 388, 48, 232, 10))
+		add_child(UI.place(UI.label("CHAPTER %d OF 16  /  SCAVENGE" % field["chapter"], 7, UI.CHARGE), 388, 48, 232, 10))
 		add_child(UI.place(UI.label(field["name"], 12, col.lightened(0.3)), 388, 62, 232, 18))
-		var brief := "%s (%d) and extract to open %s." % [field["order"], field["target"], next_stage["name"]]
+		var brief := String(field["brief"])
 		add_child(UI.place(UI.wrap_label(brief, 232, 8, UI.TEXT), 388, 86, 232, 36))
 		mission_button = UI.primary(UI.button("START FIELD MISSION", _open_field.bind(id), 9), UI.CHARGE)
 		add_child(UI.place(mission_button, 388, 130, 232, 20))
@@ -265,14 +267,14 @@ func _region_progress() -> void:
 	var completed := Game.region_cleared(rid)
 	for st: Dictionary in chain:
 		var id := String(st["id"])
-		if Game.scavenge["campaign_missions"].has(id):
+		route.append({"id":id, "label":"%d%s" % [int(st["ring"]), "B" if id.ends_with("b") else "A"],
+			"action":_open_stage.bind(st), "open":Game.stage_unlocked(st), "done":Game.save["cleared"].has(id), "tip":_stage_tip(st)})
+		if Game.field_slot(st):
 			var done: bool = Game.save.get("field_missions", {}).has(id)
 			completed += int(done)
 			route.append({"id":"field_" + id, "label":"F1" if st["ring"] == 2 else "F2",
 				"action":_open_field.bind(id), "open":done or Game.field_mission_available(st),
-				"done":done, "tip":Game.field_mission(id)["name"]})
-		route.append({"id":id, "label":"%d%s" % [int(st["ring"]), "B" if id.ends_with("b") else "A"],
-			"action":_open_stage.bind(st), "open":Game.stage_unlocked(st), "done":Game.save["cleared"].has(id), "tip":_stage_tip(st)})
+				"done":done, "tip":Game.field_mission(id).get("name", "Scavenge after " + String(st["name"]))})
 	var count := UI.label("%d/%d" % [completed, route.size()], 8, UI.DIM)
 	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(UI.place(count, 576, 172, 44, 12))

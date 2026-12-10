@@ -1,118 +1,134 @@
 {
-  "campaign_missions": {
-    "n2": {
-      "name": "Salt Flat Supply Run",
-      "region": "n",
-      "goal": "cells",
-      "target": 18,
-      "order": "Collect reactor cells"
-    },
-    "n3": {
-      "name": "Break the Salt Blockade",
-      "region": "n",
-      "goal": "guardian",
+  "campaign_missions": [
+    {
+      "name": "Ridge Rescue",
+      "goal": "surveyor",
       "target": 1,
-      "order": "Defeat the beacon guardian"
+      "order": "Escort the surveyor home",
+      "brief": "The first core wakes the radio. Someone on the ridge is answering our test call.",
+      "report": "The survivor draws a network of survey stations in the dust. One of them heard a ship."
     },
-    "ne2": {
-      "name": "Recover the Cliff Stores",
-      "region": "ne",
-      "goal": "caches",
-      "target": 2,
-      "order": "Recover supply caches"
-    },
-    "ne3": {
-      "name": "Clear the Chalk Pass",
-      "region": "ne",
-      "goal": "kills",
-      "target": 8,
-      "order": "Defeat hostiles"
-    },
-    "e2": {
-      "name": "Sweep the Silicon Road",
-      "region": "e",
-      "goal": "kills",
-      "target": 5,
-      "order": "Defeat hostiles"
-    },
-    "e3": {
-      "name": "Link the Survey Array",
-      "region": "e",
-      "goal": "relays",
-      "target": 2,
-      "order": "Activate weapon pads"
-    },
-    "se2": {
-      "name": "Recover the Graphite Stores",
-      "region": "se",
-      "goal": "caches",
-      "target": 2,
-      "order": "Recover supply caches"
-    },
-    "se3": {
-      "name": "Break the Quarry Siege",
-      "region": "se",
-      "goal": "guardian",
-      "target": 1,
-      "order": "Defeat the beacon guardian"
-    },
-    "s2": {
-      "name": "Fuel the Marsh Crossing",
-      "region": "s",
-      "goal": "cells",
-      "target": 16,
-      "order": "Collect reactor cells"
-    },
-    "s3": {
-      "name": "Recover the Marsh Reserves",
-      "region": "s",
-      "goal": "caches",
-      "target": 3,
-      "order": "Recover supply caches"
-    },
-    "sw2": {
-      "name": "Clear the Glowfall Approach",
-      "region": "sw",
-      "goal": "kills",
-      "target": 5,
-      "order": "Defeat hostiles"
-    },
-    "sw3": {
-      "name": "Break the Basin Blockade",
-      "region": "sw",
-      "goal": "guardian",
-      "target": 1,
-      "order": "Defeat the beacon guardian"
-    },
-    "w2": {
-      "name": "Light the Neon Relay",
-      "region": "w",
+    {
+      "name": "The Listening Post",
       "goal": "relays",
       "target": 1,
-      "order": "Activate weapon pads"
+      "order": "Power the listening post at pad I",
+      "brief": "The surveyor recognizes a station that kept listening after the crash. Bring back its last recording.",
+      "report": "Under the static, a pilot repeats a call sign. There really is someone up there."
     },
-    "w3": {
-      "name": "Clear the Beacon Corridor",
-      "region": "w",
-      "goal": "kills",
-      "target": 8,
-      "order": "Defeat hostiles"
+    {
+      "name": "Dead Letter Office",
+      "goal": "caches",
+      "target": 2,
+      "order": "Search two stores for flight records",
+      "brief": "The recording carries no date. Find the surface records that match the pilot’s call sign.",
+      "report": "The last two records are a day apart. The ship is still making regular passes."
     },
-    "nw2": {
-      "name": "Fuel the Rust Convoy",
-      "region": "nw",
+    {
+      "name": "Second Bearing",
+      "goal": "relays",
+      "target": 2,
+      "order": "Link both direction finders",
+      "brief": "One receiver gives us a direction. Synchronize a second before its clock drifts.",
+      "report": "The bearings cross above the crash site. Our next chance to answer is overhead."
+    },
+    {
+      "name": "Cold Start",
       "goal": "cells",
       "target": 18,
-      "order": "Collect reactor cells"
+      "order": "Collect transmitter power cells",
+      "brief": "The ship can listen on its reserve battery. Answering takes a separate bank of cells.",
+      "report": "Our transmitter finally keys up. Its own feedback drowns out the pilot."
     },
-    "nw3": {
-      "name": "Recover the Foundry Stores",
-      "region": "nw",
+    {
+      "name": "The Stuck Carrier",
+      "goal": "guardian",
+      "target": 1,
+      "order": "Clear the beacon guardian",
+      "brief": "A damaged surface beacon is stuck on transmit. Reach its guarded service port and extract its fault log.",
+      "report": "The log identifies the feedback as our own distress call, looping through the old network."
+    },
+    {
+      "name": "Break the Loop",
+      "goal": "relays",
+      "target": 2,
+      "order": "Reset both ends of the feedback loop",
+      "brief": "A reset at only one end will echo back. Break the loop at both pads within the relay window.",
+      "report": "For the first time the channel goes quiet. Then three short clicks arrive from orbit."
+    },
+    {
+      "name": "The Reply Key",
+      "goal": "caches",
+      "target": 2,
+      "order": "Recover the survey codebooks",
+      "brief": "The clicks are in the old survey code. The surveyor remembers where crews stowed their keys.",
+      "report": "The pilot’s message reads: SEND YOUR POSITION."
+    },
+    {
+      "name": "Missing Fix",
+      "goal": "relays",
+      "target": 2,
+      "order": "Synchronize two position references",
+      "brief": "The crash erased the ship’s navigation fix. Two surface clocks can reconstruct our position.",
+      "report": "We have coordinates, but they describe where we were when we crashed."
+    },
+    {
+      "name": "Drift Tables",
       "goal": "caches",
       "target": 3,
-      "order": "Recover supply caches"
+      "order": "Recover three clock calibration records",
+      "brief": "The clocks have drifted since impact. Retrieve their calibration histories before sending a position.",
+      "report": "The corrected fix places the wreck in the pilot’s next search corridor."
+    },
+    {
+      "name": "A Voice on the Wire",
+      "goal": "cells",
+      "target": 24,
+      "order": "Charge the long-range amplifier",
+      "brief": "A coded ping fits through the noise. A spoken message needs more power.",
+      "report": "The pilot reads back our position and asks for a sustained homing signal."
+    },
+    {
+      "name": "Open Channel",
+      "goal": "guardian",
+      "target": 1,
+      "order": "Secure the guarded broadcast site",
+      "brief": "The surveyor needs an uninterrupted test from a live beacon. Clear its guardian before the uplink.",
+      "report": "The pilot hears our tone, then loses it as the planet turns."
+    },
+    {
+      "name": "Hand-Off",
+      "goal": "relays",
+      "target": 2,
+      "order": "Pass the signal between two stations",
+      "brief": "A single station drops below the horizon. Link the next station before the first loses contact.",
+      "report": "The pilot follows the tone across the hand-off. The network can guide a descent."
+    },
+    {
+      "name": "Landing Window",
+      "goal": "caches",
+      "target": 2,
+      "order": "Retrieve the landing survey records",
+      "brief": "The pilot has fuel for one approach. Recover the ground surveys and choose a safe arrival window.",
+      "report": "Camp receives a time and an approach heading. Everyone starts packing."
+    },
+    {
+      "name": "Reserve Power",
+      "goal": "cells",
+      "target": 30,
+      "order": "Fill the emergency power bank",
+      "brief": "A full transmission will drain the ship. Bring home enough reserve power for a second attempt.",
+      "report": "The reserve is charged. One station still stands between the pilot and the ship."
+    },
+    {
+      "name": "Final Handshake",
+      "goal": "relays",
+      "target": 2,
+      "order": "Synchronize the final uplink",
+      "brief": "The pilot is on approach. Carry the timing signal across both pads and return for the final transmission.",
+      "report": "Orbit confirms lock. All eight cores are home. The pilot is waiting for the Beacon."
     }
-  },
+  ],
   "_doc": "First-person expeditions that earn reactor cells. Distances are in meters; one map cell is cell_size meters across.",
   "map_size": 33,
   "cell_size": 2.0,

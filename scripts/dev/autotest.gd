@@ -848,28 +848,39 @@ func _check_unlocks_and_discoveries() -> void:
 	_check(Game.wave_key(Game.stage_by_id("nw3b")) == String(tw[0]) and tw.size() == Game.regions.size(), "the first region uses the first wave set throughout, even its Behemoth stage (%s)" % Game.wave_key(Game.stage_by_id("nw3b")))
 	_check(Game.scavenge["campaign_missions"].size() == 16, "two field orders for each campaign region")
 	_win("nw1b")
-	var warden := Game.stage_by_id("nw2")
-	_check(Game.field_mission_available(warden) and not Game.pay_stage(warden), "the first field order gates the Warden")
-	Game.bank_scavenge({"state":"dead", "field_mission":"nw2"}, "nw")
-	_check(not Game.stage_unlocked(warden), "failed extraction keeps the field order open")
-	Game.bank_scavenge({"state":"extracted", "field_mission":"nw2"}, "nw")
-	_check(Game.stage_unlocked(warden), "finishing the field order unlocks the Warden")
-	_win("nw2")
-	_win("nw2b")
-	var outer := Game.stage_by_id("nw3")
-	_check(not Game.stage_unlocked(outer) and Game.field_mission("nw3")["goal"] == "surveyor", "the first core assigns the ridge rescue to the second field slot")
-	Game.bank_scavenge({"state":"extracted", "survivor":true}, "nw")
-	_check(Game.stage_unlocked(outer), "rescuing the surveyor opens the outer defenses")
-	for id in ["nw3", "nw3b"]:
-		_win(id)
-	_check(Game.current_region() == "" and Game.regions_completed() == 1 and Game.stage_unlocked(Game.stage_by_id("ne1")) and Game.has_core("transition"),
-		"finishing a region (and its Warden's core) opens every other direction again")
-	_check(String(Game.recommended_stage().get("region", "")) != "nw", "the command center suggests a fresh direction after securing a region")
-	_check(Game.region_tier("nw") == 0 and Game.region_tier("se") == 1 and Game.wave_key(Game.stage_by_id("se1")) == String(tw[1]), "the next region is tier 1, and the one already done stays tier 0")
-	for r in Game.regions:
-		for st in Game.region_stages(String(r["id"])):
-			Game.save["cleared"][st["id"]] = true
-	_check(Game.stage_unlocked(finale) and Game.recommended_stage() == finale, "securing all 8 regions unlocks and recommends the beacon")
+	_check(Game.stage_unlocked(Game.stage_by_id("nw2")), "the Warden opens before the first field mission")
+	for rid in ["nw", "se", "n", "sw", "e", "w", "s", "ne"]:
+		if rid != "nw":
+			_win(rid + "1")
+			_win(rid + "1b")
+		for suffix in ["2", "3b"]:
+			if suffix == "3b":
+				_win(rid + "2b")
+				_win(rid + "3")
+			var id: String = rid + suffix
+			_win(id)
+			var stage := Game.stage_by_id(id)
+			var chapter := Game.field_mission(id)
+			var expected := Game.regions_completed() * 2 + (1 if suffix == "2" else 2)
+			_check(chapter["chapter"] == expected and Game.field_mission_available(stage) and Game.recommended_stage() == stage, "chapter %d opens after %s" % [expected, id])
+			if suffix == "2":
+				_check(not Game.stage_unlocked(Game.stage_by_id(rid + "2b")), "field chapter precedes 2B")
+			else:
+				_check(Game.current_region() == rid and not Game.region_complete(rid) and not Game.stage_unlocked(finale), "3B alone cannot secure the region or open the finale")
+			Game.bank_scavenge({"state":"dead", "field_mission":id}, rid)
+			_check(Game.field_mission_available(stage), "a failed extraction leaves the chapter pending")
+			Game.bank_scavenge({"state":"extracted", "field_mission":id, "survivor":expected == 1}, rid)
+			_check(not Game.field_mission_available(stage), "chapter completion is saved")
+		_check(Game.region_complete(rid), "region secured after the post-3B extraction")
+	_check(Game.stage_unlocked(finale) and Game.recommended_stage() == finale, "chapter 16 opens the Beacon")
+	# A pre-chapter save keeps every region already visited. Its last 3B still needs a field ending.
+	Game.save.erase("field_story_version")
+	Game._normalize()
+	_check(Game.regions_completed() == 7 and Game.field_mission_available(Game.stage_by_id("ne3b")), "old saves resume at their final outstanding chapter")
+	Game.save["cleared"]["beacon"] = true
+	Game.save.erase("field_story_version")
+	Game._normalize()
+	_check(Game.regions_completed() == 8, "completed legacy campaigns keep their ending")
 	# Saves from before: finished regions plus the one with the most progress make the route.
 	Game.new_game(["A", "B", "C"])
 	for id in ["n1", "n1b", "n2", "ne1", "sw1"]:
@@ -1230,6 +1241,13 @@ func _suite_campaign() -> void:
 			if not _campaign_stage(st):
 				stuck = true
 				break
+			for attempt in 3:
+				if not Game.field_mission_available(st):
+					break
+				_campaign_scavenge(st, String(st["id"]))
+			if Game.field_mission_available(st):
+				stuck = true
+				break
 	if not stuck:
 		_campaign_stage(Game.stage_by_id("beacon"))
 	var pts := {}
@@ -1261,7 +1279,8 @@ func _campaign_stage(stage: Dictionary) -> bool:
 func _campaign_play(stage: Dictionary, tag: String) -> bool:
 	while not Game.can_afford(stage):
 		_campaign_scavenge(stage)
-	Game.pay_stage(stage)
+	if not Game.pay_stage(stage):
+		return false
 	_pick_bench(stage)
 	var b = _play(stage, Game.bench_machines())
 	var res := Game.apply_results(b.summary())
@@ -1286,7 +1305,7 @@ func _campaign_play(stage: Dictionary, tag: String) -> bool:
 
 
 ## One scavenge run in the region being worked on (or the stage's own), played by the scavenge bot.
-func _campaign_scavenge(stage: Dictionary) -> void:
+func _campaign_scavenge(stage: Dictionary, field_id := "") -> void:
 	var rid := Game.current_region()
 	if rid == "":
 		rid = String(stage.get("region", ""))
@@ -1294,7 +1313,11 @@ func _campaign_scavenge(stage: Dictionary) -> void:
 		rid = Game.scavenge_region()
 	var seed_value := 9000 + _scav_runs
 	var wild := Game.roll_sighting(rid, seed_value)
-	var sim = ScavengeSim.new(Game.scavenge, seed_value, String(Game.region(rid)["type"]), Game.region_tier(rid), wild)
+	var sim = ScavengeSim.new(Game.scavenge, seed_value, String(Game.region(rid)["type"]), Game.region_tier(rid), wild, field_id != "" and Game.field_mission(field_id).get("goal") == "surveyor")
+	if field_id != "":
+		sim.mission_id = field_id
+		sim.mission = Game.field_mission(field_id)
+		sim.rescue_mission = sim.mission["goal"] == "surveyor"
 	var bot = ScavengeBot.new(sim)
 	while sim.state == "playing" and sim.time < 400.0:
 		bot.step(1.0 / 30.0)
@@ -1495,7 +1518,7 @@ func _check_scavenge() -> void:
 	escort.static_impact = Callable()
 	escort._update_companion(1.2)
 	_check(foe["hp"] < health and escort.events.any(func(ev): return ev["type"] == "companion_shot"), "the companion shoots nearby awake hostiles")
-	escort.mission = cfg["campaign_missions"]["nw2"]
+	escort.mission = cfg["campaign_missions"][4]
 	escort.mission_id = "nw2"
 	escort.pos = escort.exit_pos()
 	escort._update_extraction(0.02)

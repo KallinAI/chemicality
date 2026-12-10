@@ -159,7 +159,19 @@ func _threat(dt: float):
 
 
 func _goal() -> Vector2:
-	if sim.extracting:
+	if sim.rescue_mission:
+		if sim.rescue <= Sim.Rescue.DESCEND:
+			return sim.level.ridge_pod + sim.level.ridge_pod.direction_to(sim.start_pos()) * 2.2
+		if sim.rescue < Sim.Rescue.EVACUATE:
+			return sim.radio_at
+		return sim.exit_pos()
+	if sim.extracting or (not sim.mission.is_empty() and sim.mission_ready()):
+		return sim.exit_pos()
+	if sim.mission.get("goal") == "relays" and not sim.relays.is_empty():
+		if sim.weapon_rank == 1 and sim.relay_left <= 0 and sim._on_first_relay:
+			return sim.start_pos()
+		return sim.relays[sim.active_relay()]
+	if sim.mission.get("goal") == "guardian":
 		return sim.exit_pos()
 	if sim.relay_left > 0.0:
 		return sim.relays[1]

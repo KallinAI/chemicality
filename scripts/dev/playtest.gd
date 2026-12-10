@@ -459,7 +459,21 @@ func _run() -> void:
 		for cleared_stage in Game.region_stages(String(region["id"])):
 			Game.save["cleared"][cleared_stage["id"]] = true
 		Game.save["cores"][region["type"]] = true
+		Game.save["field_missions"][String(region["id"]) + "2"] = true
+		Game.save["field_missions"][String(region["id"]) + "3b"] = true
 	Game.save["route"] = Game.regions.map(func(region): return String(region["id"]))
+	main.goto("hub")
+	await frames(3)
+	var last_region := String(Game.save["route"].back())
+	Game.save["field_missions"].erase(last_region + "3b")
+	main.goto("hub")
+	await frames(3)
+	check(main.current.mission_button.text == "START FIELD MISSION" and main.current.stage_buttons["beacon"].disabled, "the sixteenth chapter comes before the Beacon")
+	var chapter_button: Button = main.current.mission_button
+	await click(chapter_button.position + chapter_button.size / 2.0)
+	await wait_for_screen("scavenge", 90)
+	check(main.current.sim.mission.get("chapter") == 16 and main.current.region == last_region, "the map launches Final Handshake in the last chosen region")
+	Game.save["field_missions"][last_region + "3b"] = true
 	main.goto("hub")
 	await frames(3)
 	check(main.current.next_stage.get("id") == "beacon" and not main.current.stage_buttons["beacon"].disabled, "securing all regions makes the beacon the next mission")

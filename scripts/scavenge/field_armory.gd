@@ -59,7 +59,7 @@ func _ready() -> void:
 	plate.add_child(UI.place(details, 11, 56, 141, 43))
 	var brief := "Step onto the gold weapon pad I to change your rounds. Reach pad II before the link expires for the final upgrade. Defend the exit to keep all cells."
 	if not mission.is_empty() and not rescue_mission:
-		brief = "%s (%d), then hold the extraction beacon to complete this campaign mission." % [mission["order"], mission["target"]]
+		brief = "%s (%d), then extract. %s" % [mission["order"], mission["target"], mission["brief"]]
 	elif rescue_mission:
 		brief = "Clear the guards at the lit pod. Cover the surveyor at the field radio, then defeat the beacon guardian and hold the landing zone together."
 	add_child(UI.place(UI.wrap_label(brief, 265, 8, UI.TEXT), 298, 188, 265, 39))
