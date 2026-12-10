@@ -3,20 +3,68 @@ extends Node3D
 ## follow their field-guide art. Local forward is -Z.
 
 const SKIN = preload("res://assets/art/scavenge/wild-skin.gdshader")
+const SCULPT_SKIN = preload("res://assets/art/scavenge/field-creature.gdshader")
+const SCULPTS := {
+	"Li": "cinderkit", "Na": "brineback", "Mg": "glimmermoth", "Ti": "anvilwing",
+	"Ne": "lanternray", "Cf": "fissionhorn-cf",
+	"K": "kettlehorn", "Ca": "chalkshell", "Fe": "lodestone", "B": "prismite",
+	"Ge": "echohare", "Si": "glassweaver", "Cs": "sunbelly", "Cl": "mireling",
+	"I": "sporefin", "Xe": "starwhale",
+	"Sr": "rosemane", "Ba": "bellroot", "Cu": "coppercoil", "Nt": "needletail",
+	"Fu": "buckyorb", "Pu": "fissioncub", "Gr": "sootling", "Dm": "crownfang",
+	"Kr": "miragefox", "Th": "embercap", "U": "glowmoss", "F": "vipersprig",
+	"Au": "auricrow", "Po": "witherwing", "Br": "bogpuffer", "Sb": "hexcap",
+	"Ar": "dreamdrift", "H": "puffjack", "Be": "flashquill", "Al": "foilback",
+	"He": "floatfin", "N": "frostgill", "O": "cinderlung", "P": "wickspine",
+	"S": "sulfurrow", "Sc": "clipclaw", "V": "forkcrest", "Cr": "chrometail",
+	"Mn": "rattlelink", "Co": "blueplume", "Ni": "shieldpecker", "Zn": "flakejaw",
+	"Ga": "meltmidge", "As": "veiladder", "Se": "sunlens", "Rb": "fusehare",
+	"Y": "longfeather", "Zr": "zirconback", "Nb": "arcantler", "Mo": "milljaw",
+	"Tc": "tracewing-tc", "Ru": "forkfin", "Rh": "mirrormantle", "Pd": "sievekit",
+	"Ag": "silverswift", "Cd": "duskrail", "In": "indiglow", "Sn": "tinskip",
+	"Te": "signalspindle", "La": "lensling", "Ce": "sparkplow", "Pr": "prismjay",
+	"Nd": "magnetmaw", "Pm": "lanternmold", "Sm": "hammerhoof", "Eu": "redbeacon",
+	"Gd": "scanwing", "Tb": "verdantick", "Dy": "dynamoose", "Ho": "coilharp",
+	"Er": "fiberfin", "Tm": "threadseer", "Yb": "quickquill", "Lu": "brightfinder",
+	"Hf": "platemole", "Ta": "guardhorn", "W": "anvilneedle", "Re": "rhenowl",
+	"Os": "gravityshell", "Ir": "splinterlynx", "Pt": "catalyss", "Hg": "mirrorpool",
+	"Tl": "veilslug", "Pb": "leadfoot", "Bi": "stepglass", "At": "etchfang",
+	"Rn": "mistbell", "Fr": "flashquake-fr", "Ra": "radialume", "Ac": "blueghost",
+	"Pa": "thinstreak", "Np": "siltbeast", "Am": "meterling",
+	"Cm": "mossrelay", "Bk": "junctioncap", "Es": "afterbolt", "Fm": "cradlegrub",
+	"Md": "endcap", "No": "pulsarling", "Lr": "lockflare", "Rf": "railshear",
+	"Db": "twinrail", "Sg": "keelspire", "Bh": "shieldchime", "Hs": "crushshell",
+	"Mt": "escortbane", "Ds": "deepstrike", "Rg": "raystalk", "Cn": "phaseorb-cn",
+	"Nh": "backflash", "Fl": "heavygleam", "Mc": "staggercrag", "Lv": "facetgale",
+	"Ts": "etchweaver-ts", "Og": "voidbell-og",
+}
+const HIDE_ROUGHNESS := {
+	"Li": 0.90, "Na": 0.57, "Ne": 0.48, "Ti": 0.49, "Fe": 0.53, "Xe": 0.56,
+	"Cs": 0.59, "I": 0.57, "Si": 0.32, "B": 0.46, "H": 0.42, "Ar": 0.41,
+	"Sc": 0.70, "Mn": 0.70, "As": 0.55, "Ga": 0.28, "He": 0.42, "N": 0.57, "Cr": 0.46, "Se": 0.48,
+	"Cu": 0.70, "Br": 0.64, "U": 0.61, "F": 0.57, "Fu": 0.54, "Au": 0.55,
+	"Cd": 0.68, "In": 0.48, "Sn": 0.65, "Te": 0.56, "La": 0.44,
+	"Eu": 0.56, "Tb": 0.44, "Ho": 0.64,
+	"Ac": 0.42, "Ra": 0.64, "Lu": 0.47, "Tm": 0.51, "Hg": 0.29, "Tl": 0.49, "At": 0.53,
+	"No": 0.46, "Bh": 0.52, "Rf": 0.52, "Rg": 0.50, "Cn": 0.42,
+	"Fl": 0.42, "Lv": 0.65, "Ts": 0.51, "Og": 0.47,
+}
 const ANATOMY := {"bird": "bird", "jelly": "jelly", "beetle": "beetle", "serpent": "serpent",
 	"crystal": "crystal", "orb": "orb", "crawler": "stag", "blob": "slug"}
 const SHAPES := {
-	"voidbell": ["Og"], "phaseorb": ["Cn"], "fissionhorn": ["Cf"], "etchweaver": ["Ts"], "flashquake": ["Fr"], "tracewing": ["Tc"],
-	"fox": ["Li","Kr","Ir","Pd","Gr","Pu","Dm"], "hare": ["Rb","Ge"], "ram": ["K","Sm","Ta","Np"],
-	"stag": ["Sr","Dy","Nb"], "ferret": ["Cu","O","Nt"], "turtle": ["Ca","Hf","Pb","Hs"],
-	"pangolin": ["Fe","Zr","Fm","Mc"], "crab": ["B","Sc","Si","Ds"], "toad": ["Na","Cl","Br","Ba","Cs","U","I"],
-	"cap": ["Sb","Th","Pm","Bk","Md"], "ray": ["Ne","He"], "whale": ["Xe"], "moth": ["Mg","Po","Ga"],
+	"voidbell": ["Og"], "phaseorb": ["Cn"], "etchweaver": ["Ts"], "flashquake": ["Fr"], "tracewing": ["Tc"],
+	"fox": ["Ir","Pd"], "hare": ["Rb"], "ram": ["Sm","Ta","Np"],
+	"stag": ["Dy","Nb"], "ferret": ["O"], "turtle": ["Hf","Pb","Hs"],
+	"pangolin": ["Zr","Fm","Mc"], "crab": ["Sc","Ds"],
+	"cap": ["Pm","Bk","Md"], "ray": ["He"], "moth": ["Ga"],
 }
 const PALETTES = preload("res://data/field_pigments.json")
 
 const Level = preload("res://scripts/scavenge/level.gd")
 var level: Level
+var skin := ShaderMaterial.new()
 var rig: Node3D
+var rest_scale := 1.0
 var joints: Array[MeshInstance3D] = []
 var family: String
 var last_pos: Vector2
@@ -35,34 +83,47 @@ func _init(model: Dictionary, at: Vector2, ground: Level) -> void:
 		if id in SHAPES[shape]:
 			family = shape
 			break
+	family = SCULPTS.get(id, family)
 	var packed := load("res://assets/art/scavenge/field/wild-%s.glb" % family) as PackedScene
 	rig = packed.instantiate()
 	last_pos = at
 	var size := clampf(float(look.get("size", 1.0)), 0.78, 1.32)
 	if String(model["rarity"]) == "legendary":
 		size *= 1.16
-	rig.scale = Vector3.ONE * size * 1.19
+	rest_scale = size * 1.19
+	rig.scale = Vector3.ONE * rest_scale
 	add_child(rig)
-	var mat := ShaderMaterial.new()
-	mat.shader = SKIN
-	var colors: Array = PALETTES.data.get(id, [Game.type_color(model["class"]),Color("#ded0bd"),Color("#d5b277")])
-	mat.set_shader_parameter("hide", Color(colors[0]))
-	mat.set_shader_parameter("belly", Color(colors[1]))
-	mat.set_shader_parameter("crest", Color(colors[2]))
-	mat.set_shader_parameter("marking", ["stripes","spots","rings"].find(look.get("pattern","spots")))
-	mat.set_shader_parameter("coat",preload("res://assets/art/scavenge/field/guard-hair.jpg"))
-	mat.set_shader_parameter("fur",family in ["fox","hare","ferret","ram","stag","bird","moth","tracewing","fissionhorn"])
-	mat.set_shader_parameter("abyssal",family == "voidbell")
-	mat.set_shader_parameter("phase", float(id.hash() % 103) * 0.117)
+	if SCULPTS.has(id):
+		skin.shader = SCULPT_SKIN
+		skin.set_shader_parameter("flame_tail", id == "Li")
+		skin.set_shader_parameter("swimming_disc", id == "Ne")
+		skin.set_shader_parameter("pearl", id in ["H", "Ar", "He", "As", "Se", "Te", "La", "Tb", "Eu", "Lu", "Rn", "Er", "No", "Bh", "Cn", "Fl", "Og"])
+		skin.set_shader_parameter("fur", id in ["Li", "Cf", "Mg", "Ge", "K", "Sr", "Cu", "Nt", "Pu", "Gr", "Dm", "Kr", "Po", "Rb", "Nb", "Pd", "Dy", "Sm", "Ta", "Ir", "Np", "Bi", "Ds"])
+		skin.set_shader_parameter("amphibian", id in ["Na", "Cs", "Cl", "I", "U", "Br", "F", "In", "Pm", "Tl", "At", "Ts"])
+		skin.set_shader_parameter("surface_detail", preload("res://assets/art/scavenge/armor-wear-v1.png"))
+		skin.set_shader_parameter("hide_roughness", HIDE_ROUGHNESS.get(id, 0.80))
+		skin.set_shader_parameter("hide_metallic", 0.36 if id in ["Ti", "Fe", "Fu"] else 0.0)
+	else:
+		skin.shader = SKIN
+		var colors: Array = PALETTES.data.get(id, [Game.type_color(model["class"]),Color("#ded0bd"),Color("#d5b277")])
+		skin.set_shader_parameter("hide", Color(colors[0]))
+		skin.set_shader_parameter("belly", Color(colors[1]))
+		skin.set_shader_parameter("crest", Color(colors[2]))
+		skin.set_shader_parameter("marking", ["stripes","spots","rings"].find(look.get("pattern","spots")))
+		skin.set_shader_parameter("fur",family in ["fox","hare","ferret","ram","stag","bird","moth","tracewing"])
+		skin.set_shader_parameter("abyssal",family == "voidbell")
+		skin.set_shader_parameter("phase", float(id.hash() % 103) * 0.117)
+	skin.set_shader_parameter("coat",preload("res://assets/art/scavenge/field/guard-hair.jpg"))
 	for piece: MeshInstance3D in rig.find_children("*","MeshInstance3D",true,false):
-		piece.material_override = mat
+		piece.material_override = skin
 		if piece.name != &"Body":
 			joints.append(piece)
 	var shadow := preload("res://scripts/scavenge/terrain.gd").ground_light(Vector2.ZERO, size * 0.52, Color(0.04,0.03,0.05,0.76), false)
 	add_child(shadow)
 
 
-func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: float, greeting: float) -> void:
+func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: float, greeting: float, calmed: bool) -> void:
+	skin.set_shader_parameter("companion", calmed)
 	var delta := at - last_pos
 	last_pos = at
 	position = level.on_floor(at)
@@ -79,19 +140,59 @@ func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: floa
 			facing = rotate_toward(facing, angle, dt * (4.6 if moving else 1.9))
 	basis = level.floor_basis(at) * Basis(Vector3.UP,facing)
 	first = false
-	var flight := family in ["moth","bird","ray","whale","jelly","orb","voidbell","phaseorb","tracewing"]
+	var flight := family in ["moth","bird","ray","starwhale","jelly","orb","voidbell","phaseorb","tracewing","glimmermoth","lanternray","anvilwing",
+		"auricrow","witherwing","bogpuffer","dreamdrift","puffjack","floatfin","sunlens","lensling","verdantick","tracewing-tc","magnetmaw",
+		"fiberfin","brightfinder","anvilneedle","rhenowl","mirrorpool","mistbell","blueghost","thinstreak","meterling",
+		"afterbolt","pulsarling","railshear","twinrail","shieldchime","raystalk","phaseorb-cn","etchweaver-ts","voidbell-og"]
 	rig.position.y = (0.16 + sin(time*2.4)*0.048 if flight else 0.0) + gait*absf(sin(stride))*0.042 + sin(PI*greeting)*0.13
 	rig.rotation.x = startled * -0.085
+	if family in ["dreamdrift", "puffjack", "floatfin", "lensling", "verdantick", "mirrorpool", "mistbell", "blueghost", "pulsarling", "shieldchime", "heavygleam", "voidbell-og"]:
+		var pulse := sin(time * 2.4) * 0.039
+		rig.scale = Vector3(1.0 + pulse, 1.0 - pulse, 1.0 + pulse) * rest_scale
+	if family == "fusehare":
+		var spring := maxf(0.0, sin(stride)) * gait
+		rig.position.y += spring * 0.095
+		rig.rotation.x -= spring * 0.10
+	elif family in ["frostgill", "chrometail", "veiladder", "forkfin", "coilharp", "fiberfin", "catalyss", "etchfang", "thinstreak", "railshear", "etchweaver-ts"]:
+		rig.rotation.z = sin(time * 1.65 + stride * 0.45) * (0.024 + gait * 0.047)
 	for joint in joints:
 		var label := String(joint.name)
 		if label.begins_with("Leg"):
-			var odd := (label.ends_with("1") != label.contains("L"))
+			var odd := (label.right(1).to_int() % 2 == 1) != label.begins_with("LegL")
 			joint.rotation.x = sin(stride + (PI if odd else 0.0)) * gait * 0.48
 		elif label.begins_with("Wing"):
-			var beat := sin(time*(6.9 if family == "moth" else 3.7) + gait) * (0.22 + startled*0.19)
+			if family in ["mirrormantle", "threadseer"]:
+				var shiver := 0.035 * sin(time * 3.1) + startled * 0.10
+				joint.rotation.z = shiver * (-1.0 if label.ends_with("L") else 1.0)
+				continue
+			if family in ["longfeather", "blueplume", "forkcrest", "shieldpecker", "prismjay", "scanwing", "silverswift", "quickquill", "escortbane", "facetgale"]:
+				# Folded flight feathers open briefly on a hop or when startled.
+				var lift := 0.023 * sin(time * 2.2) + 0.14 * gait * absf(sin(stride)) + 0.32 * startled
+				joint.rotation.z = lift * (-1.0 if label.ends_with("L") else 1.0)
+				continue
+			var beat := sin(time*(6.9 if family in ["moth","glimmermoth","witherwing"] else 3.7) + gait) * (0.22 + startled*0.19)
 			joint.rotation.z = (beat + 0.08) * (-1.0 if label.ends_with("L") else 1.0)
 		elif label.begins_with("Tendril"):
 			joint.rotation.z = sin(time*2.9 + label.to_int()*0.88) * 0.15
+		elif label.begins_with("Ear"):
+			var listen := sin(time * 2.6 + (0.8 if label.ends_with("L") else 0.0))
+			joint.rotation.x = listen * 0.05 - startled * 0.18
+		elif label.begins_with("Claw"):
+			joint.rotation.x = sin(time * 2.1) * 0.05 - startled * 0.22
+		elif label.begins_with("Flipper"):
+			joint.rotation.z = sin(time * 1.85 + gait) * 0.17 * (-1.0 if label.ends_with("L") else 1.0)
+		elif label.begins_with("Mandible"):
+			var spread := sin(time * 2.7) * 0.055 + startled * 0.19
+			joint.rotation.y = spread * (-1.0 if label.ends_with("L") else 1.0)
+		elif label == "Neck":
+			joint.rotation.z = sin(time * 1.5 + gait) * 0.10
+			joint.rotation.y = sin(time * 1.15) * 0.09
+		elif label == "Cap":
+			joint.rotation.z = sin(time * 2.4 + gait) * (0.035 + gait * 0.06)
+		elif label == "Lure":
+			joint.rotation.z = sin(time * 2.2) * 0.09
+		elif label == "Tail" and family == "starwhale":
+			joint.rotation.x = sin(time * 1.85 + gait) * (0.16 + gait * 0.12)
 		elif label == "Tail":
 			joint.rotation.y = sin(time*3.2 + gait) * (0.17 + gait*0.13)
 		elif label == "Orbit":

@@ -7,6 +7,21 @@ HIDE, BELLY, CREST, SHADE, EYE, LIGHT, GLOW = range(7)
 
 
 def spine(m, sections, pigment=HIDE, **kw):
+    # Round organic contours between the sculpted cross sections. Keep the
+    # authored endpoints, pigment boundaries and deliberately faceted crystals.
+    if 3 <= len(sections) <= 10 and not kw.get("flat"):
+        rounded = []
+        for i, (a, b) in enumerate(zip(sections, sections[1:])):
+            prev = sections[max(0, i - 1)]
+            after = sections[min(len(sections) - 1, i + 2)]
+            midpoint = []
+            for j in range(5):
+                value = (a[j] + b[j]) / 2 + (a[j] + b[j] - prev[j] - after[j]) / 16
+                midpoint.append(max(min(a[j], b[j]), min(max(a[j], b[j]), value)))
+            rounded.extend((a, midpoint))
+        sections = rounded + [sections[-1]]
+        if "bands" in kw:
+            kw["bands"] = [shade for shade in kw["bands"] for _ in range(2)]
     m.sweep(sections, pigment, **kw)
 
 

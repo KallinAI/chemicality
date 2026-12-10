@@ -1288,9 +1288,24 @@ func _update_wild(dt: float) -> void:
 	var wpos: Vector2 = wild["pos"]
 	var d := wpos.distance_to(pos)
 	if wild["calmed"]:
-		# Follows a step behind.
-		if d > 1.4:
-			wild["pos"] = _slide(wpos, (pos - wpos).normalized() * minf(d - 1.2, float(cfg["player"]["speed"]) * 1.1 * dt), 0.25)
+		var ahead := forward()
+		var side := ahead.orthogonal()
+		if side.dot(wpos - pos) < 0.0:
+			side = -side
+		var goal := pos - ahead * 3.2 + side * 0.85
+		# Pass around the shoulder when the player turns to face the companion.
+		if ahead.dot(wpos - pos) > 0.0 and absf(side.dot(wpos - pos)) < 1.6:
+			goal = pos + side * 2.0
+		if not _clear_path(pos, goal, 0.25) or not _clear_path(wpos, goal, 0.25):
+			if _clear_path(wpos, pos, 0.25):
+				# Hold back in a tight doorway until there's room to follow.
+				goal = pos + pos.direction_to(wpos) * minf(d, 3.2)
+			else:
+				goal = _downhill(wpos, level.cell_at(pos))
+				if not _clear_path(wpos, goal, 0.25):
+					goal = level.center_of(level.cell_at(wpos))
+		var step := wpos.move_toward(goal, float(cfg["player"]["speed"]) * 1.1 * dt)
+		wild["pos"] = _slide(wpos, step - wpos, 0.25)
 		return
 	if not wild["seen"] and d < float(cfg["sight"]) and level.line_of_sight(pos, wpos) and forward().dot((wpos - pos).normalized()) > 0.5:
 		wild["seen"] = true
