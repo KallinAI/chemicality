@@ -111,35 +111,68 @@ func populate(scene: Node3D, level: Level, tid: String, seed: int, prep: FieldPr
 
 func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 	var slot := maxi(0, Visuals.ORDER.find(tid))
+	var geology: int = GEOLOGY[slot]
 	ground.begin(Mesh.PRIMITIVE_TRIANGLES)
+	prep.progress.emit("Surveying the canyon floor…")
+	# Read each cell and rim once: floor shade, caps and faces all ask about the same rock.
+	var cliffs := CliffFace.new(level)
+	for y in range(-1, cliffs.last_row() + 1):
+		if not await prep.checkpoint():
+			return
+		cliffs.survey_row(y)
+	var solid := cliffs.solid
+	var reliefs := cliffs.reliefs
+	var crests := cliffs.crests
+	var span := cliffs.row_length
 	# Four neighbouring cells share each floor vertex and its baked cliff shade.
 	var stride := level.size + 1
 	var floor_vertices := PackedVector3Array()
 	var floor_shades := PackedColorArray()
-	prep.progress.emit("Surveying the canyon floor…")
 	for y in stride:
 		if not await prep.checkpoint():
 			return
+		var at := cliffs.origin + y * span
 		for x in stride:
-			var corner := Vector2i(x, y)
-			floor_vertices.append(level.on_floor(Vector2(corner) * level.cell_size))
-			floor_shades.append(_floor_color(level, corner))
+			floor_vertices.append(level.on_floor(Vector2(x, y) * level.cell_size))
+			var openings := 4 - solid[at] - solid[at - 1] - solid[at - span] - solid[at - span - 1]
+			var occlusion := 0.0
+			# Bake broad cliff shade into the floor so it continues beyond the near shadow map.
+			for step in range(1,5):
+				var cast := at + step * span - roundi(step * 0.74)
+				if solid[cast] == 1:
+					occlusion = maxf(occlusion, clampf((reliefs[cast] - step * 0.85) * 0.16,0.0,0.46))
+			var value := (0.69 + openings * 0.074) * (1.0 - occlusion)
+			floor_shades.append(Color(value,value,value))
+			at += 1
+	var quad := PackedVector3Array()
+	quad.resize(4)
+	var quad_shades := PackedColorArray()
+	quad_shades.resize(4)
+	# The floor carries no texture coordinates.
+	var no_uvs := PackedVector2Array()
+	var cap := PackedVector3Array()
+	cap.resize(4)
+	var cap_shade := Color.WHITE.darkened(1.0 - 0.96)
 	for y in level.size:
 		prep.progress.emit("Mapping canyon walls  %d / %d" % [y + 1, level.size])
 		for x in level.size:
 			if not await prep.checkpoint():
 				return
-			var cell := Vector2i(x, y)
-			var corners := [cell, cell + Vector2i.RIGHT, cell + Vector2i.ONE, cell + Vector2i.DOWN]
-			var floor_points: Array[Vector3] = []
-			var floor_colors: Array[Color] = []
-			for vertex: Vector2i in corners:
-				var index := vertex.y * stride + vertex.x
-				floor_points.append(floor_vertices[index])
-				floor_colors.append(floor_shades[index])
-			_quad(ground, floor_points, [], floor_colors)
-			if level.is_open(cell):
+			var corner := y * stride + x
+			quad[0] = floor_vertices[corner]
+			quad[1] = floor_vertices[corner + 1]
+			quad[2] = floor_vertices[corner + stride + 1]
+			quad[3] = floor_vertices[corner + stride]
+			quad_shades[0] = floor_shades[corner]
+			quad_shades[1] = floor_shades[corner + 1]
+			quad_shades[2] = floor_shades[corner + stride + 1]
+			quad_shades[3] = floor_shades[corner + stride]
+			ground.set_normal(_facing(quad[0], quad[1], quad[2]))
+			ground.add_triangle_fan(quad, no_uvs, quad_shades)
+			var at := cliffs.origin + y * span + x
+			if solid[at] == 0:
 				continue
+			var cell := Vector2i(x, y)
 			var sector := cell / SECTOR_CELLS
 			if not wall_sectors.has(sector):
 				var surface := SurfaceTool.new()
@@ -148,25 +181,41 @@ func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 				surface.set_normal(Vector3.UP)
 				wall_sectors[sector] = surface
 			var walls := wall_sectors[sector]
-			var cap: Array[Vector3] = []
+			if solid[at - span] + solid[at + 1] + solid[at + span] + solid[at - 1] == 4:
+				# Rock on every side: one flat plateau, and none of its corners can be forked.
+				cap[0] = crests[at]
+				cap[1] = crests[at + 1]
+				cap[2] = crests[at + span + 1]
+				cap[3] = crests[at + span]
+				walls.set_uv(Vector2.ZERO)
+				walls.set_color(cap_shade)
+				walls.set_normal(_facing(cap[0], cap[1], cap[2]))
+				walls.add_triangle_fan(cap)
+				continue
+			var corners: Array[Vector2i] = [cell, cell + Vector2i.RIGHT, cell + Vector2i.ONE, cell + Vector2i.DOWN]
 			var center := Vector3.ZERO
-			for vertex: Vector2i in corners:
-				var top := CliffFace.crest(level, vertex, cell)
-				cap.append(top)
+			for side in 4:
+				var top := cliffs.crest(corners[side], cell)
+				cap[side] = top
 				center += top * 0.25
 			var boundary := PackedVector3Array()
 			for side in 4:
 				if level.is_open(cell + CAP_SIDES[side]):
-					var rim := CliffFace.build(walls,level,corners[(side+1)%4],corners[side],cell,GEOLOGY[slot])
+					var rim := cliffs.build(walls,corners[(side+1)%4],corners[side],cell,geology)
 					for j in range(rim.size()-1, 0, -1):
 						boundary.append(rim[j])
 				else:
 					boundary.append(cap[side])
-			if boundary.size() == 4:
-				_rock_face(walls,cap,0.96)
-			else:
-				for j in boundary.size():
-					_rock_face(walls,[center,boundary[j],boundary[(j+1)%boundary.size()]],0.96)
+			# The plateau fans out from its middle to the broken skyline of each face.
+			walls.set_uv(Vector2.ZERO)
+			walls.set_color(cap_shade)
+			for j in boundary.size():
+				var near := boundary[j]
+				var far := boundary[(j+1)%boundary.size()]
+				walls.set_normal(_facing(center, near, far))
+				walls.add_vertex(center)
+				walls.add_vertex(near)
+				walls.add_vertex(far)
 
 
 func _commit_canyon_mesh(slot: int, accent: Color, wreck_at: Vector2, exit_at: Vector2, prep: FieldPreparation) -> MeshInstance3D:
@@ -196,26 +245,10 @@ func _commit_canyon_mesh(slot: int, accent: Color, wreck_at: Vector2, exit_at: V
 	return node
 
 
-static func _floor_color(level: Level, at: Vector2i) -> Color:
-	var openings := 0
-	for off in [Vector2i.ZERO, Vector2i.LEFT, Vector2i.UP, -Vector2i.ONE]:
-		openings += int(level.is_open(at + off))
-	var occlusion := 0.0
-	# Bake broad cliff shade into the floor so it continues beyond the near shadow map.
-	for step in range(1,5):
-		var c := at + Vector2i(-roundi(step * 0.74), step)
-		if not level.is_open(c):
-			occlusion = maxf(occlusion, clampf((level.rim_height(c) - level.floor_height(level.center_of(c)) - step * 0.85) * 0.16,0.0,0.46))
-	var value := (0.69 + openings * 0.074) * (1.0 - occlusion)
-	return Color(value,value,value)
-
-
-static func _rock_face(st: SurfaceTool, points: Array[Vector3], value: float) -> void:
-	st.set_uv(Vector2.ZERO)
-	var colors: Array[Color] = []
-	colors.resize(points.size())
-	colors.fill(Color.WHITE.darkened(1.0 - value))
-	_quad(st, points, [], colors)
+## Flat normal of a surveyed triangle or of the first three corners of a quad.
+static func _facing(a: Vector3, b: Vector3, c: Vector3) -> Vector3:
+	var normal := (c-a).cross(b-a).normalized()
+	return Vector3.UP if normal.is_zero_approx() else normal
 
 
 static func _canyon_material(slot: int, accent: Color, wreck_at: Vector2, exit_at: Vector2, floor_surface := false) -> ShaderMaterial:
@@ -234,19 +267,6 @@ static func _canyon_material(slot: int, accent: Color, wreck_at: Vector2, exit_a
 	mat.set_shader_parameter("wreck_at", Vector3(wreck_at.x, 0.55, wreck_at.y))
 	mat.set_shader_parameter("beacon_at", Vector3(exit_at.x, 1.1, exit_at.y))
 	return mat
-
-
-static func _quad(st: SurfaceTool, points: Array[Vector3], uvs: Array[Vector2], colors: Array[Color]) -> void:
-	var indices := [0, 1, 2] if points.size() == 3 else [0, 1, 2, 0, 2, 3]
-	var normal := (points[2]-points[0]).cross(points[1]-points[0]).normalized()
-	if normal.is_zero_approx():
-		normal = Vector3.UP
-	for i in indices:
-		st.set_normal(normal)
-		st.set_color(colors[i])
-		if not uvs.is_empty():
-			st.set_uv(uvs[i])
-		st.add_vertex(points[i])
 
 
 ## Weathering exposes different bedrock at each ridge. Keep the overhanging
