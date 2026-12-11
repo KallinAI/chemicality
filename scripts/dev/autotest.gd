@@ -86,6 +86,8 @@ func _suite_unit() -> void:
 	_check_upgrades()
 	_check_draft_timing()
 	_check_unlocks_and_discoveries()
+	_check_free_roam_saves()
+	_check_stage_end_banked()
 	_check_starters()
 	_check_replay()
 	_check_save_location()
@@ -899,6 +901,58 @@ func _check_unlocks_and_discoveries() -> void:
 	for lv in range(1, 75):
 		to75 += Game.xp_to_next(lv)
 	_check(to75 < 40000.0, "Lv 75 (the last form) takes %d XP, reachable in a campaign" % roundi(to75))
+
+
+## A save from before the one-region-at-a-time route can hold stages cleared in regions that never
+## joined the route. Once its active region is secured, the command center must still point forward.
+func _check_free_roam_saves() -> void:
+	Game.new_game(["A", "B", "C"])
+	for r in Game.regions:
+		Game.save["cleared"][_first_stage(String(r["id"]))["id"]] = true
+	for id in ["n1b", "n2", "n2b", "n3"]:
+		Game.save["cleared"][id] = true
+	Game.save["cores"][String(Game.region("n")["type"])] = true
+	for key in ["route", "field_missions", "field_story_version"]:
+		Game.save.erase(key)
+	Game._normalize()
+	_win("n3b")
+	Game.bank_scavenge({"state": "extracted", "field_mission": "n3b"}, "n")
+	var next := Game.recommended_stage()
+	_check(Game.current_region() == "" and Game.regions_completed() == 1 and not Game.save["cleared"].has(next.get("id")) and Game.stage_unlocked(next),
+		"with an old save's region secured, the suggested direction is a stage still to clear (%s)" % str(next.get("id")))
+	# Following the command center from there reaches the ending.
+	var steps := 0
+	while not Game.save["cleared"].has("beacon") and steps < 80:
+		steps += 1
+		next = Game.recommended_stage()
+		if Game.field_mission_available(next):
+			Game.bank_scavenge({"state": "extracted", "field_mission": next["id"], "survivor": true}, String(next["region"]))
+		elif next.is_empty() or Game.save["cleared"].has(next["id"]):
+			break
+		else:
+			_win(String(next["id"]))
+	_check(Game.save["cleared"].has("beacon") and Game.regions_completed() == 8,
+		"an old save with every direction started finishes the campaign by following the command center (%d/8 regions after %d steps)" % [Game.regions_completed(), steps])
+
+
+## The stage screen banks a battle as it ends: a tab closed while the end banner shows must not lose
+## the clear, or the cells a lost stage hands back.
+func _check_stage_end_banked() -> void:
+	# Not nw1: the replay checks log that stage, and run logs are shared between test processes.
+	var stage := _first_stage("se")
+	for victory: bool in [false, true]:
+		# A fresh stake each time, so the check holds whatever a stage costs.
+		Game.new_game(["A", "B", "C"])
+		var paid := Game.pay_stage(stage)
+		var spent := Game.cells()
+		var screen = load("res://scripts/screens/stage_screen.gd").new()
+		screen.main = get_parent()
+		screen.params = {"stage": stage}
+		add_child(screen)
+		screen.battle.finish(victory)
+		var banked: bool = paid and not Game.save.has("paid") and (Game.save["cleared"].has(stage["id"]) if victory else Game.cells() > spent)
+		screen.free()
+		_check(banked, "a %s stage is saved as it ends, before the results screen" % ("won" if victory else "lost"))
 
 
 func _check_replay() -> void:
