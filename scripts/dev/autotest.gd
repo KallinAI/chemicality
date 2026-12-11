@@ -933,6 +933,14 @@ func _check_free_roam_saves() -> void:
 			_win(String(next["id"]))
 	_check(Game.save["cleared"].has("beacon") and Game.regions_completed() == 8,
 		"an old save with every direction started finishes the campaign by following the command center (%d/8 regions after %d steps)" % [Game.regions_completed(), steps])
+	# An edited or cut-off save can keep the chapter version and lose the chapter record.
+	Game.new_game(["A", "B", "C"])
+	Game.save.erase("field_missions")
+	Game._normalize()
+	for id in ["nw1", "nw1b", "nw2"]:
+		_win(id)
+	Game.bank_scavenge({"state": "extracted", "field_mission": "nw2", "survivor": true}, "nw")
+	_check(Game.save.get("field_missions", {}).has("nw2"), "a save missing its chapter record can still bank a finished chapter")
 
 
 ## The stage screen banks a battle as it ends: a tab closed while the end banner shows must not lose
