@@ -19,7 +19,9 @@ generation prompts.
 
 Eight painted biomes, illustrated enemies, a reactor and crashed survey ship, cinematic title
 scenery, and a shaded planetary survey map surround the companions. All artwork ships in
-`assets/art/`; there are no runtime downloads. [Creature artwork and prompts](assets/art/CREATURES.md)
+`assets/art/`; the native game downloads nothing as it runs. The browser build fetches a
+field creature's model when a Scavenge run needs it ([web deployment](docs/WEB_DEPLOYMENT.md)).
+[Creature artwork and prompts](assets/art/CREATURES.md)
 and [environment artwork](assets/art/README.md) document the built-in generation workflow.
 
 ## Play
@@ -160,6 +162,7 @@ python3 tools/test.py campaign         # the bot plays the campaign region by re
 python3 tools/test.py ui               # headless click-through playtest
 godot --headless --fixed-fps 60 --script tools/playtest/scavenge_chapters.gd  # play and time all 16 FPS missions
 godot --headless --fixed-fps 60 --script tools/playtest/scavenge_bench.gd  # CPU cost of deploying and of a frame in all 16, with state fingerprints
+godot --headless --fixed-fps 60 --script tools/playtest/wild_packs.gd  # a field with a wild creature and a changed companion (docs/WEB_DEPLOYMENT.md runs it on the browser build's packs)
 godot --resolution 1280x720 -- --scavenge-performance  # GPU frame pacing and deployment times for all 16
 godot --path . -- --presentation-test=/tmp/towers_presentation  # all 358 forms and 121 attacks
 ```

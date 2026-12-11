@@ -12,3 +12,7 @@
 /towers/chunks/*
   Content-Type: application/octet-stream
   Cache-Control: public, max-age=31536000, immutable
+
+/chemicality/packs/*
+  Content-Type: application/octet-stream
+  Cache-Control: public, max-age=31536000, immutable

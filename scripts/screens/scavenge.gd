@@ -21,6 +21,7 @@ const WEAPON_PRESS = preload("res://assets/art/scavenge/field/weapon-press.glb")
 const RESCUE_COLOR := Color("#a8f6d1")
 const Armory = preload("res://scripts/scavenge/field_armory.gd")
 const FieldPreparation = preload("res://scripts/scavenge/field_preparation.gd")
+const WildPacks = preload("res://scripts/scavenge/wild_packs.gd")
 const RoundsView = preload("res://scripts/scavenge/rounds_view.gd")
 const WeaponArt = preload("res://scripts/scavenge/weapon_art.gd")
 const SCREEN_SIZE := Vector2(640, 360)
@@ -143,6 +144,9 @@ var companion_pulse: MeshInstance3D
 var companion_status: Label
 var companion_shot_at := -10.0
 var companion_report_until := -1.0
+var wild_packs: WildPacks
+## Counts armory choices, so a model that arrives late cannot replace a newer choice.
+var companion_choice := 0
 const FieldworkView = preload("res://scripts/scavenge/fieldwork_view.gd")
 var station_view: FieldworkView
 var ridge: RidgeView
@@ -196,6 +200,14 @@ func _ready() -> void:
 	armory.wheel.settled.connect(func(): preparation.prioritize_animation = false, CONNECT_ONE_SHOT)
 	add_child(preparation)
 	preparation.progress.connect(armory.field_status.set_text)
+	wild_packs = WildPacks.new()
+	add_child(wild_packs)
+	# The browser build fetches these two models. Asked for now, they arrive while the canyon is surveyed.
+	if not sim.wild.is_empty():
+		wild_packs.fetch(WildView.family_of(Game.model(String(sim.wild["model"]))))
+	var partner: Dictionary = Game.machine_by_id(armory.companions.get_selected_id())
+	if not partner.is_empty():
+		wild_packs.fetch(WildView.family_of(Game.model(partner["model"])))
 	_prepare_field(tid, armory)
 
 
@@ -227,7 +239,9 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 	_beacon()
 	_weapon_relays()
 	if not sim.wild.is_empty():
-		_wild_node()
+		await _wild_node()
+		if preparation.cancelled:
+			return
 	# The field builder can work on the next terrain slice between shader draws.
 	if OS.has_feature("web"):
 		_warm_web_combat()
@@ -277,6 +291,10 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 			world.add_child(view)
 	_prepare_companion(armory)
 	armory.companions.item_selected.connect(func(_index: int): _prepare_companion(armory))
+	# The browser build may still be fetching the companion's model.
+	while not armory.companion_ready:
+		if not await preparation.next_frame():
+			return
 	_build_hud()
 	hud.hide()
 	if preparing_optics:
@@ -605,8 +623,18 @@ func _refresh_relays() -> void:
 		mat.set_shader_parameter("tint", UI.WARN if lit else Color(UI.DIM, 0.35))
 
 
+## The browser build fetches the creature's model first. If it cannot be had, the run goes on
+## without a wild creature.
 func _wild_node() -> void:
 	var model := Game.model(String(sim.wild["model"]))
+	var family := WildView.family_of(model)
+	wild_packs.fetch(family)
+	while wild_packs.fetching(family):
+		if not await preparation.next_frame():
+			return
+	if not WildPacks.has(family):
+		sim.wild = {}
+		return
 	var at: Vector2 = sim.wild["pos"]
 	wild_actor = WildView.new(model, at, sim.level)
 	world.add_child(wild_actor)
@@ -1993,26 +2021,42 @@ func _look_control(box: Control, y: float, x := 172.0, width := 296.0) -> void:
 
 
 ## Load the chosen model while the field is being prepared, before the first combat frame.
+## The browser build fetches it first: SET OUT waits meanwhile, and a companion whose model
+## cannot be had stays behind.
 func _prepare_companion(armory: Armory) -> void:
 	if companion_actor != null:
 		companion_actor.queue_free()
 		companion_actor = null
 	sim.companion = Game.machine_by_id(armory.companions.get_selected_id())
+	companion_choice += 1
 	if not sim.companion.is_empty():
-		var flank := sim.companion_flank()
-		sim.companion_at = flank if flank.is_finite() else sim.start_pos()
-		companion_actor = WildView.new(Game.model(sim.companion["model"]), sim.companion_at, sim.level)
-		companion_actor.skin.set_shader_parameter("equipped_partner", true)
-		world.add_child(companion_actor)
-		# A portrait measures its artwork the first time it is drawn. Draw the partner's once
-		# in a viewport that is never shown, so the first frame of the expedition does not wait.
-		var rehearsal := SubViewport.new()
-		rehearsal.size = Vector2i(26, 26)
-		rehearsal.render_target_update_mode = SubViewport.UPDATE_DISABLED
-		var portrait := UI.portrait(sim.companion["model"], 26, int(sim.companion["level"]))
-		portrait.draw.connect(rehearsal.queue_free, CONNECT_ONE_SHOT)
-		rehearsal.add_child(portrait)
-		add_child(rehearsal)
+		var choice := companion_choice
+		var family := WildView.family_of(Game.model(sim.companion["model"]))
+		wild_packs.fetch(family)
+		if wild_packs.fetching(family):
+			armory.set_companion_ready(false)
+			while wild_packs.fetching(family):
+				await wild_packs.settled
+			if choice != companion_choice:
+				return
+		if WildPacks.has(family):
+			var flank := sim.companion_flank()
+			sim.companion_at = flank if flank.is_finite() else sim.start_pos()
+			companion_actor = WildView.new(Game.model(sim.companion["model"]), sim.companion_at, sim.level)
+			companion_actor.skin.set_shader_parameter("equipped_partner", true)
+			world.add_child(companion_actor)
+			# A portrait measures its artwork the first time it is drawn. Draw the partner's once
+			# in a viewport that is never shown, so the first frame of the expedition does not wait.
+			var rehearsal := SubViewport.new()
+			rehearsal.size = Vector2i(26, 26)
+			rehearsal.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			var portrait := UI.portrait(sim.companion["model"], 26, int(sim.companion["level"]))
+			portrait.draw.connect(rehearsal.queue_free, CONNECT_ONE_SHOT)
+			rehearsal.add_child(portrait)
+			add_child(rehearsal)
+		else:
+			sim.companion = {}
+	armory.set_companion_ready(true)
 
 
 func _begin() -> void:
