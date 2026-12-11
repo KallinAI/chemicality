@@ -1632,6 +1632,7 @@ func _check_scavenge() -> void:
 	_check(relays_ok, "both relays are reachable on all 42 maps, with time to cross their actual walking route")
 	_check_weapon_relays(cfg)
 	_check_ridge_rescue(cfg)
+	_check_scavenge_placement(cfg)
 
 	# Consecutive array indices across a row boundary are not adjacent cells.
 	var edges := ScavengeSim.Level.new()
@@ -1914,6 +1915,161 @@ func _check_ridge_rescue(cfg: Dictionary) -> void:
 	_check(Game.save.get("survivor_home", false) and not Game.ridge_waiting("nw") and Game.save.get("camp_seen") == 2 \
 		and Game.pending_find().get("model") == "Ti", "the shelter survives reloading and a creature can come home on the same trip")
 	Game.save = before
+
+
+## Everything put on a field can be reached and used. The beacon post, the lander, the pod and the
+## walls are solid: nothing may lie inside them or out of reach of every spot the survivor can stand on.
+func _check_scavenge_placement(cfg: Dictionary) -> void:
+	# Chapter 5 on seed 2077 rolled a medical case onto the beacon's own cell. The post stops the
+	# survivor 1.05 m from its center and a case is picked up within 0.9 m, so nobody could take it.
+	var cold := ScavengeSim.new(cfg, 2077, "alkaline", 2, "", false, cfg["campaign_missions"][4])
+	var beacon := cold.exit_pos()
+	var radius := float(cfg["player"]["radius"])
+	var kit: Dictionary = {}
+	for p: Dictionary in cold.pickups:
+		if p["kind"] == "medkit" and (kit.is_empty() or beacon.distance_to(p["pos"]) < beacon.distance_to(kit["pos"])):
+			kit = p
+	# Walk at it from the neighboring cell that lies farthest from the post.
+	var from := Vector2.INF
+	for side: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+		var at: Vector2 = kit["pos"] + side * cold.level.cell_size
+		if cold._blocked(at, radius) or at.distance_to(beacon) < ScavengeSim.BEACON_RADIUS + radius:
+			continue
+		if not from.is_finite() or at.distance_to(beacon) > from.distance_to(beacon):
+			from = at
+	cold.enemies.clear()
+	cold.hp = 1.0
+	cold.pos = from
+	cold.yaw = from.angle_to_point(kit["pos"])
+	for tick in 90:
+		if not cold.pickups.has(kit):
+			break
+		cold.step(1.0 / 60.0, Vector2(0, 1))
+	_check(cold.hp > 1.0 and not cold.pickups.has(kit), "walking to the medical case nearest the beacon on chapter 5's seed 2077 picks it up")
+
+	# The same holds for every chapter on the playthrough's seeds along both routes and on a seed
+	# that used to roll a pickup under the beacon, and for ordinary runs in every region.
+	var route := ["transition", "alkali", "alkaline", "metalloid", "carbon", "halogen", "radioactive", "noble"]
+	var rolled := [32, 55, 70, 141, 144, 166, 193, 214, 225, 270, 323, 342, 382, 7366, 7508, 7629]
+	var fields := []
+	for chapter in range(1, 17):
+		var story: Dictionary = cfg["campaign_missions"][chapter - 1]
+		# Two chapters to a region, and each region further along the route is a tier tougher.
+		var tier := (chapter - 1) / 2
+		var runs := [[2012 + chapter * 13, route[tier]], [2055 + chapter * 13, route[tier]],
+			[7301 + chapter * 13, route[7 - tier]], [7344 + chapter * 13, route[7 - tier]],
+			[rolled[chapter - 1], TYPE_CYCLE[chapter % 8]]]
+		for n in runs.size():
+			fields.append(["chapter %d, seed %d, %s" % [chapter, runs[n][0], runs[n][1]],
+				ScavengeSim.new(cfg, runs[n][0], runs[n][1], tier, "Li" if n % 2 == 1 else "", story["goal"] == "surveyor", story)])
+	var plain := [34, 60, 69, 86, 96, 116, 134, 157]
+	for i in TYPE_CYCLE.size():
+		# Alone, with a wild creature, and with the pod waiting on the ridge.
+		fields.append(["ordinary run, seed %d, %s" % [plain[i], TYPE_CYCLE[i]],
+			ScavengeSim.new(cfg, plain[i], TYPE_CYCLE[i], [0, 3, 7][i % 3], "Li" if i % 2 == 1 else "", i % 4 >= 2)])
+		if i % 2 == 0:
+			# With the rescue still to discover, which lays out the campaign's larger field.
+			fields.append(["rescue to discover, seed %d, %s" % [rolled[i], TYPE_CYCLE[i]],
+				ScavengeSim.new(cfg, rolled[i], TYPE_CYCLE[i], 0, "Li" if i % 4 == 0 else "", true, cfg["campaign_missions"][0], true)])
+	var faults := PackedStringArray()
+	for field: Array in fields:
+		for fault: String in _placement_faults(field[1]):
+			faults.append("%s: %s" % [field[0], fault])
+	for fault: String in faults:
+		print("    " + fault)
+	_check(faults.is_empty(), "everything placed on %d campaign and ordinary fields can be reached and used" % fields.size())
+
+
+## What the survivor could not reach or use on this field, one line per fault.
+func _placement_faults(run: ScavengeSim) -> PackedStringArray:
+	var faults := PackedStringArray()
+	var lv := run.level
+	var walk: PackedInt32Array = lv.distances(lv.start)
+	var beacon := run.exit_pos()
+	# [what, where, reach, use]: within `reach` of it the survivor needs a spot to stand on. A reach
+	# of 0 is equipment that only has to be clear of everything solid.
+	var things := []
+	for p: Dictionary in run.pickups:
+		things.append([p["kind"], p["pos"], 0.9, ""])
+	for pad: Vector2 in run.relays:
+		things.append(["relay pad", pad, float(run.cfg["relays"]["radius"]), ""])
+	if run.relays.size() != 2:
+		faults.append("%d relay pads" % run.relays.size())
+	if not run.wild.is_empty():
+		things.append(["wild creature", run.wild["pos"], float(run.cfg["discovery"]["calm_radius"]), ""])
+	if run.radio_at.is_finite():
+		things.append(["field radio", run.radio_at, 0.6, ""])
+	var stations = run.fieldwork
+	if stations == null and not run.optional_rescue.is_empty():
+		# A rescue found on an ordinary run lays out its route once the surveyor joins.
+		stations = ScavengeSim.Fieldwork.new(lv, run.optional_rescue["fieldwork"])
+	if stations != null:
+		for i in stations.steps.size():
+			var step: Dictionary = stations.steps[i]
+			var action := String(step["action"])
+			var site: Vector2 = stations.sites[i]
+			var name := String(step["site"])
+			if site == beacon or stations.sites.find(site) != i:
+				faults.append("%s shares its spot with the beacon or an earlier station" % name)
+			if action == "isolate":
+				# Its three fuses are shot out from a distance; anywhere within 6 m will do.
+				things.append([name, site, 0.0, ""])
+				for point: Vector2 in stations.readers[i]:
+					things.append([name + " fuse", point, 6.0, "shot"])
+			else:
+				# Worked from near the site's center, in sight of it.
+				things.append([name, site, 6.0 if action == "transmit" else (4.0 if action == "align" else 2.2), "sight"])
+			if action == "decode":
+				for point: Vector2 in stations.readers[i]:
+					things.append([name + " strip", point, 0.0, ""])
+			if step.get("timed_link", false) and i > 0:
+				# The link holds within 3 m of the station and restarts within 2.4 m of the one before.
+				things.append([name + " link", site, 3.0, ""])
+				things.append([name + " link restart", stations.sites[i - 1], 2.4, ""])
+	for thing: Array in things:
+		var at: Vector2 = thing[1]
+		if run._blocked(at, 0.0) or at.distance_to(beacon) < ScavengeSim.BEACON_RADIUS:
+			faults.append("%s at %s is inside something solid" % [thing[0], at])
+		elif thing[2] > 0.0 and not _placement_spot(run, walk, at, thing[2], thing[3]):
+			faults.append("%s at %s has no standing spot within %.1f m" % [thing[0], at, thing[2]])
+	# The post and the pod are solid themselves and are used from beside them: the uplink starts
+	# within extract_radius, and the surveyor joins from 3 m of the pod, in sight of its roof.
+	if not _placement_spot(run, walk, beacon, float(run.cfg["extract_radius"])):
+		faults.append("beacon at %s has no standing spot beside it" % [beacon])
+	if lv.ridge_pod.is_finite() and not _placement_spot(run, walk, run.surveyor_at, 2.7, "sight"):
+		faults.append("pod at %s has no standing spot in sight of its roof" % [lv.ridge_pod])
+	return faults
+
+
+## Whether the survivor has a spot to stand on within `reach` of `at`: clear of walls, the lander,
+## the pod and the beacon post, and a straight walk from the center of a cell the crash site connects
+## to. With "sight" the spot also sees `at`; with "shot" it has a clear shot at a fuse hung there.
+func _placement_spot(run: ScavengeSim, walk: PackedInt32Array, at: Vector2, reach: float, use := "") -> bool:
+	var lv := run.level
+	var radius := float(run.cfg["player"]["radius"])
+	var beacon := run.exit_pos()
+	# Nearest first: rings of a half-meter lattice around the thing itself.
+	for ring in floori(reach / 0.5) + 1:
+		for dy in range(-ring, ring + 1):
+			for dx in range(-ring, ring + 1, 1 if absi(dy) == ring else maxi(1, 2 * ring)):
+				var spot := at + Vector2(dx, dy) * 0.5
+				if spot.distance_to(at) > reach - 0.02 or run._blocked(spot, radius) or spot.distance_to(beacon) < ScavengeSim.BEACON_RADIUS + radius:
+					continue
+				# The exit cell's own center is the post, so spots in its corners have no center to walk from.
+				var cell := lv.cell_at(spot)
+				if cell == lv.exit or walk[lv._index(cell)] < 0 or not run._clear_path(lv.center_of(cell), spot, radius):
+					continue
+				if use == "sight" and not lv.line_of_sight(spot, at):
+					continue
+				if use == "shot":
+					# A fuse hangs 1.45 m up and a round has to pass within 0.34 m of it (Fieldwork.hit_fuse).
+					var eye := lv.on_floor(spot, ScavengeSim.EYE_HEIGHT)
+					var aim := lv.on_floor(at, 1.45) - eye
+					var along := aim.length()
+					if absf(asin(aim.y / along)) > ScavengeSim.MAX_PITCH or float(run._static_stop(eye, aim / along)["distance"]) + 0.34 < along:
+						continue
+				return true
+	return false
 
 
 ## The fight itself: the pistol heats and overheats, dead-center hits strike weak spots, heavy
