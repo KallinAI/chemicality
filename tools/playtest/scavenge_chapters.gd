@@ -3,6 +3,7 @@ extends SceneTree
 ## Optional user arguments after -- are chapter numbers. Only defense victories are
 ## fixtures in a full run. Use --alternate to reverse the region order and change seeds.
 ## The driver deploys from the armory, clears the field sites and extracts through the FPS screen.
+## A run that does not extract also reports where it ended, and every failure says why it counts.
 const Regions := ["nw","n","ne","e","se","s","sw","w"]
 const Step := 1.0 / 30.0
 var failures := 0
@@ -56,6 +57,7 @@ func campaign() -> void:
 				if passed:
 					break
 			if not passed:
+				print("FAILED: chapter %d was not finished in 5 attempts" % chapter)
 				main.queue_free()
 				await process_frame
 				quit(1)
@@ -99,12 +101,28 @@ func play(id: String, rid: String, chapter: int, seed_value: int) -> bool:
 		if tick % 30 == 0:
 			await process_frame
 	print("Chapter %02d  %-23s seed %d  %-10s  %.1fs  sites %d/%d  kills %d  HP %d" % [chapter,game.field_mission(id).name,seed_value,sim.state,sim.time,sim.fieldwork.index if sim.fieldwork else 0,game.field_mission(id).fieldwork.size(),sim.kills,sim.hp])
+	if sim.state != "extracted":
+		# Enough to tell a stall from a lost fight: where, what the screen asked for, what was close.
+		var near := 0
+		var nearest := ""
+		var gap := 15.0
+		for e: Dictionary in sim.enemies:
+			var d: float = sim.pos.distance_to(e.pos)
+			if e.awake and d < 15.0:
+				near += 1
+				if d < gap:
+					gap = d
+					nearest = ", nearest %s %.1f m" % [e.kind, d]
+		print("    ended at %.1v, driver heading for %.1v (%.1f m away); objective \"%s\"; %d hostiles awake within 15 m%s" % [
+			sim.pos, driver.destination, sim.pos.distance_to(driver.destination), field.objective.text, near, nearest])
 	if sim.state == "playing":
 		failures += 1
+		print("    FAILED: still on the field after 490 s")
 	if sim.state != "extracted":
 		return false
 	if sim.time < 180 or sim.time > 480 or not game.save.field_missions.has(id):
 		failures += 1
+		print("    FAILED: %s" % ("the mission was not banked" if not game.save.field_missions.has(id) else "a chapter is meant to take 180 to 480 s"))
 	return true
 
 func steer(field, driver) -> void:
