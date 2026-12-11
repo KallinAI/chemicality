@@ -1520,7 +1520,30 @@ func _check_scavenge() -> void:
 	_check(foe["hp"] == health, "a companion cannot shoot through cover")
 	escort.static_impact = Callable()
 	escort._update_companion(1.2)
-	_check(foe["hp"] < health and escort.events.any(func(ev): return ev["type"] == "companion_shot"), "the companion shoots nearby awake hostiles")
+	_check(foe["hp"] < health and escort.events.any(func(ev):
+		return ev["type"] == "companion_shot" and ev["kind"] == "crawler" and not ev["downed"] and not ev["shielded"]),
+		"the companion reports the enemy it hit")
+	escort.events.clear()
+	foe["shield"] = 12.0
+	escort._update_companion(1.2)
+	_check(escort.events.any(func(ev): return ev["type"] == "companion_shot" and ev["shielded"]), "partner feedback identifies shield hits")
+	escort.events.clear()
+	foe["shield"] = 0.0
+	foe["hp"] = 1.0
+	escort._update_companion(1.2)
+	_check(escort.events.any(func(ev): return ev["type"] == "companion_shot" and ev["downed"])
+		and escort.events.any(func(ev): return ev["type"] == "kill" and ev["companion"]), "the partner gets credit for a finishing shot")
+	for room in escort.level.rooms:
+		escort.pos = escort.level.center_of(room.get_center())
+		var flank := escort.companion_flank()
+		if flank.is_finite() and (flank - escort.pos).dot(escort.forward().orthogonal()) > 0.0:
+			break
+	escort.companion_at = escort.pos
+	for tick in 60:
+		escort._update_companion(1.0 / 60.0)
+	var offset := escort.companion_at - escort.pos
+	_check(offset.dot(escort.forward()) > 2.8 and offset.dot(escort.forward().orthogonal()) > 1.6,
+		"the equipped companion takes a visible position to the left of the sightline")
 	escort.mission = cfg["campaign_missions"][4]
 	escort.mission_id = "nw2"
 	escort.pos = escort.exit_pos()

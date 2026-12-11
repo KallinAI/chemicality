@@ -135,7 +135,14 @@ var marker_crit := false
 var marker_shield := false
 var guardian_seen := false
 var wild_actor: WildView
+const PARTNER_COLOR := Color("#60f3d0")
+const PARTNER_TRACER_TIME := 0.22
 var companion_actor: WildView
+var companion_tracer: MeshInstance3D
+var companion_pulse: MeshInstance3D
+var companion_status: Label
+var companion_shot_at := -10.0
+var companion_report_until := -1.0
 const FieldworkView = preload("res://scripts/scavenge/fieldwork_view.gd")
 var station_view: FieldworkView
 var ridge: RidgeView
@@ -1212,6 +1219,10 @@ func _bearing(at: Vector2) -> String:
 
 
 func _update_hud() -> void:
+	if companion_report_until >= 0.0 and sim.time >= companion_report_until:
+		companion_report_until = -1.0
+		companion_status.text = "Covering you"
+		companion_status.modulate = UI.DIM
 	field_radio.visible = sim.time < radio_until
 	if displayed_hp != sim.hp:
 		if (displayed_hp < 30) != (sim.hp < 30) or displayed_hp < 0.0:
@@ -1480,19 +1491,20 @@ func _react(ev: Dictionary) -> void:
 			sfx.play("armory_latch", 0.7)
 			minimap_cell = Vector2i(-1,-1)
 		"companion_shot":
-			var bolt := MeshInstance3D.new()
-			var mesh := BoxMesh.new()
 			var start: Vector3 = ev["from"]
 			var end: Vector3 = ev["to"]
-			mesh.size = Vector3(0.027, 0.027, start.distance_to(end))
-			var mat := _unshaded(Game.type_color(sim.companion["type"]).lightened(0.35))
-			mesh.material = mat
-			bolt.mesh = mesh
-			bolt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			world.add_child(bolt)
-			bolt.position = (start + end) * 0.5
-			bolt.look_at(end)
-			bolt.create_tween().tween_callback(bolt.queue_free).set_delay(0.09)
+			companion_shot_at = sim.time
+			companion_tracer.global_transform = Transform3D(Basis.IDENTITY, (start + end) * 0.5)
+			companion_tracer.look_at(end)
+			companion_tracer.scale = Vector3(0.065, 0.065, start.distance_to(end))
+			companion_tracer.show()
+			companion_pulse.position = start
+			companion_pulse.show()
+			_burst(end, PARTNER_COLOR, 7, 0.055, 2.2)
+			var action := "Downed" if ev["downed"] else ("Hit shield" if ev["shielded"] else "Hit")
+			companion_status.text = "%s · %s" % [action, String(ev["kind"]).capitalize()]
+			companion_status.modulate = PARTNER_COLOR
+			companion_report_until = sim.time + (2.2 if ev["downed"] else 1.4)
 		"shot":
 			shot_at = ev["at"]
 			shot_rank = ev["rank"]
@@ -1509,9 +1521,10 @@ func _react(ev: Dictionary) -> void:
 			marker_kill = false
 			_round_impact(ev["at"], false, marker_crit)
 		"kill":
-			sfx.play("kill")
-			marker = 0.2
-			marker_kill = true
+			if not ev.get("companion", false):
+				sfx.play("kill")
+				marker = 0.2
+				marker_kill = true
 			_dying(ev)
 			_pickup_node(ev["drop"], ev)
 		"miss":
@@ -1739,7 +1752,21 @@ func _sync_world(dt: float) -> void:
 		station_view.sync(sim)
 	if companion_actor != null:
 		var aiming := sim.companion_target.is_finite()
-		companion_actor.pose(sim.companion_at, sim.companion_target if aiming else sim.pos, sim.time, dt, 0.05 if aiming else 0.0, 0.0, true)
+		var since_shot := sim.time - companion_shot_at
+		var kick := clampf(1.0 - since_shot / PARTNER_TRACER_TIME, 0.0, 1.0)
+		companion_actor.pose(sim.companion_at, sim.companion_target if aiming else sim.companion_at + sim.forward(),
+			sim.time, dt, kick, 0.0, true, aiming)
+		if companion_tracer != null and companion_tracer.visible:
+			if since_shot >= PARTNER_TRACER_TIME:
+				companion_tracer.hide()
+				companion_pulse.hide()
+			else:
+				var travel := clampf(since_shot / 0.14, 0.0, 1.0)
+				# The scaled local Z axis spans the full shot, with its muzzle at +0.5.
+				companion_pulse.position = companion_tracer.position + companion_tracer.basis.z * (0.5 - travel)
+				companion_pulse.scale = Vector3.ONE * (0.65 + kick * 0.6)
+				var width := lerpf(0.016, 0.075, kick)
+				companion_tracer.scale = Vector3(width, width, companion_tracer.scale.z)
 	if ridge != null:
 		ridge.sync(sim, dt)
 	for view in round_views:
@@ -1916,8 +1943,10 @@ func _prepare_companion(armory: Armory) -> void:
 		companion_actor = null
 	sim.companion = Game.machine_by_id(armory.companions.get_selected_id())
 	if not sim.companion.is_empty():
-		sim.companion_at = sim.start_pos()
+		var flank := sim.companion_flank()
+		sim.companion_at = flank if flank.is_finite() else sim.start_pos()
 		companion_actor = WildView.new(Game.model(sim.companion["model"]), sim.companion_at, sim.level)
+		companion_actor.skin.set_shader_parameter("equipped_partner", true)
 		world.add_child(companion_actor)
 
 
@@ -1926,6 +1955,33 @@ func _begin() -> void:
 		return
 	if not sim.companion.is_empty():
 		Game.save["field_companion"] = sim.companion["id"]
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3.ONE
+		mesh.material = _unshaded(PARTNER_COLOR)
+		companion_tracer = MeshInstance3D.new()
+		companion_tracer.mesh = mesh
+		companion_tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		companion_tracer.hide()
+		world.add_child(companion_tracer)
+		var pulse := SphereMesh.new()
+		pulse.radius = 0.105
+		pulse.height = 0.21
+		pulse.radial_segments = 8
+		pulse.rings = 4
+		pulse.material = _unshaded(PARTNER_COLOR.lightened(0.78))
+		companion_pulse = MeshInstance3D.new()
+		companion_pulse.mesh = pulse
+		companion_pulse.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		companion_pulse.hide()
+		world.add_child(companion_pulse)
+		_hud_panel(Rect2(10, 279, 126, 32), PARTNER_COLOR)
+		var portrait := UI.portrait(sim.companion["model"], 26, int(sim.companion["level"]))
+		portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hud.add_child(UI.place(portrait, 13, 282, 26, 26))
+		hud.add_child(UI.place(UI.label(sim.companion["name"], 10, UI.TEXT), 42, 280, 90, 15))
+		companion_status = UI.label("Covering you", 8, Color.WHITE)
+		companion_status.modulate = UI.DIM
+		hud.add_child(UI.place(companion_status, 42, 295, 90, 13))
 	hud.show()
 	started = true
 	_close_overlay()

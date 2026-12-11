@@ -4,6 +4,7 @@ uniform vec4 belly : source_color;
 uniform vec4 crest : source_color;
 uniform sampler2D coat : filter_linear_mipmap, repeat_enable;
 uniform bool companion;
+uniform bool equipped_partner;
 uniform bool fur;
 uniform bool abyssal;
 uniform int marking;
@@ -82,4 +83,8 @@ void fragment() {
 	RIM_TINT = 0.72;
 	SPECULAR = pigment == 4 ? 0.66 : 0.31;
 	EMISSION = color * ((pigment == 6 ? 0.32 : 0.015) + scatter);
+	if (equipped_partner) {
+		float edge = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 2.6);
+		EMISSION += ALBEDO * 0.12 + vec3(0.10, 0.82, 0.69) * edge * 0.60;
+	}
 }

@@ -122,7 +122,7 @@ func _init(model: Dictionary, at: Vector2, ground: Level) -> void:
 	add_child(shadow)
 
 
-func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: float, greeting: float, calmed: bool) -> void:
+func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: float, greeting: float, calmed: bool, aiming := false) -> void:
 	skin.set_shader_parameter("companion", calmed)
 	var delta := at - last_pos
 	last_pos = at
@@ -130,11 +130,13 @@ func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: floa
 	var moving := delta.length_squared() > 0.000001
 	gait = move_toward(gait, 1.0 if moving else 0.0, dt * 7.0)
 	stride += delta.length() * 11.0
-	var heading := delta if moving else observer - at
+	var heading := observer - at if aiming or not moving else delta
 	if heading.length_squared() > 0.00001:
 		var angle := atan2(-heading.x, -heading.y)
 		# Let the animal notice the player, then settle. Orbiting it still reveals its flanks.
-		if first:
+		if aiming:
+			facing = rotate_toward(facing, angle, dt * 13.0)
+		elif first:
 			facing = angle + 0.65
 		elif moving or startled > 0.0 or greeting > 0.0:
 			facing = rotate_toward(facing, angle, dt * (4.6 if moving else 1.9))
