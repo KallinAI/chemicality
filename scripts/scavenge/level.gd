@@ -102,6 +102,7 @@ func _build(cfg: Dictionary, seed_value: int) -> void:
 		pickups.append({"kind": "cache", "cell": _room_cells(rooms[others[rng.randi_range(0, others.size() - 1)]], 1, rng)[0]})
 	for n in int(cfg["medkits"]):
 		pickups.append({"kind": "medkit", "cell": _room_cells(rooms[others[rng.randi_range(0, others.size() - 1)]], 1, rng)[0]})
+	_clear_beacon_cell(rooms[far])
 
 
 static func _angle(r: Rect2i, mid: Vector2) -> float:
@@ -160,6 +161,26 @@ func _room_cells(r: Rect2i, count: int, rng: RandomNumberGenerator) -> Array:
 	for i in count:
 		out.append(Vector2i(rng.randi_range(r.position.x, r.end.x - 1), rng.randi_range(r.position.y, r.end.y - 1)))
 	return out
+
+
+## The beacon on the exit cell is solid, so a crate or medical case rolled under it could never
+## be collected. Each one moves on through the exit room to the next cell no other pickup holds.
+## That adds no draw, so every other roll stays where it was.
+func _clear_beacon_cell(r: Rect2i) -> void:
+	var area := r.size.x * r.size.y
+	var index := (exit.y - r.position.y) * r.size.x + exit.x - r.position.x
+	for pickup: Dictionary in pickups:
+		if pickup["cell"] != exit:
+			continue
+		for step in range(1, area):
+			var next := (index + step) % area
+			var cell := r.position + Vector2i(next % r.size.x, next / r.size.x)
+			var free := not pickups.any(func(other: Dictionary) -> bool: return other["cell"] == cell)
+			# Should every cell be taken, sharing the next one still beats lying under the post.
+			if free or step == 1:
+				pickup["cell"] = cell
+			if free:
+				break
 
 
 func _index(c: Vector2i) -> int:
