@@ -852,11 +852,12 @@ func _on_ended(victory: bool) -> void:
 	if run_log != null:
 		run_log.close({"stage": battle.stage["id"], "victory": victory, "core": battle.core_hp,
 			"waves": battle.waves_cleared, "ticks": battle.tick, "seed": battle.run_seed})
-	get_tree().create_timer(1.8).timeout.connect(_go_results)
+	# Bank the outcome now: a tab closed while the banner shows must not lose the clear or the refund.
+	var results: Dictionary = Game.apply_results(battle.summary())
+	get_tree().create_timer(1.8).timeout.connect(_go_results.bind(results))
 
 
-func _go_results() -> void:
+func _go_results(results: Dictionary) -> void:
 	if not is_inside_tree():
 		return
-	var results: Dictionary = Game.apply_results(battle.summary())
 	main.goto("results", {"results": results})
