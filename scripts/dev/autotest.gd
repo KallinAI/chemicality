@@ -1633,6 +1633,8 @@ func _check_scavenge() -> void:
 	_check_weapon_relays(cfg)
 	_check_ridge_rescue(cfg)
 	_check_scavenge_placement(cfg)
+	_check_fieldwork(cfg)
+	_check_reinforcements(cfg)
 
 	# Consecutive array indices across a row boundary are not adjacent cells.
 	var edges := ScavengeSim.Level.new()
@@ -2070,6 +2072,130 @@ func _placement_spot(run: ScavengeSim, walk: PackedInt32Array, at: Vector2, reac
 						continue
 				return true
 	return false
+
+
+## Field stations (scripts/scavenge/fieldwork.gd) are worked from the equipment itself: a decode
+## reads all three strips from anywhere within reach of its crate, not only beside the lit strip.
+## A jammed transmit says so only while hostiles are actually beside it.
+func _check_fieldwork(cfg: Dictionary) -> void:
+	# Chapter 3 opens with a decode. Use a field where its crate has open ground on every side.
+	var story: Dictionary = cfg["campaign_missions"][2]
+	var far_side := Vector2(0, -2.0)
+	var out_of_reach := Vector2(0, -2.3)
+	var seed_value := 0
+	for candidate in range(1, 40):
+		var field := ScavengeSim.new(cfg, candidate, "transition", 0, "", false, story)
+		var at: Vector2 = field.fieldwork.sites[0]
+		var points: PackedVector2Array = field.fieldwork.readers[0]
+		if points[0] != at and points[1] != at and points[2] != at and not field._blocked(at + out_of_reach, 0.3) \
+				and not field._blocked(at + Vector2(2.0, 0), 0.3) and field.level.line_of_sight(at + out_of_reach, at):
+			seed_value = candidate
+			break
+	_check(seed_value > 0, "a decode station with open ground on every side exists to test against")
+	var fresh := ScavengeSim.new(cfg, seed_value, "transition", 0, "", false, story)
+	var crate: Vector2 = fresh.fieldwork.sites[0]
+	var strips: PackedVector2Array = fresh.fieldwork.readers[0]
+	# Stands at `spot`, or follows the marked strip when it is null, until the station is done.
+	var scan := func(spot) -> Dictionary:
+		var run := ScavengeSim.new(cfg, seed_value, "transition", 0, "", false, story)
+		run.enemies.clear()
+		var read := 0
+		var done := 0
+		while run.fieldwork.index == 0 and run.time < 16.0:
+			run.pos = spot if spot is Vector2 else run.fieldwork.station()
+			run.step(1.0 / 30.0, Vector2.ZERO)
+			for ev: Dictionary in run.events:
+				read += int(ev["type"] == "scan_strip")
+				done += int(ev["type"] == "station_done")
+		return {"complete": done == 1 and read == 2 and run.time < 15.2, "work": run.fieldwork.work, "entered": run.fieldwork.entered}
+	_check(scan.call(crate)["complete"], "a decode reads all three strips from the equipment itself")
+	_check(scan.call(crate + far_side)["complete"], "a decode progresses anywhere within reach of its crate, also on the side away from the lit strip")
+	_check(scan.call(strips[0])["complete"] and scan.call(strips[1])["complete"] and scan.call(strips[2])["complete"] and scan.call(null)["complete"],
+		"standing at any strip, or following the marked one, still completes the decode")
+	var outside: Dictionary = scan.call(crate + out_of_reach)
+	_check(outside["work"] == 0.0 and not outside["entered"], "a decode does not progress from beyond the reach of its crate")
+	var marker := ScavengeSim.new(cfg, seed_value, "transition", 0, "", false, story)
+	marker.enemies.clear()
+	marker.pos = crate
+	var marked := true
+	for strip in 3:
+		for tick in 75:
+			marker.step(1.0 / 30.0, Vector2.ZERO)
+		marked = marked and marker.fieldwork.station() == strips[strip] and marker.fieldwork.instruction().ends_with("scan strip %d/3" % (strip + 1))
+		for tick in 75:
+			marker.step(1.0 / 30.0, Vector2.ZERO)
+	_check(marked, "the waypoint and instruction still name each strip in turn while its five seconds are read")
+	# The first strip is 3.6 m from the east side of the crate, beyond the 3 m that makes a link.
+	var linked := ScavengeSim.new(cfg, seed_value, "transition", 0, "", false, story)
+	linked.enemies.clear()
+	linked.fieldwork.link_left = 1.0
+	linked.pos = crate + Vector2(2.0, 0)
+	for tick in 60:
+		linked.step(1.0 / 30.0, Vector2.ZERO)
+	_check(not linked.fieldwork.needs_restart and linked.fieldwork.link_left == 0.0 and linked.fieldwork.work > 1.9,
+		"reaching a decode's equipment from any side makes a timed link")
+	# Every chapter ends on a transmit, which hostiles beside the set interrupt.
+	var uplink := ScavengeSim.new(cfg, seed_value, "transition", 0, "", false, story)
+	var relay = uplink.fieldwork
+	relay.index = relay.steps.size() - 1
+	var transmitter: Vector2 = relay.sites[relay.index]
+	uplink.pos = transmitter
+	relay.advance(uplink, 0.1)
+	uplink.enemies.clear()
+	uplink._spawn("skitter", transmitter + Vector2(0.8, 0), true)
+	relay.advance(uplink, 0.1)
+	var warned: bool = relay.jammed and relay.work == 0.1 and relay.instruction().begins_with("Clear hostiles near ")
+	uplink.pos = transmitter + Vector2(6.5, 0)
+	relay.advance(uplink, 0.1)
+	warned = warned and relay.jammed
+	uplink.enemies.clear()
+	relay.advance(uplink, 0.1)
+	_check(warned and not relay.jammed and relay.instruction().begins_with("Cover "),
+		"the warning to clear a transmitter lasts while hostiles are beside it and ends with them, also while the operator is out of range")
+
+
+## Reinforcements scatter around an open cell out of sight (ScavengeSim._reinforce). Beside the
+## lander that scatter can reach into the hull, where a creature could never move again: it takes
+## the cell's center instead.
+func _check_reinforcements(cfg: Dictionary) -> void:
+	var field := ScavengeSim.new(cfg, 1, "transition", 0, "", false, cfg["campaign_missions"][2])
+	var level = field.level
+	# An open cell beside the hull, and somewhere out of its sight to stand with the back to it.
+	var center: Vector2i = level.cell_at(level.lander_at)
+	var beside := Vector2.INF
+	for y in range(center.y - 2, center.y + 3):
+		for x in range(center.x - 2, center.x + 3):
+			var cell := Vector2i(x, y)
+			if beside.is_finite() or not level.is_open(cell) or level.lander_cells.has(cell):
+				continue
+			var at: Vector2 = level.center_of(cell)
+			if not (field._blocked(at + Vector2(0.5, 0.5), 0.35) or field._blocked(at + Vector2(-0.5, 0.5), 0.35) \
+					or field._blocked(at + Vector2(0.5, -0.5), 0.35) or field._blocked(at + Vector2(-0.5, -0.5), 0.35)):
+				continue
+			var walk: PackedInt32Array = level.distances(cell)
+			for i in walk.size():
+				var from: Vector2 = level.center_of(Vector2i(i % level.size, i / level.size))
+				if walk[i] >= 6 and walk[i] <= 14 and not level.line_of_sight(at, from):
+					beside = at
+					field.pos = from
+					field.yaw = (from - at).angle()
+					# Only cells exactly this far away qualify, so the pack often lands on this one.
+					field.cfg["reinforce_behind"] = [walk[i], walk[i]]
+					break
+	_check(beside.is_finite(), "an open cell beside the lander exists to test reinforcements against")
+	var stuck := 0
+	var centered := 0
+	for trial in 60:
+		field.rng.seed = trial
+		var before: int = field.enemies.size()
+		field._reinforce_timer = float(field.cfg["reinforce_every"])
+		field._reinforce(0.0)
+		for k in range(before, field.enemies.size()):
+			var e: Dictionary = field.enemies[k]
+			stuck += int(field._blocked(e["pos"], float(e["radius"]) * 0.8))
+			centered += int(e["pos"] == beside)
+		field.enemies.resize(before)
+	_check(stuck == 0 and centered > 0, "reinforcements that would scatter into the lander's hull stand on the open cell beside it instead")
 
 
 ## The fight itself: the pistol heats and overheats, dead-center hits strike weak spots, heavy

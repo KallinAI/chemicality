@@ -1338,7 +1338,9 @@ func _reinforce(dt: float) -> void:
 	if at == null:
 		return
 	for kind in cfg["reinforce_pack"]:
-		_spawn(String(kind), at + Vector2(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5)), true)
+		# Beside the lander the scatter can land inside its hull, where a creature never moves again.
+		var spot: Vector2 = at + Vector2(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5))
+		_spawn(String(kind), at if _blocked(spot, float(cfg["kinds"][kind]["radius"])) else spot, true)
 	events.append({"type": "spawn", "at": at})
 
 
