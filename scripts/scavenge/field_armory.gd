@@ -20,6 +20,8 @@ var wheel := Wheel.new()
 var deploy: Button
 var field_status: Label
 var field_ready := false
+## False while the browser build is still fetching the chosen companion's model.
+var companion_ready := true
 var issue: Label
 var gun_name: Label
 var details: Label
@@ -98,9 +100,16 @@ func finish_preparation() -> void:
 	_set_state(wheel.elapsed >= Wheel.SPIN_TIME)
 
 
+## SET OUT waits for the companion's model as it does for the field.
+func set_companion_ready(ready: bool) -> void:
+	companion_ready = ready
+	_set_state(wheel.elapsed >= Wheel.SPIN_TIME)
+
+
 func _set_state(issued: bool) -> void:
-	deploy.disabled = not (issued and field_ready)
-	deploy.text = "DRAWING…" if not issued else ("SET OUT" if field_ready else "PREPARING…")
+	var prepared := field_ready and companion_ready
+	deploy.disabled = not (issued and prepared)
+	deploy.text = "DRAWING…" if not issued else ("SET OUT" if prepared else "PREPARING…")
 	issue.text = "WEAPON ISSUED" if issued else "WEAPON DRAW"
 	if issued:
 		details.text = weapon["tip"]

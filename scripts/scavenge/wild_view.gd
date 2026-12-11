@@ -96,16 +96,23 @@ var _leg_stride := NAN
 var _leg_gait := NAN
 
 
+## The rig a creature wears in the field. Callers can ask before building a view, so the
+## browser build can fetch that one model first (wild_packs.gd).
+static func family_of(model: Dictionary) -> String:
+	var id := String(model["id"])
+	var shared: String = ANATOMY.get(model["look"]["body"], "beetle")
+	for shape: String in SHAPES:
+		if id in SHAPES[shape]:
+			shared = shape
+			break
+	return SCULPTS.get(id, shared)
+
+
 func _init(model: Dictionary, at: Vector2, ground: Level) -> void:
 	level = ground
 	var id := String(model["id"])
 	var look: Dictionary = model["look"]
-	family = ANATOMY.get(look["body"], "beetle")
-	for shape: String in SHAPES:
-		if id in SHAPES[shape]:
-			family = shape
-			break
-	family = SCULPTS.get(id, family)
+	family = family_of(model)
 	var packed: PackedScene = _recent_rigs.get(family)
 	if packed == null:
 		packed = load("res://assets/art/scavenge/field/wild-%s.glb" % family)

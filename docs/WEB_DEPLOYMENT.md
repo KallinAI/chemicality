@@ -42,6 +42,8 @@ once to create/bind the playtest database before the first deployment with uploa
 `--dry-run` on the deploy helper validates the bundles without publishing.
 `--skip-export` on the build helper reassembles the website from the last export
 when only the homepage changes. Godot shell or game changes require a full build.
+`--bundle-wild` on the build helper keeps the wild creature models inside the game
+pack instead of shipping them as separate packs (see below).
 
 ## What ships
 
@@ -55,6 +57,18 @@ when only the homepage changes. Godot shell or game changes require a full build
   creature JSON. Raw JSON is included explicitly because it is loaded with
   `FileAccess`. Unreferenced historical artwork, documentation, review videos,
   tools, dependencies, and credentials stay out of the game pack.
+- The wild creature models (`assets/art/scavenge/field/wild-*.glb`) are more than
+  half of the game's data, and a Scavenge run shows at most two of them. They stay
+  out of the game pack. The build helper writes each one as its own small pack in
+  `export/site/chemicality/packs/`, named with a hash of its content, and lists
+  them in the game pack as `data/wild_packs.json`. That file exists in the project
+  only during the export and is ignored by Git. While a field is prepared, the game
+  fetches the packs for that run's wild creature and companion, checks each against
+  the hash in its name, and loads it beside the game pack. SET OUT waits for them.
+  A pack that has not arrived intact after 30 seconds, one retry included, is given
+  up, and the run sets out without that creature. Run from the source, the models
+  are in the project and nothing is fetched. `--bundle-wild` builds the earlier
+  layout: the models inside the game pack, no list, and no new packs.
 - `export/site/` contains the public files. `export/downloads.json` describes the
   two virtual game downloads. Both are ignored by Git.
 - `web/worker.mjs` serves the large game files; regular assets are served directly
@@ -82,13 +96,19 @@ one ordinary `.pck` or `.wasm` HTTP response. `encodeBody: "manual"` prevents
 Cloudflare from compressing the gzip stream twice. The browser decompresses it
 normally; no custom browser download protocol or paid storage is needed.
 
+The creature packs are ordinary static assets under `/chemicality/packs/`. The
+largest is about 3 MiB, well under the file limit, and Cloudflare serves them
+without running the Worker. Only a request for a pack that is not there reaches
+the Worker, as a miss. Leaving the models out takes the first download from about
+210 MiB to about 94 MiB. The build helper prints both figures.
+
 The [Free plan's dynamic request allowance](https://developers.cloudflare.com/workers/platform/limits/) applies to the two virtual downloads,
 redirects, and Worker-handled misses. Ordinary static asset requests are [free and
 unlimited](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/). This is a free-tier deployment, with those request limits still in
 effect; it does not automatically enable a paid plan.
 
 Versioned filenames and immutable caches keep a game's files together. Subsequent
-local builds retain earlier parts and download entries so existing tabs can finish
+local builds retain earlier parts, creature packs and download entries so existing tabs can finish
 loading during an update. A clean build on another machine starts with the latest
 version only; an older tab may need a reload after that deployment.
 
@@ -123,6 +143,20 @@ and creature suites can also run from the exported pack:
 ```sh
 godot --headless --path /tmp --main-pack "$PWD/export/web/towers/index.pck" -- --autotest --test=unit,creatures
 ```
+
+With the wild models left out, the unit suite checks instead that the list in the
+pack names a pack for every creature. To check that the packs are fetched and
+built into a field, serve the built site and start the game from the exported pack
+with the address of the packs:
+
+```sh
+python3 -m http.server 8123 --bind 127.0.0.1 --directory export/site &
+godot --headless --fixed-fps 60 --path /tmp --main-pack "$PWD/export/web/towers/index.pck" \
+  --script "$PWD/tools/playtest/wild_packs.gd" -- --wild-packs=http://127.0.0.1:8123/chemicality/packs/
+```
+
+That check runs outside a browser. After a deployment, also start one Scavenge
+run in a browser and check that the companion appears.
 
 Verify live downloads after deployment by decompressing the HTTP responses once
 and comparing their hashes to the corresponding local `.pck` and `.wasm`. A

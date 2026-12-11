@@ -27,6 +27,8 @@ const Motion = preload("res://scripts/creature_motion.gd")
 const ScavengeSim = preload("res://scripts/scavenge/sim.gd")
 const ScavengeBot = preload("res://scripts/dev/scavenge_bot.gd")
 const DrawnAnimation = preload("res://scripts/creature_animation.gd")
+const WildView = preload("res://scripts/scavenge/wild_view.gd")
+const WildPacks = preload("res://scripts/scavenge/wild_packs.gd")
 
 const DEFAULT_SUITES := ["unit", "creatures"]
 const RUNS := 5
@@ -98,6 +100,7 @@ func _suite_unit() -> void:
 	_check_discovery_migration()
 	_check_defeat()
 	_check_scavenge()
+	_check_wild_models()
 
 
 ## Every creature file in data/creatures parses and validates, and the validator catches mistakes.
@@ -2451,6 +2454,30 @@ func _check_stage_costs(stake: int) -> void:
 	var granted := Game.cells()
 	Game._normalize()
 	_check(granted == 7 + stake and Game.cells() == granted, "saves from before stage costs get the starting stake once")
+
+
+## Every creature has a field model. The browser build ships them as separate packs, so there
+## the list of packs inside the game pack must name every one instead.
+func _check_wild_models() -> void:
+	var packs := WildPacks.packs()
+	var here := 0
+	var listed := 0
+	for id: String in Game.models:
+		var family := WildView.family_of(Game.model(id))
+		here += int(WildPacks.has(family))
+		listed += int(packs.has(family))
+	var count := Game.models.size()
+	_check(here == count or (here == 0 and listed == count), "every creature has a field model, in the game or as a pack the browser build fetches")
+	var fetcher := WildPacks.new()
+	fetcher.fetch("no-such-creature")
+	_check(not WildPacks.has("no-such-creature") and not fetcher.fetching("no-such-creature"), "a model that no pack holds is not waited for")
+	fetcher.free()
+	var bytes := "not a pack".to_utf8_buffer()
+	var kept := WildPacks._store("wild-te.st.%s.pck" % "not a pack".sha256_text().left(12), bytes)
+	_check(kept != "" and FileAccess.get_file_as_bytes(kept) == bytes, "a download that matches its pack's name is kept for mounting")
+	DirAccess.remove_absolute(kept)
+	var wrong := "wild-test.000000000000.pck"
+	_check(WildPacks._store(wrong, bytes) == "" and not FileAccess.file_exists(WildPacks._path(wrong)), "a download that does not match its pack's name is thrown away")
 
 
 func _check(ok: bool, what: String) -> void:
