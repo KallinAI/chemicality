@@ -936,11 +936,11 @@ func _damage(target: Dictionary, amount: float, crit: bool) -> bool:
 	return true
 
 
-func _kill(e: Dictionary) -> void:
+func _kill(e: Dictionary, companion_kill := false) -> void:
 	enemies.erase(e)
 	kills += 1
 	var cell := _add_pickup("cell", _cell_landing(e), int(e["cells"]))
-	events.append({"type": "kill", "id": e["id"], "pos": e["pos"], "kind": e["kind"], "drop": cell})
+	events.append({"type": "kill", "companion": companion_kill, "id": e["id"], "pos": e["pos"], "kind": e["kind"], "drop": cell})
 	if rule_is("volatile"):
 		fuses.append({"id": e["id"], "pos": e["pos"], "fuse": float(rule["fuse"])})
 		events.append({"type": "fuse", "id": e["id"], "at": e["pos"], "radius": float(rule["radius"]), "fuse": float(rule["fuse"])})
@@ -1343,10 +1343,28 @@ func _follow(wpos: Vector2, dt: float, offset: float) -> Vector2:
 	return _slide(wpos, step - wpos, 0.25)
 
 
+## The equipped partner takes the left flank, leaving the sight and weapon visible.
+## Fall back to trailing in tight corridors using the same collision rules as a rescue.
+func companion_flank() -> Vector2:
+	var ahead := forward()
+	var front := pos + ahead * 3.4
+	var shoulder := ahead.orthogonal() * 2.1
+	if _clear_path(pos, front + shoulder, 0.25):
+		return front + shoulder
+	if _clear_path(pos, front - shoulder, 0.25):
+		return front - shoulder
+	return Vector2.INF
+
+
 func _update_companion(dt: float) -> void:
 	if companion.is_empty() or state != "playing":
 		return
-	companion_at = _follow(companion_at, dt, 1.45)
+	var flank := companion_flank()
+	if flank.is_finite() and _clear_path(companion_at, flank, 0.25):
+		var step := companion_at.move_toward(flank, float(cfg["player"]["speed"]) * 1.35 * dt)
+		companion_at = _slide(companion_at, step - companion_at, 0.25)
+	else:
+		companion_at = _follow(companion_at, dt, 1.45)
 	companion_cooldown -= dt
 	if companion_cooldown > 0:
 		return
@@ -1370,10 +1388,12 @@ func _update_companion(dt: float) -> void:
 	companion_target = target["pos"]
 	companion_cooldown = 1.1
 	var impact := level.on_floor(companion_target, hit_height(target) * 0.5)
-	events.append({"type":"companion_shot", "from":muzzle, "to":impact})
-	_damage(target, 6.0, false)
-	if target["hp"] <= 0:
-		_kill(target)
+	var shielded := _damage(target, 6.0, false)
+	var downed: bool = target["hp"] <= 0
+	events.append({"type":"companion_shot", "from":muzzle, "to":impact, "kind":target["kind"],
+		"shielded":shielded, "downed":downed})
+	if downed:
+		_kill(target, true)
 
 
 func mission_progress() -> int:
