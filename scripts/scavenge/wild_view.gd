@@ -61,6 +61,9 @@ const SHAPES := {
 const PALETTES = preload("res://data/field_pigments.json")
 
 const Level = preload("res://scripts/scavenge/level.gd")
+# The companion comes back every chapter. Keep the two rigs used last, newest at the end.
+const RECENT_RIGS := 2
+static var _recent_rigs: Dictionary[String, PackedScene] = {}
 var level: Level
 var skin := ShaderMaterial.new()
 var rig: Node3D
@@ -84,7 +87,13 @@ func _init(model: Dictionary, at: Vector2, ground: Level) -> void:
 			family = shape
 			break
 	family = SCULPTS.get(id, family)
-	var packed := load("res://assets/art/scavenge/field/wild-%s.glb" % family) as PackedScene
+	var packed: PackedScene = _recent_rigs.get(family)
+	if packed == null:
+		packed = load("res://assets/art/scavenge/field/wild-%s.glb" % family)
+	_recent_rigs.erase(family)
+	_recent_rigs[family] = packed
+	if _recent_rigs.size() > RECENT_RIGS:
+		_recent_rigs.erase(_recent_rigs.keys()[0])
 	rig = packed.instantiate()
 	last_pos = at
 	var size := clampf(float(look.get("size", 1.0)), 0.78, 1.32)

@@ -1948,6 +1948,15 @@ func _prepare_companion(armory: Armory) -> void:
 		companion_actor = WildView.new(Game.model(sim.companion["model"]), sim.companion_at, sim.level)
 		companion_actor.skin.set_shader_parameter("equipped_partner", true)
 		world.add_child(companion_actor)
+		# A portrait measures its artwork the first time it is drawn. Draw the partner's once
+		# in a viewport that is never shown, so the first frame of the expedition does not wait.
+		var rehearsal := SubViewport.new()
+		rehearsal.size = Vector2i(26, 26)
+		rehearsal.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		var portrait := UI.portrait(sim.companion["model"], 26, int(sim.companion["level"]))
+		portrait.draw.connect(rehearsal.queue_free, CONNECT_ONE_SHOT)
+		rehearsal.add_child(portrait)
+		add_child(rehearsal)
 
 
 func _begin() -> void:
