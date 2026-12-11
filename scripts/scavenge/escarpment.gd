@@ -79,16 +79,51 @@ static func _sector(sectors: Dictionary[Vector2i, SurfaceTool], at: Vector2) -> 
 	return sectors[key]
 
 
-static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, face: Vector3, value: float, distant := false) -> void:
-	if (c-a).cross(b-a).dot(face) < 0:
-		var swap := b
-		b = c
-		c = swap
-	# All three vertices share this shade. Normals are generated per sector.
-	st.set_color(Color(value,value,0.15 if distant else value))
-	st.add_vertex(a)
-	st.add_vertex(b)
-	st.add_vertex(c)
+## Join two closed rings of rock with a pair of triangles per side, each wound toward its
+## entry in `faces`. The caller sets the shade the band shares. Normals are generated per sector.
+static func _band(st: SurfaceTool, lower: PackedVector3Array, upper: PackedVector3Array, faces: PackedVector3Array) -> void:
+	var count := lower.size()
+	var quad := PackedVector3Array()
+	quad.resize(4)
+	for i in count:
+		var j := (i+1)%count
+		var a := lower[i]
+		var b := lower[j]
+		var c := upper[j]
+		var d := upper[i]
+		var face := faces[i]
+		var diagonal := c-a
+		var first := diagonal.cross(b-a).dot(face) < 0
+		var second := (d-a).cross(diagonal).dot(face) < 0
+		if first or second:
+			st.add_vertex(a)
+			st.add_vertex(c if first else b)
+			st.add_vertex(b if first else c)
+			st.add_vertex(a)
+			st.add_vertex(d if second else c)
+			st.add_vertex(c if second else d)
+		else:
+			quad[0] = a
+			quad[1] = b
+			quad[2] = c
+			quad[3] = d
+			st.add_triangle_fan(quad)
+
+
+## Close a ring onto one point with triangles wound to face the sky.
+static func _cap(st: SurfaceTool, ring: PackedVector3Array, apex: Vector3, value: float) -> void:
+	st.set_color(Color(value,value,value))
+	var count := ring.size()
+	for i in count:
+		var a := ring[i]
+		var b := ring[(i+1)%count]
+		st.add_vertex(a)
+		if (apex-a).cross(b-a).dot(Vector3.UP) < 0:
+			st.add_vertex(apex)
+			st.add_vertex(b)
+		else:
+			st.add_vertex(b)
+			st.add_vertex(apex)
 
 
 ## (Height, radius) sections for the exposed bedrock of each province.
@@ -127,33 +162,47 @@ static func _formation(province: String, st: SurfaceTool, at: Vector2, radii: Ve
 		"halogen": h *= 0.21
 		"noble": h *= 0.40
 		"radioactive": h *= 0.82
+	# Every section meets the same erosion along a bearing: work each bearing out once.
+	var spreads := PackedVector2Array()
+	var scours := PackedFloat64Array()
+	var ripples := PackedFloat64Array()
+	var lips := PackedFloat64Array()
+	for i in sides:
+		var a := TAU*i/sides
+		spreads.append(Vector2.from_angle(a)*radii)
+		scours.append(1.0 + 0.09*cos(3*a+phase))
+		ripples.append(7*a+phase)
+		lips.append(1.0 + 0.08*cos(a+phase) + 0.04*cos(3*a+phase))
 	var previous := PackedVector3Array()
+	var faces := PackedVector3Array()
+	faces.resize(sides)
 	var sections: Array = SECTIONS[province]
 	for k in sections.size():
 		var t: float = sections[k][0]
 		var radius: float = sections[k][1]
+		var inner := province == "radioactive" and k>=6
+		var twist := t*.38
+		var drift := lean*t
+		var rise := h*t
 		var row := PackedVector3Array()
+		row.resize(sides)
 		for i in sides:
-			var a := TAU*i/sides
-			var erosion := 1.0 + 0.09*cos(3*a+phase) + 0.055*sin(7*a+phase+t*.38)
-			var edge := (Vector2.from_angle(a)*radii*radius*erosion).rotated(spin)+lean*t
-			var lip := 1.0 + 0.08*cos(a+phase) + 0.04*cos(3*a+phase)
-			row.append(Vector3(at.x+edge.x,h*t*lip,at.y+edge.y))
+			var erosion := scours[i] + 0.055*sin(ripples[i]+twist)
+			var edge := (spreads[i]*radius*erosion).rotated(spin)+drift
+			var point := Vector3(at.x+edge.x,rise*lips[i],at.y+edge.y)
+			row[i] = point
+			var face := Vector3(point.x-at.x,0,point.z-at.y).normalized()
+			if inner: face = Vector3.UP if k==6 else -face
+			faces[i] = face
 		if k > 0:
-			var inner := province == "radioactive" and k>=6
-			for i in sides:
-				var j := (i+1)%sides
-				var face := Vector3(row[i].x-at.x,0,row[i].z-at.y).normalized()
-				if inner: face = Vector3.UP if k==6 else -face
-				var value := 0.66 if inner else 0.86 + 0.10*t
-				_tri(st,previous[i],previous[j],row[j],face,value)
-				_tri(st,previous[i],row[j],row[i],face,value)
+			var value := 0.66 if inner else 0.86 + 0.10*t
+			st.set_color(Color(value,value,value))
+			_band(st,previous,row,faces)
 		previous=row
 	var center := Vector3.ZERO
 	for point in previous: center+=point
 	center /= sides
-	for i in sides:
-		_tri(st,previous[i],previous[(i+1)%sides],center,Vector3.UP,0.88)
+	_cap(st,previous,center,0.88)
 	st.set_smooth_group(0)
 
 
@@ -167,35 +216,49 @@ static func _stack(st: SurfaceTool, at: Vector2, radii: Vector2, h: float, rng: 
 	var blunt := rng.randf_range(0.28,0.81)
 	var pitch := rng.randf_range(-0.13,0.16)
 	var beds := rng.randi_range(3,6)
+	# The grooves, buttresses and gullies keep their bearing up the whole stack:
+	# work each bearing out once and let every bed reuse it.
+	var grooves := PackedFloat64Array()
+	var seams := PackedFloat64Array()
+	var spreads := PackedVector2Array()
+	var tops := PackedFloat64Array()
+	for i in count:
+		var a := TAU*i/count
+		var radial := Vector2.from_angle(a)
+		grooves.append(8*a+0.92*sin(3*a+phase))
+		var shoulder := 0.94+0.15*sin(3*a+phase)+0.10*cos(5*a-wind)
+		seams.append(0.49*cos(2*a+wind))
+		spreads.append(radial*radii*shoulder)
+		# Dip, cross-cutting gullies, and a rounded crown break up the tabletop.
+		tops.append(0.98 + pitch*radial.x + 0.045*sin(3*a+wind) + 0.028*cos(7*a+phase))
 	var previous := PackedVector3Array()
+	var faces := PackedVector3Array()
+	faces.resize(count)
 	for k in 31:
 		var t := k / 30.0
 		var bed_angle := t * beds * TAU
 		var bed_width := lerpf(1.0,blunt,pow(t,0.52)) + 0.24*pow(1.0-t,5.0)
 		var taper := 1.0 - 0.48*smoothstep(0.90,1.0,t)
+		var course := t*0.71
+		var drift := lean*t
 		var row := PackedVector3Array()
+		row.resize(count)
 		for i in count:
-			var a := TAU*i/count
-			var radial := Vector2.from_angle(a)
-			var groove := 0.5+0.5*cos(8*a+0.92*sin(3*a+phase)+t*0.71)
-			var shoulder := 0.94+0.15*sin(3*a+phase)+0.10*cos(5*a-wind)
-			var seam := smoothstep(-0.34,0.39,sin(bed_angle+0.49*cos(2*a+wind)))
+			var groove := 0.5+0.5*cos(grooves[i]+course)
+			var seam := smoothstep(-0.34,0.39,sin(bed_angle+seams[i]))
 			var width := (bed_width + (0.049*seam - groove*groove*0.082)) * taper
-			var offset := radial*radii*shoulder*width+lean*t
-			# Dip, cross-cutting gullies, and a rounded crown break up the tabletop.
-			var top := t*(0.98 + pitch*radial.x + 0.045*sin(3*a+wind) + 0.028*cos(7*a+phase))
-			row.append(Vector3(at.x+offset.x,(top-0.035)*h,at.y+offset.y))
+			var offset := spreads[i]*width+drift
+			var top := t*tops[i]
+			var point := Vector3(at.x+offset.x,(top-0.035)*h,at.y+offset.y)
+			row[i] = point
+			faces[i] = Vector3(point.x-at.x,0,point.z-at.y).normalized()
 		if k > 0:
 			var light := 0.92-0.10*maxf(0.0,cos(bed_angle))
-			for i in count:
-				var j := (i+1)%count
-				var out := Vector3(row[i].x-at.x,0,row[i].z-at.y).normalized()
-				_tri(st,previous[i],previous[j],row[j],out,light)
-				_tri(st,previous[i],row[j],row[i],out,light)
+			st.set_color(Color(light,light,light))
+			_band(st,previous,row,faces)
 		previous = row
 	var crown := Vector3(at.x+lean.x,h*1.028,at.y+lean.y)
-	for i in count:
-		_tri(st,previous[i],previous[(i+1)%count],crown,Vector3.UP,1.0)
+	_cap(st,previous,crown,1.0)
 
 
 static func _arch(st: SurfaceTool, at: Vector2, across: Vector2, rng: RandomNumberGenerator) -> void:
@@ -203,6 +266,9 @@ static func _arch(st: SurfaceTool, at: Vector2, across: Vector2, rng: RandomNumb
 	var half_span := rng.randf_range(4.5,7.0)
 	var height := rng.randf_range(11.0,16.0)
 	var previous := PackedVector3Array()
+	var faces := PackedVector3Array()
+	faces.resize(9)
+	st.set_color(Color(0.87,0.87,0.87))
 	for i in 19:
 		var angle := PI * i / 18.0
 		var along := cos(angle)*half_span + sin(angle*2.0)*1.14 + sin(angle)*1.13
@@ -216,16 +282,31 @@ static func _arch(st: SurfaceTool, at: Vector2, across: Vector2, rng: RandomNumb
 			ring.append(Vector3(p.x,crown+sin(angle)*shift,p.y))
 		if i > 0:
 			for j in 9:
-				var k := (j+1)%9
 				var a := TAU*(j+0.5)/9.0
 				var horiz := across*cos(angle)*cos(a) + side*sin(a)
-				var normal := Vector3(horiz.x,sin(angle)*cos(a),horiz.y)
-				_tri(st,previous[j],previous[k],ring[k],normal,0.87)
-				_tri(st,previous[j],ring[k],ring[j],normal,0.87)
+				faces[j] = Vector3(horiz.x,sin(angle)*cos(a),horiz.y)
+			_band(st,previous,ring,faces)
 		previous = ring
 
 static func _range(st: SurfaceTool, center: Vector2, span: float, band: int, phase: float, province: String, prep: FieldPreparation) -> void:
+	# Every bearing climbs the same ten steps from the foot of the range to its crest.
+	var ribs := PackedFloat64Array()
+	var runs := PackedFloat64Array()
+	var arcs := PackedFloat64Array()
+	var climbs := PackedFloat64Array()
+	var grains := PackedFloat64Array()
+	for j in 10:
+		var t := j/9.0
+		ribs.append(t*2.1)
+		runs.append(t*14.0)
+		arcs.append(sin(PI*t))
+		climbs.append(pow(t,0.87))
+		grains.append(t*5.1)
 	var previous := PackedVector3Array()
+	var quad := PackedVector3Array()
+	quad.resize(4)
+	# The whole range shares one distant shade.
+	st.set_color(Color(0.89,0.89,0.15))
 	for i in 321:
 		if i % 16 == 0:
 			if not await prep.checkpoint():
@@ -245,18 +326,40 @@ static func _range(st: SurfaceTool, center: Vector2, span: float, band: int, pha
 			"metalloid": height *= 0.68 + 0.32*absf(sin(13*a+phase))
 			"radioactive": height = (7.0+minf(crest*crest,0.81)*9.0+1.1*tooth+saddle)*(1.0+band*.39)
 		var foot := span*0.5/maxf(absf(ray.x),absf(ray.y))+18.0+band*14.0
+		var rib_at := 25.0*a+phase+1.55*sin(9.0*a)
+		var shelf := crest*4.0
+		var grain_at := 14.0*a
 		var points := PackedVector3Array()
+		points.resize(10)
 		for j in 10:
-			var t := j/9.0
-			var rib := cos(25.0*a+phase+1.55*sin(9.0*a)+t*2.1)
+			var rib := cos(rib_at+ribs[j])
 			var gully := pow(0.5+0.5*rib,3.0)
-			var range_at := foot + t*14.0 + crest*4.0 - gully*sin(PI*t)*5.8
-			var relief := height*pow(t,0.87) + sin(PI*t)*(rib*2.6 + sin(14.0*a+t*5.1))
+			var arc := arcs[j]
+			var range_at := foot + runs[j] + shelf - gully*arc*5.8
+			var relief := height*climbs[j] + arc*(rib*2.6 + sin(grain_at+grains[j]))
 			var p := center+ray*range_at
-			points.append(Vector3(p.x,relief,p.y))
+			points[j] = Vector3(p.x,relief,p.y)
 		if not previous.is_empty():
+			var face := Vector3(-ray.x,0,-ray.y)
 			for j in 9:
-				var face := Vector3(-ray.x,0,-ray.y)
-				_tri(st,previous[j],points[j],points[j+1],face,0.89,true)
-				_tri(st,previous[j],points[j+1],previous[j+1],face,0.89,true)
+				var corner := previous[j]
+				var b := points[j]
+				var c := points[j+1]
+				var d := previous[j+1]
+				var diagonal := c-corner
+				var first := diagonal.cross(b-corner).dot(face) < 0
+				var second := (d-corner).cross(diagonal).dot(face) < 0
+				if first or second:
+					st.add_vertex(corner)
+					st.add_vertex(c if first else b)
+					st.add_vertex(b if first else c)
+					st.add_vertex(corner)
+					st.add_vertex(d if second else c)
+					st.add_vertex(c if second else d)
+				else:
+					quad[0] = corner
+					quad[1] = b
+					quad[2] = c
+					quad[3] = d
+					st.add_triangle_fan(quad)
 		previous = points

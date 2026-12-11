@@ -12,38 +12,170 @@ const BEDS := [
 ]
 const BED_ROWS := [0.0, 0.16, 0.68, 0.91]
 const RECESS := [0.54, 1.0, 0.08, -0.56]
+const COLUMNS := 7
+# Baked shade where a course ends at the foot or under the shoulder, and on the chipped bevel.
+const FOOT_SHADE := Color(0.93, 0.93, 0.93)
+const SHOULDER_SHADE := Color(0.967, 0.967, 0.967)
+const BEVEL_SHADE := Color(0.96, 0.96, 0.96)
+# Floor shade reads cells this far left of the map and `REACH` rows below it.
+const MARGIN := 3
+const REACH := 4
+
+var level: Level
+## Cells and their top-left corners, surveyed once: every face, cap and floor shade reads the
+## same rock. Index `origin + y * row_length + x` holds cell or corner (x, y), with a margin
+## around the map so that neighbours need no bounds checks.
+var row_length: int
+var origin: int
+## 1 where a cell is rock, including everything outside the map.
+var solid := PackedByteArray()
+var rims := PackedFloat64Array()
+## Height of each rock cell's rim above its own floor.
+var reliefs := PackedFloat64Array()
+var sides := PackedVector2Array()
+var crests := PackedVector3Array()
+## 1 at a corner where two banks touch diagonally: its side depends on the cell asking.
+var forked := PackedByteArray()
+
+# One face is built at a time, so its working rows are kept between faces.
+var _rng := RandomNumberGenerator.new()
+var _columns := PackedFloat64Array()
+var _toe := PackedVector3Array()
+var _shoulder := PackedVector3Array()
+var _normals := PackedVector2Array()
+var _projection := PackedFloat32Array()
+var _datum := PackedFloat32Array()
+var _fold := PackedFloat32Array()
+var _envelopes := PackedFloat64Array()
+var _planes := PackedFloat64Array()
+var _heights := PackedFloat64Array()
+var _recesses := PackedFloat64Array()
+# The last course of the previous bed, then the four courses of the current one.
+var _points := PackedVector3Array()
+var _shades := PackedColorArray()
+var _quad := PackedVector3Array()
+var _quad_shades := PackedColorArray()
+var _quad_uvs: Array[PackedVector2Array] = []
+var _bevel_shades := PackedColorArray()
 
 
-static func _solid_side(level: Level, vertex: Vector2i, owner: Vector2i) -> Vector2:
-	var inside := Vector2.ZERO
-	var solid_count := 0
-	for offset: Vector2i in [Vector2i(-1,-1), Vector2i(0,-1), Vector2i(-1,0), Vector2i.ZERO]:
-		if not level.is_open(vertex + offset):
-			solid_count += 1
-			inside += Vector2(offset) + Vector2.ONE * 0.5
-	# A diagonal contact belongs to two separate rock banks. Bevel each into its own cell.
-	if solid_count == 2 and inside == Vector2.ZERO:
-		inside = Vector2(owner - vertex) + Vector2.ONE * 0.5
-	return inside.normalized()
+func _init(ground: Level) -> void:
+	level = ground
+	row_length = level.size + MARGIN + 1
+	origin = row_length + MARGIN
+	var cells := row_length * (level.size + REACH + 2)
+	solid.resize(cells)
+	solid.fill(0)
+	rims.resize(cells)
+	reliefs.resize(cells)
+	sides.resize(cells)
+	crests.resize(cells)
+	forked.resize(cells)
+	forked.fill(0)
+	_columns.resize(COLUMNS)
+	_columns[0] = 0.0
+	_columns[COLUMNS - 1] = 1.0
+	_toe.resize(COLUMNS)
+	_shoulder.resize(COLUMNS)
+	_normals.resize(COLUMNS)
+	_projection.resize(COLUMNS)
+	_datum.resize(COLUMNS)
+	_fold.resize(COLUMNS)
+	_envelopes.resize(COLUMNS)
+	_planes.resize(COLUMNS)
+	_heights.resize(BED_ROWS.size())
+	_recesses.resize(BED_ROWS.size())
+	_points.resize(COLUMNS * (BED_ROWS.size() + 1))
+	_shades.resize(COLUMNS * (BED_ROWS.size() + 1))
+	_quad.resize(4)
+	_quad_shades.resize(4)
+	for j in COLUMNS - 1:
+		var uvs := PackedVector2Array()
+		uvs.resize(4)
+		_quad_uvs.append(uvs)
+	_bevel_shades.resize(4)
+	_bevel_shades.fill(BEVEL_SHADE)
+
+
+## Rows -1 to `last_row()` must be surveyed in order before any face is built.
+func last_row() -> int:
+	return level.size + REACH
+
+
+func survey_row(y: int) -> void:
+	var size := level.size
+	var index := origin + y * row_length - MARGIN
+	for x in range(-MARGIN, size + 1):
+		var cell := Vector2i(x, y)
+		if not level.is_open(cell):
+			solid[index] = 1
+			if y >= 0:
+				var rim := level.rim_height(cell)
+				rims[index] = rim
+				reliefs[index] = rim - level.floor_height(level.center_of(cell))
+		elif solid[index - 1] + solid[index - row_length] + solid[index - row_length - 1] > 0:
+			# An open cell's corner still carries the rim of the rock beside it.
+			rims[index] = level.rim_height(cell)
+		index += 1
+	if y < 0 or y > size:
+		return
+	var phase := level.cliff_phase
+	index = origin + y * row_length
+	for x in size + 1:
+		var inside := Vector2.ZERO
+		var banks := 0
+		if solid[index - row_length - 1] == 1:
+			banks += 1
+			inside += Vector2(-0.5, -0.5)
+		if solid[index - row_length] == 1:
+			banks += 1
+			inside += Vector2(0.5, -0.5)
+		if solid[index - 1] == 1:
+			banks += 1
+			inside += Vector2(-0.5, 0.5)
+		if solid[index] == 1:
+			banks += 1
+			inside += Vector2(0.5, 0.5)
+		if banks == 2 and inside == Vector2.ZERO:
+			forked[index] = 1
+		elif banks > 0:
+			var side := inside.normalized()
+			sides[index] = side
+			var at := Vector2(x, y) * level.cell_size
+			var rim := at + side * _rim_inset(at, phase)
+			crests[index] = Vector3(rim.x, rims[index], rim.y)
+		index += 1
+
+
+func _solid_side(vertex: Vector2i, owner: Vector2i) -> Vector2:
+	var index := origin + vertex.y * row_length + vertex.x
+	if forked[index] == 1:
+		# A diagonal contact belongs to two separate rock banks. Bevel each into its own cell.
+		return (Vector2(owner - vertex) + Vector2.ONE * 0.5).normalized()
+	return sides[index]
 
 
 static func _rim_inset(at: Vector2, phase: float) -> float:
 	return 0.60 + 0.14 * sin(at.dot(Vector2(0.37, 0.23)) + phase)
 
 
-static func crest(level: Level, vertex: Vector2i, owner: Vector2i) -> Vector3:
+func crest(vertex: Vector2i, owner: Vector2i) -> Vector3:
+	var index := origin + vertex.y * row_length + vertex.x
+	if forked[index] == 0:
+		return crests[index]
 	var at := Vector2(vertex) * level.cell_size
-	var rim := at + _solid_side(level, vertex, owner) * _rim_inset(at, level.cliff_phase)
-	return Vector3(rim.x, level.rim_height(vertex), rim.y)
+	var rim := at + _solid_side(vertex, owner) * _rim_inset(at, level.cliff_phase)
+	return Vector3(rim.x, rims[index], rim.y)
 
 
-static func build(st: SurfaceTool, level: Level, start: Vector2i, end: Vector2i, owner: Vector2i, geology: int) -> PackedVector3Array:
+func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geology: int) -> PackedVector3Array:
 	var direction := Vector2(end - start)
-	var normal_a := _solid_side(level, start, owner)
-	var normal_b := _solid_side(level, end, owner)
-	var at := Vector2(start) * level.cell_size
+	var normal_a := _solid_side(start, owner)
+	var normal_b := _solid_side(end, owner)
+	var cell_size := level.cell_size
+	var at := Vector2(start) * cell_size
 	var phase := level.cliff_phase
-	var rng := RandomNumberGenerator.new()
+	var rng := _rng
 	rng.seed = hash(Vector3i(start.x + end.x, start.y + end.y, roundi(phase * 1000)))
 	var split := rng.randf_range(0.26, 0.72)
 	var width := rng.randf_range(0.048, 0.115)
@@ -51,26 +183,37 @@ static func build(st: SurfaceTool, level: Level, start: Vector2i, end: Vector2i,
 	var lean := rng.randf_range(-0.35, 0.35)
 	var slip := rng.randf_range(-0.21, 0.21)
 	var debris := rng.randf() < 0.34
-	var columns := [0.0, split * 0.46, split - width, split, split + width * 0.85, lerpf(split, 1.0, 0.57), 1.0]
+	var columns := _columns
+	columns[1] = split * 0.46
+	columns[2] = split - width
+	columns[3] = split
+	columns[4] = split + width * 0.85
+	columns[5] = lerpf(split, 1.0, 0.57)
 	var bedding: Vector4 = BEDS[geology]
-	var toe := PackedVector3Array()
+	var thickness := bedding.x
+	var toe := _toe
 	var crown := PackedVector3Array()
-	var shoulder := PackedVector3Array()
-	var normals := PackedVector2Array()
-	var projection := PackedFloat32Array()
-	var datum := PackedFloat32Array()
-	var fold := PackedFloat32Array()
-	var crest_a := level.rim_height(start)
-	var crest_b := level.rim_height(end)
+	crown.resize(COLUMNS)
+	var shoulder := _shoulder
+	var normals := _normals
+	var projection := _projection
+	var datum := _datum
+	var fold := _fold
+	var envelopes := _envelopes
+	var planes := _planes
+	var crest_a := rims[origin + start.y * row_length + start.x]
+	var crest_b := rims[origin + end.y * row_length + end.x]
 	var min_bed := INF
 	var max_bed := -INF
-	for j in columns.size():
-		var u: float = columns[j]
-		var p := at + direction * (level.cell_size * u)
+	# Bed height that lifts a course onto the shoulder of every column.
+	var summit := -INF
+	for j in COLUMNS:
+		var u := columns[j]
+		var p := at + direction * (cell_size * u)
 		var bank := normal_a.lerp(normal_b, u).normalized()
 		if j == 0:
 			bank = normal_a
-		elif j == columns.size()-1:
+		elif j == COLUMNS - 1:
 			bank = normal_b
 		var envelope := 4.0 * u * (1.0 - u)
 		var cleft := gap if j == 3 else 0.0
@@ -79,96 +222,192 @@ static func build(st: SurfaceTool, level: Level, start: Vector2i, end: Vector2i,
 		var rim := p + tilt + direction * (envelope * lean * 0.36)
 		var y := lerpf(crest_a, crest_b, u) + envelope * (flank * 0.64 - cleft * 0.51)
 		var foot := p + bank * (0.14 + (0.47 if debris else 0.15) * envelope + cleft * 0.4)
-		toe.append(level.on_floor(foot, -0.08))
-		if j == 0 or j == columns.size()-1:
+		var base := level.on_floor(foot, -0.08)
+		toe[j] = base
+		if j == 0 or j == COLUMNS - 1:
 			y = crest_a if j == 0 else crest_b
-		crown.append(Vector3(rim.x, y, rim.y))
+		var top := Vector3(rim.x, y, rim.y)
+		crown[j] = top
 		var wear := 0.115 + 0.065 * sin(p.dot(Vector2(0.61,-0.43)) + phase)
-		shoulder.append(crown[j] - Vector3(bank.x * wear, wear * 1.17, bank.y * wear))
-		normals.append(bank)
+		shoulder[j] = top - Vector3(bank.x * wear, wear * 1.17, bank.y * wear)
+		normals[j] = bank
 		var weights := (bank * bank) * (bank * bank)
-		projection.append(1.0 + weights.x / maxf(0.001, weights.x+weights.y))
+		projection[j] = 1.0 + weights.x / maxf(0.001, weights.x+weights.y)
 		var dip := p.x*bedding.y + p.y*bedding.z + 0.29*sin(p.dot(Vector2(0.18,-0.14)) + phase)
 		dip += 0.12 * sin(p.dot(Vector2(0.52,0.37)) + phase) + envelope * flank * 0.84
-		datum.append(dip)
-		fold.append(p.dot(Vector2(0.48, 0.34)) + phase)
-		min_bed = minf(min_bed, (toe[j].y - dip) / bedding.x)
-		max_bed = maxf(max_bed, (y - dip) / bedding.x)
+		datum[j] = dip
+		fold[j] = p.dot(Vector2(0.48, 0.34)) + phase
+		min_bed = minf(min_bed, (base.y - dip) / thickness)
+		max_bed = maxf(max_bed, (y - dip) / thickness)
+		envelopes[j] = envelope
+		planes[j] = slip * (u - split) * envelope
+		summit = maxf(summit, shoulder[j].y - datum[j])
+	# Finish stores the baked shade and the projection axis. A zero axis uses
+	# triplanar mapping on the unaligned talus. Face axes occupy [1, 2].
+	for j in COLUMNS - 1:
+		var uvs := _quad_uvs[j]
+		var near := Vector2(projection[j], 0.0)
+		var far := Vector2(projection[j + 1], 0.0)
+		uvs[0] = near
+		uvs[1] = far
+		uvs[2] = far
+		uvs[3] = near
 
-	var previous := PackedVector3Array()
-	var previous_finish := PackedVector2Array()
+	var heights := _heights
+	var recesses := _recesses
+	for k in BED_ROWS.size():
+		recesses[k] = RECESS[k] * bedding.w
+	var points := _points
+	var shades := _shades
+	var quad := _quad
+	var quad_shades := _quad_shades
+	var wide_joint := gap > 0.19
+	var group := -1
+	var first_course := 2
+	# The margin outweighs any rounding in the clamp against the shoulder.
+	var clear := summit + 0.000001
 	# Bed indices are in world space so a course continues around corners and
 	# across a sloping floor. Clamp partial beds exactly onto the foot and cap.
 	for bed in range(floori(min_bed - 0.16), ceili(max_bed + 0.16) + 1):
 		var bed_bottom := bed + 0.15 * sin(bed * 2.06 + phase)
 		var bed_top := bed + 1.0 + 0.15 * sin((bed + 1) * 2.06 + phase)
+		# Courses only rise. The first one clear of every shoulder lies along the shoulders,
+		# and so would each course after it: none of those would add any rock.
+		var courses := BED_ROWS.size()
 		for k in BED_ROWS.size():
-			var row := PackedVector3Array()
-			var finish := PackedVector2Array()
-			var height := lerpf(bed_bottom, bed_top, BED_ROWS[k]) * bedding.x
-			for j in columns.size():
-				var u: float = columns[j]
-				var y := clampf(datum[j] + height, toe[j].y, shoulder[j].y)
-				if y < toe[j].y + 0.001:
-					row.append(toe[j])
-					finish.append(Vector2(0.93, projection[j]))
-					continue
-				if y > shoulder[j].y - 0.001:
-					row.append(shoulder[j])
-					finish.append(Vector2(0.967, projection[j]))
-					continue
-				var t := inverse_lerp(toe[j].y, shoulder[j].y, y)
-				var envelope := 4.0 * u * (1.0 - u)
-				var cleft := gap if j == 3 else 0.0
-				var bed_strength := 0.10 + 0.90 * pow(0.5 + 0.5*sin(bed*2.38 + fold[j]*0.84), 1.4)
-				var recess: float = RECESS[k] * bedding.w * bed_strength
-				# Let a joint widen, kink and die out where the next bed sheared.
-				var joint := cleft * (0.64 + 0.36 * sin(y*1.61 + fold[j]))
-				var face_plane := slip * (u - split) * envelope + 0.10 * cos(fold[j] + y*0.36)
-				var exposed := smoothstep(0.0, 0.38, y-toe[j].y) * smoothstep(0.0, 0.18, shoulder[j].y-y)
-				var p := toe[j].lerp(shoulder[j], t)
-				var displacement := normals[j] * (recess + joint + face_plane)
-				displacement += direction * (envelope * (0.12*sin(y*1.12 + fold[j]) + lean*(t-0.5)))
-				p += Vector3(displacement.x, 0.0, displacement.y) * exposed
-				p.y = y
-				row.append(p)
-				var shade := 0.93 + 0.037*t - (0.13*bed_strength*maxf(RECESS[k],0.0) + joint*0.51)*exposed
-				finish.append(Vector2(shade, projection[j]))
-			if not previous.is_empty():
-				for j in range(columns.size()-1):
-					# The lip and fracture walls keep a crease. Broad planes share normals.
-					st.set_smooth_group(1 + int(k == 0)*2 + int(gap > 0.19 and (j == 2 or j == 3))*4)
-					if not row[j+1].is_equal_approx(previous[j+1]):
-						_triangle(st, row[j], row[j+1], previous[j+1], finish[j], finish[j+1], previous_finish[j+1])
-					if not row[j].is_equal_approx(previous[j]):
-						_triangle(st, row[j], previous[j+1], previous[j], finish[j], previous_finish[j+1], previous_finish[j])
-			previous = row
-			previous_finish = finish
+			heights[k] = lerpf(bed_bottom, bed_top, BED_ROWS[k]) * thickness
+			if heights[k] > clear:
+				courses = k + 1
+				break
+		var beat := bed * 2.38
+		for j in COLUMNS:
+			var foot := toe[j]
+			var ridge := shoulder[j]
+			var low := foot.y
+			var high := ridge.y
+			var low_edge := low + 0.001
+			var high_edge := high - 0.001
+			var level_mark: float = datum[j]
+			var slot := COLUMNS + j
+			# One strength per bed and column, worked out only where the bed is exposed.
+			var bed_strength := -1.0
+			var crease := 0.0
+			var envelope := 0.0
+			var bank := Vector2.ZERO
+			for k in courses:
+				var y := clampf(level_mark + heights[k], low, high)
+				if y < low_edge:
+					points[slot] = foot
+					shades[slot] = FOOT_SHADE
+				elif y > high_edge:
+					points[slot] = ridge
+					shades[slot] = SHOULDER_SHADE
+				else:
+					if bed_strength < 0.0:
+						crease = fold[j]
+						bed_strength = 0.10 + 0.90 * pow(0.5 + 0.5*sin(beat + crease*0.84), 1.4)
+						envelope = envelopes[j]
+						bank = normals[j]
+					var t := inverse_lerp(low, high, y)
+					var recess: float = recesses[k] * bed_strength
+					# Let a joint widen, kink and die out where the next bed sheared.
+					var joint := 0.0
+					if j == 3:
+						joint = gap * (0.64 + 0.36 * sin(y*1.61 + crease))
+					var face_plane := planes[j] + 0.10 * cos(crease + y*0.36)
+					var exposed := smoothstep(0.0, 0.38, y-low) * smoothstep(0.0, 0.18, high-y)
+					var p := foot.lerp(ridge, t)
+					var displacement := bank * (recess + joint + face_plane)
+					displacement += direction * (envelope * (0.12*sin(y*1.12 + crease) + lean*(t-0.5)))
+					p += Vector3(displacement.x, 0.0, displacement.y) * exposed
+					p.y = y
+					points[slot] = p
+					var shade := 0.93 + 0.037*t - (0.13*bed_strength*maxf(RECESS[k],0.0) + joint*0.51)*exposed
+					shades[slot] = Color(shade, shade, shade)
+				slot += COLUMNS
+		for course in range(first_course, courses + 1):
+			# The lip and fracture walls keep a crease. Broad planes share normals.
+			var plane_group := 3 if course == 1 else 1
+			var slot := course * COLUMNS
+			var below := slot - COLUMNS
+			var near_moved := not points[slot].is_equal_approx(points[below])
+			for j in COLUMNS - 1:
+				slot += 1
+				below += 1
+				var far_moved := not points[slot].is_equal_approx(points[below])
+				if near_moved or far_moved:
+					var wanted := plane_group + 4 if wide_joint and (j == 2 or j == 3) else plane_group
+					if wanted != group:
+						st.set_smooth_group(wanted)
+						group = wanted
+					var uvs := _quad_uvs[j]
+					if near_moved and far_moved:
+						quad[0] = points[slot - 1]
+						quad[1] = points[slot]
+						quad[2] = points[below]
+						quad[3] = points[below - 1]
+						quad_shades[0] = shades[slot - 1]
+						quad_shades[1] = shades[slot]
+						quad_shades[2] = shades[below]
+						quad_shades[3] = shades[below - 1]
+						st.add_triangle_fan(quad, uvs, quad_shades)
+					elif far_moved:
+						st.set_color(shades[slot - 1])
+						st.set_uv(uvs[0])
+						st.add_vertex(points[slot - 1])
+						st.set_color(shades[slot])
+						st.set_uv(uvs[1])
+						st.add_vertex(points[slot])
+						st.set_color(shades[below])
+						st.add_vertex(points[below])
+					else:
+						st.set_color(shades[slot - 1])
+						st.set_uv(uvs[0])
+						st.add_vertex(points[slot - 1])
+						st.set_color(shades[below])
+						st.set_uv(uvs[1])
+						st.add_vertex(points[below])
+						st.set_color(shades[below - 1])
+						st.set_uv(uvs[0])
+						st.add_vertex(points[below - 1])
+				near_moved = far_moved
+		if heights[courses - 1] > clear:
+			break
+		first_course = 1
+		var last := BED_ROWS.size() * COLUMNS
+		for j in COLUMNS:
+			points[j] = points[last + j]
+			shades[j] = shades[last + j]
 	# A chipped shoulder catches a narrow strip of sky light at the skyline.
 	# Round only this bevel, keeping the broad fracture planes below it intact.
 	st.set_smooth_group(1)
-	for j in range(columns.size()-1):
-		var a := Vector2(0.96, projection[j])
-		var b := Vector2(0.96, projection[j+1])
-		_triangle(st, crown[j], crown[j+1], shoulder[j+1], a, b, b)
-		_triangle(st, crown[j], shoulder[j+1], shoulder[j], a, b, a)
+	for j in COLUMNS - 1:
+		quad[0] = crown[j]
+		quad[1] = crown[j + 1]
+		quad[2] = shoulder[j + 1]
+		quad[3] = shoulder[j]
+		st.add_triangle_fan(quad, _quad_uvs[j], _bevel_shades)
 	if debris:
-		_spalls(st, level, at, direction, split, geology, rng)
+		_spalls(st, at, direction, split, geology)
 	st.set_smooth_group(0)
 	return crown
 
 
 ## Fallen wedges sit in the recess at the foot of the parent face. Keep the
 ## whole pile behind the cell boundary so the visible scree preserves clearance.
-static func _spalls(st: SurfaceTool, level: Level, at: Vector2, along: Vector2, split: float, geology: int, rng: RandomNumberGenerator) -> void:
-	const FOOT := Vector2(0.78, 0.0)
-	const BELT := Vector2(0.90, 0.0)
-	const TOP := Vector2(0.95, 0.0)
+func _spalls(st: SurfaceTool, at: Vector2, along: Vector2, split: float, geology: int) -> void:
+	const FOOT := Color(0.78, 0.78, 0.78)
+	const BELT := Color(0.90, 0.90, 0.90)
+	const TOP := Color(0.95, 0.95, 0.95)
+	var rng := _rng
+	var cell_size := level.cell_size
 	var inward := Vector2(along.y, -along.x)
+	# Talus is unaligned: a zero projection axis for every vertex of the pile.
+	st.set_uv(Vector2.ZERO)
 	for i in rng.randi_range(2, 5):
 		var radius := rng.randf_range(0.19, 0.46) * (1.0 if i == 0 else 0.61)
 		var depth := radius * rng.randf_range(0.56, 0.86)
-		var length := clampf(split*level.cell_size+rng.randf_range(-0.60,0.60), radius+0.04, level.cell_size-radius-0.04)
+		var length := clampf(split*cell_size+rng.randf_range(-0.60,0.60), radius+0.04, cell_size-radius-0.04)
 		var center := at + along*length + inward*(depth+rng.randf_range(0.024,0.17))
 		var height := radius * rng.randf_range(0.59, 1.38) * (0.69 if geology == 2 else 1.0)
 		var grade := level.floor_height(center)
@@ -190,24 +429,27 @@ static func _spalls(st: SurfaceTool, level: Level, at: Vector2, along: Vector2, 
 		for k in count:
 			var j := (k+1)%count
 			st.set_smooth_group(11+k)
-			_triangle(st,bottom[k],belt[j],bottom[j],FOOT,BELT,FOOT)
-			_triangle(st,bottom[k],belt[k],belt[j],FOOT,BELT,BELT)
-			_triangle(st,belt[k],top[j],belt[j],BELT,TOP,BELT)
-			_triangle(st,belt[k],top[k],top[j],BELT,TOP,TOP)
+			st.set_color(FOOT)
+			st.add_vertex(bottom[k])
+			st.set_color(BELT)
+			st.add_vertex(belt[j])
+			st.set_color(FOOT)
+			st.add_vertex(bottom[j])
+			st.add_vertex(bottom[k])
+			st.set_color(BELT)
+			st.add_vertex(belt[k])
+			st.add_vertex(belt[j])
+			st.add_vertex(belt[k])
+			st.set_color(TOP)
+			st.add_vertex(top[j])
+			st.set_color(BELT)
+			st.add_vertex(belt[j])
+			st.add_vertex(belt[k])
+			st.set_color(TOP)
+			st.add_vertex(top[k])
+			st.add_vertex(top[j])
 		st.set_smooth_group(20)
 		for k in range(1,count-1):
-			_triangle(st,top[0],top[k+1],top[k],TOP,TOP,TOP)
-
-
-# Finish stores the baked shade and the projection axis. A zero axis uses
-# triplanar mapping on the unaligned talus. Face axes occupy [1, 2].
-static func _vertex(st: SurfaceTool, point: Vector3, finish: Vector2) -> void:
-	st.set_color(Color(finish.x, finish.x, finish.x))
-	st.set_uv(Vector2(finish.y, 0.0))
-	st.add_vertex(point)
-
-
-static func _triangle(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, fa: Vector2, fb: Vector2, fc: Vector2) -> void:
-	_vertex(st, a, fa)
-	_vertex(st, b, fb)
-	_vertex(st, c, fc)
+			st.add_vertex(top[0])
+			st.add_vertex(top[k+1])
+			st.add_vertex(top[k])
