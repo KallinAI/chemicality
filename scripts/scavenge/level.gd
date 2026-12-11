@@ -178,15 +178,20 @@ func cell_at(p: Vector2) -> Vector2i:
 func footprint_open(p: Vector2, radius: float) -> bool:
 	if p.distance_squared_to(ridge_pod) < (POD_RADIUS + radius) ** 2:
 		return false
+	# cell_at for both corners, written out: every moving body asks this several times a step.
 	var extent := Vector2.ONE * radius
-	var first := cell_at(p - extent)
-	var last := cell_at(p + extent)
-	if first.x < 0 or first.y < 0 or last.x >= size or last.y >= size:
+	var low := p - extent
+	var high := p + extent
+	var left := floori(low.x / cell_size)
+	var top := floori(low.y / cell_size)
+	var right := floori(high.x / cell_size)
+	var bottom := floori(high.y / cell_size)
+	if left < 0 or top < 0 or right >= size or bottom >= size:
 		return false
-	var top := first.y * size
-	var bottom := last.y * size
-	return grid[top + first.x] == 1 and grid[top + last.x] == 1 \
-		and grid[bottom + first.x] == 1 and grid[bottom + last.x] == 1
+	top *= size
+	bottom *= size
+	return grid[top + left] == 1 and grid[top + right] == 1 \
+		and grid[bottom + left] == 1 and grid[bottom + right] == 1
 
 
 ## An entirely open rectangle proves the straight sweep through it is clear.
@@ -201,13 +206,23 @@ func sweep_bounds_open(a: Vector2, b: Vector2, radius: float) -> bool:
 	if low.x <= lander_at.x + LANDER_BOUND and high.x >= lander_at.x - LANDER_BOUND \
 			and low.y <= lander_at.y + LANDER_BOUND and high.y >= lander_at.y - LANDER_BOUND:
 		return false
-	var first := cell_at(low)
-	var last := cell_at(high)
-	if first.x < 0 or first.y < 0 or last.x >= size or last.y >= size:
+	var left := floori(low.x / cell_size)
+	var top := floori(low.y / cell_size)
+	var right := floori(high.x / cell_size)
+	var bottom := floori(high.y / cell_size)
+	if left < 0 or top < 0 or right >= size or bottom >= size:
 		return false
-	for y in range(first.y, last.y + 1):
+	# A single step and a short stretch of a path cover two cells a side at most: their corners.
+	var across := right - left
+	var down := bottom - top
+	if (across == 0 or across == 1) and (down == 0 or down == 1):
+		top *= size
+		bottom *= size
+		return grid[top + left] == 1 and grid[top + right] == 1 \
+			and grid[bottom + left] == 1 and grid[bottom + right] == 1
+	for y in range(top, bottom + 1):
 		var row := y * size
-		for x in range(first.x, last.x + 1):
+		for x in range(left, right + 1):
 			if grid[row + x] != 1:
 				return false
 	return true
@@ -483,14 +498,60 @@ func distances(from: Vector2i) -> PackedInt32Array:
 	var start_index := _index(from)
 	dist[start_index] = 0
 	unvisited[start_index] = 0
-	var queue := PackedInt32Array([start_index])
+	# A cell away from the map's rim and the hull has all four neighbors and no clipped link,
+	# so it can step to them directly. The rest keep the checked steps below.
+	var area := unvisited.size()
+	var guarded := PackedByteArray()
+	guarded.resize(area)
+	if area == size * size:
+		for i in size:
+			guarded[i] = 1
+			guarded[area - size + i] = 1
+			guarded[i * size] = 1
+			guarded[i * size + size - 1] = 1
+		for cell: int in hull_edges:
+			if cell >= 0 and cell < area:
+				guarded[cell] = 1
+	else:
+		guarded.fill(1)
+	# Each cell is queued once at most, so the queue never outgrows the map.
+	var queue := PackedInt32Array()
+	queue.resize(area + 1)
+	queue[0] = start_index
 	var offsets := PackedInt32Array([-1, 1, -size, size])
 	var head := 0
-	while head < queue.size():
+	var tail := 1
+	while head < tail:
 		var cell := queue[head]
 		head += 1
-		var x := cell % size
 		var next_distance := dist[cell] + 1
+		if guarded[cell] == 0:
+			var beside := cell - 1
+			if unvisited[beside] == 1:
+				unvisited[beside] = 0
+				dist[beside] = next_distance
+				queue[tail] = beside
+				tail += 1
+			beside = cell + 1
+			if unvisited[beside] == 1:
+				unvisited[beside] = 0
+				dist[beside] = next_distance
+				queue[tail] = beside
+				tail += 1
+			beside = cell - size
+			if unvisited[beside] == 1:
+				unvisited[beside] = 0
+				dist[beside] = next_distance
+				queue[tail] = beside
+				tail += 1
+			beside = cell + size
+			if unvisited[beside] == 1:
+				unvisited[beside] = 0
+				dist[beside] = next_distance
+				queue[tail] = beside
+				tail += 1
+			continue
+		var x := cell % size
 		var clipped: int = hull_edges.get(cell, 0)
 		for side in 4:
 			if clipped & (1 << side):
@@ -499,10 +560,11 @@ func distances(from: Vector2i) -> PackedInt32Array:
 			if (offset == -1 and x == 0) or (offset == 1 and x == size - 1):
 				continue
 			var next := cell + offset
-			if next >= 0 and next < unvisited.size() and unvisited[next] == 1:
+			if next >= 0 and next < area and unvisited[next] == 1:
 				unvisited[next] = 0
 				dist[next] = next_distance
-				queue.append(next)
+				queue[tail] = next
+				tail += 1
 	return dist
 
 
@@ -514,9 +576,13 @@ func downhill(cell: Vector2i, field: PackedInt32Array) -> Vector2:
 	var distance := field[index] if is_open(cell) else -1
 	for side in 4:
 		var neighbor: Vector2i = cell + NEIGHBORS[side]
-		if clipped & (1 << side) or not is_open(neighbor):
+		# is_open and _index, written out: each pursuing creature follows the field every step.
+		if clipped & (1 << side) or neighbor.x < 0 or neighbor.y < 0 or neighbor.x >= size or neighbor.y >= size:
 			continue
-		var steps := field[_index(neighbor)]
+		var beside := neighbor.y * size + neighbor.x
+		if grid[beside] != 1:
+			continue
+		var steps := field[beside]
 		if steps >= 0 and (distance < 0 or steps < distance):
 			best = neighbor
 			distance = steps
@@ -563,4 +629,34 @@ func ray_to_wall(origin: Vector2, dir: Vector2, max_dist: float, eye_height := -
 func line_of_sight(a: Vector2, b: Vector2) -> bool:
 	var d := b - a
 	var length := d.length()
-	return length < 0.001 or ray_to_wall(a, d / length, length) >= length - 0.01
+	if length < 0.001:
+		return true
+	# ray_to_wall's ground trace, written out here with whole-number cell steps: every awake
+	# creature checks its sight of the survivor each step. A wall within the last centimeter
+	# still counts as seen, as it does when comparing ray_to_wall's distance.
+	var dir := d / length
+	var pos := a / cell_size
+	var cell_x := floori(pos.x)
+	var cell_y := floori(pos.y)
+	var step_x := 1 if dir.x >= 0 else -1
+	var step_y := 1 if dir.y >= 0 else -1
+	var delta := Vector2(INF if dir.x == 0 else absf(1.0 / dir.x), INF if dir.y == 0 else absf(1.0 / dir.y))
+	var side := Vector2(
+		((cell_x + 1 - pos.x) if dir.x >= 0 else (pos.x - cell_x)) * delta.x,
+		((cell_y + 1 - pos.y) if dir.y >= 0 else (pos.y - cell_y)) * delta.y)
+	var limit := length / cell_size
+	var t := 0.0
+	while t < limit:
+		if side.x < side.y:
+			t = side.x
+			side.x += delta.x
+			cell_x += step_x
+		else:
+			t = side.y
+			side.y += delta.y
+			cell_y += step_y
+		if t >= limit:
+			break
+		if cell_x < 0 or cell_y < 0 or cell_x >= size or cell_y >= size or grid[cell_y * size + cell_x] != 1:
+			return t * cell_size >= length - 0.01
+	return true

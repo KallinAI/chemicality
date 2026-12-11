@@ -660,6 +660,11 @@ func _walk(dt: float, move: Vector2) -> void:
 ## Moves a circle of `radius` by `delta`, sliding along walls one axis at a time.
 func _slide(from: Vector2, delta: Vector2, radius: float) -> Vector2:
 	var p := from
+	# Over open ground both axes move, and one look at the cells under the step proves it.
+	if level.sweep_bounds_open(from, from + delta, radius):
+		p.x += delta.x
+		p.y += delta.y
+		return p
 	if not _blocked(p + Vector2(delta.x, 0), radius):
 		p.x += delta.x
 	if not _blocked(p + Vector2(0, delta.y), radius):
@@ -731,7 +736,15 @@ func _enemy_trace(origin: Vector3, ray: Vector3, distance: float, round_radius :
 	var planar_scale := flat.length()
 	var forward_dir := flat / planar_scale
 	var target := {}
+	var from := Vector2(origin.x, origin.z)
 	for enemy: Dictionary in enemies:
+		# Most creatures stand well off the line of fire. This is _body_entry's own first test,
+		# made here to save the call for each of them.
+		var delta: Vector2 = enemy["pos"] - from
+		var side := delta.cross(forward_dir)
+		var radius := hit_radius(enemy) + round_radius
+		if radius * radius - side * side < 0.0:
+			continue
 		var hit := _body_entry(enemy, origin, forward_dir, planar_scale, ray.y, distance, round_radius)
 		if hit < distance:
 			distance = hit
@@ -985,23 +998,33 @@ func _hurt(amount: float, from: Vector2, hazard := false) -> void:
 func _update_enemies(dt: float) -> void:
 	var here := level.cell_at(pos)
 	var player_radius := float(cfg["player"]["radius"])
+	# Most of the map sleeps through most steps, so a sleeping creature's turn is kept short:
+	# the pack's settings are read once, and a timer already at zero is not written back.
+	var sight := float(cfg["sight"])
+	var guardian_wake := float(cfg.get("guardian_wake", 8.0))
+	var farthest_wake := maxf(sight, guardian_wake)
+	var near_pod := pos.distance_squared_to(level.ridge_pod) < 100.0
 	for e in enemies:
 		if state != "playing":
 			return
-		e["flash"] = maxf(0.0, e["flash"] - dt)
+		if e["flash"] != 0.0:
+			e["flash"] = maxf(0.0, e["flash"] - dt)
 		e["spit_windup"] = false
-		e["cooldown"] = maxf(0.0, e["cooldown"] - dt)
-		e["rush_time"] = maxf(0.0, e["rush_time"] - dt)
-		e["rush_ready"] = maxf(0.0, e["rush_ready"] - dt)
-		e["charge_ready"] = maxf(0.0, e["charge_ready"] - dt)
+		if e["cooldown"] != 0.0:
+			e["cooldown"] = maxf(0.0, e["cooldown"] - dt)
+		if e["rush_time"] != 0.0:
+			e["rush_time"] = maxf(0.0, e["rush_time"] - dt)
+		if e["rush_ready"] != 0.0:
+			e["rush_ready"] = maxf(0.0, e["rush_ready"] - dt)
+		if e["charge_ready"] != 0.0:
+			e["charge_ready"] = maxf(0.0, e["charge_ready"] - dt)
 		var at: Vector2 = e["pos"]
 		var to := pos - at
 		var dist := to.length()
 		if not e["awake"]:
-			var wake := float(cfg.get("guardian_wake", 8.0)) if e["guardian"] else float(cfg["sight"])
-			if e.get("pod_guard", false) and pos.distance_squared_to(level.ridge_pod) < 100.0:
+			if near_pod and e.get("pod_guard", false):
 				e["awake"] = true
-			elif dist < wake and level.line_of_sight(e["pos"], pos):
+			elif dist < farthest_wake and dist < (guardian_wake if e["guardian"] else sight) and level.line_of_sight(at, pos):
 				e["awake"] = true
 			continue
 		if e["stagger"] > 0.0:
@@ -1009,6 +1032,8 @@ func _update_enemies(dt: float) -> void:
 			continue
 		if e["charge_state"] != "":
 			_charging(e, dt)
+			# A charge that lands shoves the survivor.
+			near_pod = pos.distance_squared_to(level.ridge_pod) < 100.0
 			continue
 		var reach: float = e["reach"] + player_radius
 		var slam: Dictionary = e["slam"]
@@ -1153,11 +1178,26 @@ func _crossfire_spot(e: Dictionary, at: Vector2) -> Vector2:
 ## Sample the footprint used by movement along a straight segment.
 func _clear_path(a: Vector2, b: Vector2, radius: float) -> bool:
 	var steps := maxi(1, ceili(a.distance_to(b) / 0.20))
-	if steps > 2 and level.sweep_bounds_open(a, b, radius):
+	if level.sweep_bounds_open(a, b, radius):
 		return true
-	for i in range(1, steps + 1):
-		if _blocked(a.lerp(b, float(i) / steps), radius):
-			return false
+	# Every creature, the companion and the escort sweep paths each step. The far end is the
+	# likeliest footprint to be blocked (a flank inside a wall, a survivor against one), so it
+	# goes first. The rest are taken a stretch at a time: one over open ground passes whole, and
+	# only a short stretch that touches a wall, the pod or the hull has each footprint checked.
+	if _blocked(a.lerp(b, 1.0), radius):
+		return false
+	var i := 1
+	while i < steps:
+		var far := mini(steps - 1, i + 23)
+		if far - i < 6 or not level.sweep_bounds_open(a.lerp(b, float(i) / steps), a.lerp(b, float(far) / steps), radius):
+			while i <= far:
+				var last := mini(far, i + 5)
+				if not level.sweep_bounds_open(a.lerp(b, float(i) / steps), a.lerp(b, float(last) / steps), radius):
+					for j in range(i, last + 1):
+						if _blocked(a.lerp(b, float(j) / steps), radius):
+							return false
+				i = last + 1
+		i = far + 1
 	return true
 
 
@@ -1261,6 +1301,16 @@ func _downhill(from: Vector2, here: Vector2i) -> Vector2:
 
 
 func _collect() -> void:
+	# Most steps nothing is in reach, and one quick pass over the field shows it.
+	var near := false
+	for p in pickups:
+		var at: Vector2 = p["pos"]
+		if pos.distance_squared_to(at) > 0.9 * 0.9:
+			continue
+		near = true
+		break
+	if not near:
+		return
 	var i := 0
 	while i < pickups.size():
 		var p: Dictionary = pickups[i]
