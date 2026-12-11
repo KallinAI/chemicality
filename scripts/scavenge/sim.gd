@@ -660,6 +660,11 @@ func _walk(dt: float, move: Vector2) -> void:
 ## Moves a circle of `radius` by `delta`, sliding along walls one axis at a time.
 func _slide(from: Vector2, delta: Vector2, radius: float) -> Vector2:
 	var p := from
+	# Over open ground both axes move, and one look at the cells under the step proves it.
+	if level.sweep_bounds_open(from, from + delta, radius):
+		p.x += delta.x
+		p.y += delta.y
+		return p
 	if not _blocked(p + Vector2(delta.x, 0), radius):
 		p.x += delta.x
 	if not _blocked(p + Vector2(0, delta.y), radius):
@@ -731,7 +736,15 @@ func _enemy_trace(origin: Vector3, ray: Vector3, distance: float, round_radius :
 	var planar_scale := flat.length()
 	var forward_dir := flat / planar_scale
 	var target := {}
+	var from := Vector2(origin.x, origin.z)
 	for enemy: Dictionary in enemies:
+		# Most creatures stand well off the line of fire. This is _body_entry's own first test,
+		# made here to save the call for each of them.
+		var delta: Vector2 = enemy["pos"] - from
+		var side := delta.cross(forward_dir)
+		var radius := hit_radius(enemy) + round_radius
+		if radius * radius - side * side < 0.0:
+			continue
 		var hit := _body_entry(enemy, origin, forward_dir, planar_scale, ray.y, distance, round_radius)
 		if hit < distance:
 			distance = hit
@@ -936,11 +949,11 @@ func _damage(target: Dictionary, amount: float, crit: bool) -> bool:
 	return true
 
 
-func _kill(e: Dictionary) -> void:
+func _kill(e: Dictionary, companion_kill := false) -> void:
 	enemies.erase(e)
 	kills += 1
 	var cell := _add_pickup("cell", _cell_landing(e), int(e["cells"]))
-	events.append({"type": "kill", "id": e["id"], "pos": e["pos"], "kind": e["kind"], "drop": cell})
+	events.append({"type": "kill", "companion": companion_kill, "id": e["id"], "pos": e["pos"], "kind": e["kind"], "drop": cell})
 	if rule_is("volatile"):
 		fuses.append({"id": e["id"], "pos": e["pos"], "fuse": float(rule["fuse"])})
 		events.append({"type": "fuse", "id": e["id"], "at": e["pos"], "radius": float(rule["radius"]), "fuse": float(rule["fuse"])})
@@ -985,23 +998,33 @@ func _hurt(amount: float, from: Vector2, hazard := false) -> void:
 func _update_enemies(dt: float) -> void:
 	var here := level.cell_at(pos)
 	var player_radius := float(cfg["player"]["radius"])
+	# Most of the map sleeps through most steps, so a sleeping creature's turn is kept short:
+	# the pack's settings are read once, and a timer already at zero is not written back.
+	var sight := float(cfg["sight"])
+	var guardian_wake := float(cfg.get("guardian_wake", 8.0))
+	var farthest_wake := maxf(sight, guardian_wake)
+	var near_pod := pos.distance_squared_to(level.ridge_pod) < 100.0
 	for e in enemies:
 		if state != "playing":
 			return
-		e["flash"] = maxf(0.0, e["flash"] - dt)
+		if e["flash"] != 0.0:
+			e["flash"] = maxf(0.0, e["flash"] - dt)
 		e["spit_windup"] = false
-		e["cooldown"] = maxf(0.0, e["cooldown"] - dt)
-		e["rush_time"] = maxf(0.0, e["rush_time"] - dt)
-		e["rush_ready"] = maxf(0.0, e["rush_ready"] - dt)
-		e["charge_ready"] = maxf(0.0, e["charge_ready"] - dt)
+		if e["cooldown"] != 0.0:
+			e["cooldown"] = maxf(0.0, e["cooldown"] - dt)
+		if e["rush_time"] != 0.0:
+			e["rush_time"] = maxf(0.0, e["rush_time"] - dt)
+		if e["rush_ready"] != 0.0:
+			e["rush_ready"] = maxf(0.0, e["rush_ready"] - dt)
+		if e["charge_ready"] != 0.0:
+			e["charge_ready"] = maxf(0.0, e["charge_ready"] - dt)
 		var at: Vector2 = e["pos"]
 		var to := pos - at
 		var dist := to.length()
 		if not e["awake"]:
-			var wake := float(cfg.get("guardian_wake", 8.0)) if e["guardian"] else float(cfg["sight"])
-			if e.get("pod_guard", false) and pos.distance_squared_to(level.ridge_pod) < 100.0:
+			if near_pod and e.get("pod_guard", false):
 				e["awake"] = true
-			elif dist < wake and level.line_of_sight(e["pos"], pos):
+			elif dist < farthest_wake and dist < (guardian_wake if e["guardian"] else sight) and level.line_of_sight(at, pos):
 				e["awake"] = true
 			continue
 		if e["stagger"] > 0.0:
@@ -1009,6 +1032,8 @@ func _update_enemies(dt: float) -> void:
 			continue
 		if e["charge_state"] != "":
 			_charging(e, dt)
+			# A charge that lands shoves the survivor.
+			near_pod = pos.distance_squared_to(level.ridge_pod) < 100.0
 			continue
 		var reach: float = e["reach"] + player_radius
 		var slam: Dictionary = e["slam"]
@@ -1153,11 +1178,26 @@ func _crossfire_spot(e: Dictionary, at: Vector2) -> Vector2:
 ## Sample the footprint used by movement along a straight segment.
 func _clear_path(a: Vector2, b: Vector2, radius: float) -> bool:
 	var steps := maxi(1, ceili(a.distance_to(b) / 0.20))
-	if steps > 2 and level.sweep_bounds_open(a, b, radius):
+	if level.sweep_bounds_open(a, b, radius):
 		return true
-	for i in range(1, steps + 1):
-		if _blocked(a.lerp(b, float(i) / steps), radius):
-			return false
+	# Every creature, the companion and the escort sweep paths each step. The far end is the
+	# likeliest footprint to be blocked (a flank inside a wall, a survivor against one), so it
+	# goes first. The rest are taken a stretch at a time: one over open ground passes whole, and
+	# only a short stretch that touches a wall, the pod or the hull has each footprint checked.
+	if _blocked(a.lerp(b, 1.0), radius):
+		return false
+	var i := 1
+	while i < steps:
+		var far := mini(steps - 1, i + 23)
+		if far - i < 6 or not level.sweep_bounds_open(a.lerp(b, float(i) / steps), a.lerp(b, float(far) / steps), radius):
+			while i <= far:
+				var last := mini(far, i + 5)
+				if not level.sweep_bounds_open(a.lerp(b, float(i) / steps), a.lerp(b, float(last) / steps), radius):
+					for j in range(i, last + 1):
+						if _blocked(a.lerp(b, float(j) / steps), radius):
+							return false
+				i = last + 1
+		i = far + 1
 	return true
 
 
@@ -1261,6 +1301,16 @@ func _downhill(from: Vector2, here: Vector2i) -> Vector2:
 
 
 func _collect() -> void:
+	# Most steps nothing is in reach, and one quick pass over the field shows it.
+	var near := false
+	for p in pickups:
+		var at: Vector2 = p["pos"]
+		if pos.distance_squared_to(at) > 0.9 * 0.9:
+			continue
+		near = true
+		break
+	if not near:
+		return
 	var i := 0
 	while i < pickups.size():
 		var p: Dictionary = pickups[i]
@@ -1288,7 +1338,9 @@ func _reinforce(dt: float) -> void:
 	if at == null:
 		return
 	for kind in cfg["reinforce_pack"]:
-		_spawn(String(kind), at + Vector2(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5)), true)
+		# Beside the lander the scatter can land inside its hull, where a creature never moves again.
+		var spot: Vector2 = at + Vector2(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5))
+		_spawn(String(kind), at if _blocked(spot, float(cfg["kinds"][kind]["radius"])) else spot, true)
 	events.append({"type": "spawn", "at": at})
 
 
@@ -1343,10 +1395,28 @@ func _follow(wpos: Vector2, dt: float, offset: float) -> Vector2:
 	return _slide(wpos, step - wpos, 0.25)
 
 
+## The equipped partner takes the left flank, leaving the sight and weapon visible.
+## Fall back to trailing in tight corridors using the same collision rules as a rescue.
+func companion_flank() -> Vector2:
+	var ahead := forward()
+	var front := pos + ahead * 3.4
+	var shoulder := ahead.orthogonal() * 2.1
+	if _clear_path(pos, front + shoulder, 0.25):
+		return front + shoulder
+	if _clear_path(pos, front - shoulder, 0.25):
+		return front - shoulder
+	return Vector2.INF
+
+
 func _update_companion(dt: float) -> void:
 	if companion.is_empty() or state != "playing":
 		return
-	companion_at = _follow(companion_at, dt, 1.45)
+	var flank := companion_flank()
+	if flank.is_finite() and _clear_path(companion_at, flank, 0.25):
+		var step := companion_at.move_toward(flank, float(cfg["player"]["speed"]) * 1.35 * dt)
+		companion_at = _slide(companion_at, step - companion_at, 0.25)
+	else:
+		companion_at = _follow(companion_at, dt, 1.45)
 	companion_cooldown -= dt
 	if companion_cooldown > 0:
 		return
@@ -1370,10 +1440,12 @@ func _update_companion(dt: float) -> void:
 	companion_target = target["pos"]
 	companion_cooldown = 1.1
 	var impact := level.on_floor(companion_target, hit_height(target) * 0.5)
-	events.append({"type":"companion_shot", "from":muzzle, "to":impact})
-	_damage(target, 6.0, false)
-	if target["hp"] <= 0:
-		_kill(target)
+	var shielded := _damage(target, 6.0, false)
+	var downed: bool = target["hp"] <= 0
+	events.append({"type":"companion_shot", "from":muzzle, "to":impact, "kind":target["kind"],
+		"shielded":shielded, "downed":downed})
+	if downed:
+		_kill(target, true)
 
 
 func mission_progress() -> int:

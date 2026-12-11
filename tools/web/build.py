@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "web"
@@ -16,9 +17,25 @@ EXPORT = ROOT / "export"
 GAME = EXPORT / "web/towers"
 SITE = EXPORT / "site"
 CHUNK_SIZE = 16 * 1024 * 1024
+# The wild creature models are more than half of the game's data and a run shows at most two,
+# so each ships as its own small pack that the game fetches when a field needs it.
+FIELD = ROOT / "assets/art/scavenge/field"
+PACKS = SITE / "chemicality/packs"
+# Family -> pack file name. Exported inside the game pack for scripts/scavenge/wild_packs.gd.
+WILD_MANIFEST = ROOT / "data/wild_packs.json"
+# The same list as the last export got it, so --skip-export can check its packs are in the site.
+WILD_RECORD = EXPORT / "wild-packs.json"
 
 
-def export_preset():
+def godot(arguments, log, failure, timeout=None):
+    command = [os.environ.get("GODOT", "godot"), "--headless"] + arguments
+    result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+    (EXPORT / log).write_text(result.stdout)
+    if result.returncode or "ERROR:" in result.stdout or "SCRIPT ERROR" in result.stdout:
+        raise SystemExit(f"{failure} See export/{log}")
+
+
+def export_preset(bundle_wild=False):
     # JSON is loaded through FileAccess; PNGs through dynamic atlas names. Both
     # need explicit inclusion. Historical art/review videos never enter the game.
     artwork = {
@@ -35,8 +52,8 @@ def export_preset():
         "scavenge/shield-impact.gdshader", "scavenge/carapace.gdshader", "scavenge/crawler-v2.glb",
         "scavenge/skitter-v3.glb", "scavenge/brute-v3.glb", "scavenge/titan-v3.glb",
     }
-    artwork.update("scavenge/field/" + path.name for path in (ROOT / "assets/art/scavenge/field").iterdir()
-                   if path.suffix in {".glb", ".jpg"})
+    artwork.update("scavenge/field/" + path.name for path in FIELD.iterdir()
+                   if path.suffix in {".glb", ".jpg"} and (bundle_wild or not path.name.startswith("wild-")))
     artwork.update(path.relative_to(ROOT / "assets/art").as_posix()
                    for path in (ROOT / "assets/art/expedition").glob("trail-*-v1.png"))
     for path in sorted((ROOT / "data/creatures").glob("*.json")):
@@ -87,16 +104,57 @@ progressive_web_app/enabled=false
     (ROOT / "export_presets.cfg").write_text(content.replace("RESOURCES", ", ".join(json.dumps(p) for p in resources)))
 
 
-def build(skip_export=False):
-    export_preset()
+def pack_wild_models():
+    """Write one pack per wild creature model into the site. Returns {family: pack file name}."""
+    packs = {}
+    with tempfile.TemporaryDirectory() as scratch:
+        jobs = {}
+        for settings in sorted(FIELD.glob("wild-*.glb.import")):
+            family = settings.name[len("wild-"):-len(".glb.import")]
+            imported = re.search(r'^path="res://(.+)"$', settings.read_text(), re.M)[1]
+            # What the game pack would hold for this model: its import settings and the scene they name.
+            jobs[f"{scratch}/{family}.pck"] = {"res://" + settings.relative_to(ROOT).as_posix(): str(settings),
+                                              "res://" + imported: str(ROOT / imported)}
+        Path(scratch, "jobs.json").write_text(json.dumps(jobs))
+        # Run outside the project, so packing starts no game code.
+        godot(["--path", scratch, "--script", str(Path(__file__).with_name("pack_models.gd")), "--", f"{scratch}/jobs.json"],
+              "wild-packs.log", "Could not pack the wild creature models.", timeout=600)
+        PACKS.mkdir(parents=True, exist_ok=True)
+        for pack in map(Path, jobs):
+            content = pack.read_bytes()
+            # Named after its own content: the game checks each download against the name, and a
+            # name whose content never changes can be cached for good. Earlier packs stay for open tabs.
+            packs[pack.stem] = f"wild-{pack.stem}.{hashlib.sha256(content).hexdigest()[:12]}.pck"
+            (PACKS / packs[pack.stem]).write_bytes(content)
+    return packs
+
+
+def export_game(bundle_wild):
+    export = ["--path", str(ROOT), "--export-release", "Web", str(GAME / "index.html")]
+    WILD_MANIFEST.unlink(missing_ok=True)
+    WILD_RECORD.unlink(missing_ok=True)
+    if bundle_wild:
+        godot(export, "web-export.log", "Godot export failed.")
+        return
+    # Import first, so the packs hold the same models this export would have bundled.
+    godot(["--path", str(ROOT), "--import"], "web-import.log", "Godot import failed.")
+    packs = pack_wild_models()
+    WILD_MANIFEST.write_text(json.dumps(packs, indent=2) + "\n")
+    try:
+        godot(export, "web-export.log", "Godot export failed.")
+    finally:
+        WILD_MANIFEST.unlink()
+    if pack_wild_models() != packs:
+        raise SystemExit("The wild creature models changed during the export. Run the build again.")
+    WILD_RECORD.write_text(json.dumps(packs, indent=2) + "\n")
+
+
+def build(skip_export=False, bundle_wild=False):
+    export_preset(bundle_wild)
     GAME.mkdir(parents=True, exist_ok=True)
     (EXPORT / ".gdignore").touch()
     if not skip_export:
-        command = [os.environ.get("GODOT", "godot"), "--headless", "--path", str(ROOT), "--export-release", "Web", str(GAME / "index.html")]
-        result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        (EXPORT / "web-export.log").write_text(result.stdout)
-        if result.returncode or "ERROR:" in result.stdout or "SCRIPT ERROR" in result.stdout:
-            raise SystemExit("Godot export failed. See export/web-export.log")
+        export_game(bundle_wild)
     html = (GAME / "index.html").read_text()
     if 'id="godot-config"' not in html:
         raise SystemExit("Export uses an old HTML shell. Run the build without --skip-export.")
@@ -130,6 +188,7 @@ def build(skip_export=False):
     manifest_file = EXPORT / "downloads.json"
     # Retain earlier local builds so open tabs can finish loading during updates.
     manifest = json.loads(manifest_file.read_text()) if manifest_file.exists() else {}
+    download = 0
     for path in files:
         if path.suffix not in [".wasm", ".pck"]:
             shutil.copyfile(path, build_dir / path.name)
@@ -146,8 +205,18 @@ def build(skip_export=False):
             "chunks": chunks, "contentType": "application/wasm" if path.suffix == ".wasm" else "application/octet-stream",
             "encodedSize": len(encoded), "decodedSize": len(content), "digest": hashlib.sha256(encoded).hexdigest(),
         }
+        download += len(encoded)
         print(f"{path.name}: {len(content)/1024**2:.1f} MiB → {len(encoded)/1024**2:.1f} MiB download, {len(chunks)} storage part(s)")
     manifest_file.write_text(json.dumps(manifest, indent=2) + "\n")
+    wild = json.loads(WILD_RECORD.read_text()) if WILD_RECORD.exists() else {}
+    if any(not (PACKS / name).exists() for name in wild.values()):
+        raise SystemExit("The export's wild creature packs are missing from the site. Run the build without --skip-export.")
+    first = f"first download: {download/1024**2:.1f} MiB"
+    if wild:
+        sizes = sorted((PACKS / name).stat().st_size for name in wild.values())
+        print(f"wild models: {len(sizes)} pack(s), {sum(sizes)/1024**2:.1f} MiB, largest {sizes[-1]/1024**2:.1f} MiB, each fetched when a field needs it")
+        first += f", about {(download + sum(sizes))/1024**2:.1f} MiB with the wild models bundled"
+    print(first)
     config_match = re.search(r'(<script id="godot-config" type="application/json">)(.*?)(</script>)', html, re.S)
     config = json.loads(config_match[2])
     config["executable"] = "builds/" + build_id + "/index"
@@ -170,4 +239,6 @@ def build(skip_export=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--skip-export", action="store_true", help="Reuse the last Godot export when only assembling the website")
-    build(parser.parse_args().skip_export)
+    parser.add_argument("--bundle-wild", action="store_true", help="Keep the wild creature models in the game pack instead of separate packs")
+    arguments = parser.parse_args()
+    build(arguments.skip_export, arguments.bundle_wild)

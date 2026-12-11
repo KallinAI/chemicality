@@ -340,7 +340,8 @@ func recommended_stage() -> Dictionary:
 		var score := 0.0
 		for m in bench_machines():
 			score += type_mult(String(m["type"]), String(r["type"]))
-		var first: Array = region_stages(String(r["id"])).filter(func(s): return String(s.get("requires", "")) == "")
+		# A direction begun before the route existed resumes at its next stage, not its cleared opener.
+		var first: Array = region_stages(String(r["id"])).filter(func(s): return not save.get("cleared", {}).has(s["id"]) and stage_unlocked(s))
 		if not first.is_empty() and score > best_score:
 			best_score = score
 			best = first[0]
@@ -642,6 +643,9 @@ func _normalize() -> void:
 				done[rid + "3b"] = true
 		save["field_missions"] = done
 		save["field_story_version"] = 1
+	# An edited or cut-off save can carry the version without the record that banking a chapter writes to.
+	if not (save.get("field_missions") is Dictionary):
+		save["field_missions"] = {}
 	if not save.has("met"):
 		save["met"] = {}
 	# Stages cost reactor cells now; saves from before that get the same stake a new game starts with.

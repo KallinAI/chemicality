@@ -3,6 +3,7 @@ shader_type spatial;
 // The field sculpts carry their own pigment. UV.x selects matte, alloy, lens or
 // luminous surfaces. UV.y carries local light intensity within those surfaces.
 uniform bool companion;
+uniform bool equipped_partner;
 uniform bool flame_tail;
 uniform bool swimming_disc;
 uniform bool fur;
@@ -70,4 +71,8 @@ void fragment() {
 	float light = flame_tail ? 0.14 + 0.45 * UV.y + pulse : UV.y * (0.65 + pulse);
 	EMISSION = luminous ? dyed * light : vec3(0.0);
 	if (swimming_disc && matte) { EMISSION += dyed * UV.y * 0.36; }
+	if (equipped_partner) {
+		float edge = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 2.6);
+		EMISSION += ALBEDO * 0.12 + vec3(0.10, 0.82, 0.69) * edge * 0.60;
+	}
 }

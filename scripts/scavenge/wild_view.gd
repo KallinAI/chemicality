@@ -61,6 +61,9 @@ const SHAPES := {
 const PALETTES = preload("res://data/field_pigments.json")
 
 const Level = preload("res://scripts/scavenge/level.gd")
+# The companion comes back every chapter. Keep the two rigs used last, newest at the end.
+const RECENT_RIGS := 2
+static var _recent_rigs: Dictionary[String, PackedScene] = {}
 var level: Level
 var skin := ShaderMaterial.new()
 var rig: Node3D
@@ -72,19 +75,51 @@ var stride := 0.0
 var gait := 0.0
 var first := true
 var facing := 0.0
+# How each animated joint moves, read from its name on the first pose, and what the rig
+# was last given, so a pose only writes what changed.
+enum Move {LEG, HEAD, TENDRIL, TAIL, WING_BEAT, WING_LIFT, WING_SHIVER, EAR, FLIPPER, CLAW, NECK, MANDIBLE, CAP, LURE, WHALE_TAIL, ORBIT}
+var _movers: Array[MeshInstance3D] = []
+var _moves := PackedInt32Array()
+var _sides := PackedFloat64Array()
+var _offsets := PackedFloat64Array()
+var _rests := PackedVector3Array()
+var _flies := false
+var _breathes := false
+var _hops := false
+var _weaves := false
+var _wing_rate := 3.7
+var _calmed := false
+var _faced := NAN
+var _lift := NAN
+var _flinch := NAN
+var _leg_stride := NAN
+var _leg_gait := NAN
+
+
+## The rig a creature wears in the field. Callers can ask before building a view, so the
+## browser build can fetch that one model first (wild_packs.gd).
+static func family_of(model: Dictionary) -> String:
+	var id := String(model["id"])
+	var shared: String = ANATOMY.get(model["look"]["body"], "beetle")
+	for shape: String in SHAPES:
+		if id in SHAPES[shape]:
+			shared = shape
+			break
+	return SCULPTS.get(id, shared)
 
 
 func _init(model: Dictionary, at: Vector2, ground: Level) -> void:
 	level = ground
 	var id := String(model["id"])
 	var look: Dictionary = model["look"]
-	family = ANATOMY.get(look["body"], "beetle")
-	for shape: String in SHAPES:
-		if id in SHAPES[shape]:
-			family = shape
-			break
-	family = SCULPTS.get(id, family)
-	var packed := load("res://assets/art/scavenge/field/wild-%s.glb" % family) as PackedScene
+	family = family_of(model)
+	var packed: PackedScene = _recent_rigs.get(family)
+	if packed == null:
+		packed = load("res://assets/art/scavenge/field/wild-%s.glb" % family)
+	_recent_rigs.erase(family)
+	_recent_rigs[family] = packed
+	if _recent_rigs.size() > RECENT_RIGS:
+		_recent_rigs.erase(_recent_rigs.keys()[0])
 	rig = packed.instantiate()
 	last_pos = at
 	var size := clampf(float(look.get("size", 1.0)), 0.78, 1.32)
@@ -122,81 +157,154 @@ func _init(model: Dictionary, at: Vector2, ground: Level) -> void:
 	add_child(shadow)
 
 
-func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: float, greeting: float, calmed: bool) -> void:
-	skin.set_shader_parameter("companion", calmed)
+func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: float, greeting: float, calmed: bool, aiming := false) -> void:
+	if first:
+		_plan_motion()
+	if first or calmed != _calmed:
+		_calmed = calmed
+		skin.set_shader_parameter("companion", calmed)
 	var delta := at - last_pos
 	last_pos = at
-	position = level.on_floor(at)
 	var moving := delta.length_squared() > 0.000001
 	gait = move_toward(gait, 1.0 if moving else 0.0, dt * 7.0)
 	stride += delta.length() * 11.0
-	var heading := delta if moving else observer - at
+	var heading := observer - at if aiming or not moving else delta
 	if heading.length_squared() > 0.00001:
 		var angle := atan2(-heading.x, -heading.y)
 		# Let the animal notice the player, then settle. Orbiting it still reveals its flanks.
-		if first:
+		if aiming:
+			facing = rotate_toward(facing, angle, dt * 13.0)
+		elif first:
 			facing = angle + 0.65
 		elif moving or startled > 0.0 or greeting > 0.0:
 			facing = rotate_toward(facing, angle, dt * (4.6 if moving else 1.9))
-	basis = level.floor_basis(at) * Basis(Vector3.UP,facing)
+	# The footing follows only where the animal stands and faces, so a still one keeps its own.
+	if first or delta != Vector2.ZERO or facing != _faced:
+		_faced = facing
+		transform = Transform3D(level.floor_basis(at) * Basis(Vector3.UP,facing), level.on_floor(at))
 	first = false
-	var flight := family in ["moth","bird","ray","starwhale","jelly","orb","voidbell","phaseorb","tracewing","glimmermoth","lanternray","anvilwing",
-		"auricrow","witherwing","bogpuffer","dreamdrift","puffjack","floatfin","sunlens","lensling","verdantick","tracewing-tc","magnetmaw",
-		"fiberfin","brightfinder","anvilneedle","rhenowl","mirrorpool","mistbell","blueghost","thinstreak","meterling",
-		"afterbolt","pulsarling","railshear","twinrail","shieldchime","raystalk","phaseorb-cn","etchweaver-ts","voidbell-og"]
-	rig.position.y = (0.16 + sin(time*2.4)*0.048 if flight else 0.0) + gait*absf(sin(stride))*0.042 + sin(PI*greeting)*0.13
-	rig.rotation.x = startled * -0.085
-	if family in ["dreamdrift", "puffjack", "floatfin", "lensling", "verdantick", "mirrorpool", "mistbell", "blueghost", "pulsarling", "shieldchime", "heavygleam", "voidbell-og"]:
+	var lift := (0.16 + sin(time*2.4)*0.048 if _flies else 0.0) + gait*absf(sin(stride))*0.042 + sin(PI*greeting)*0.13
+	if lift != _lift:
+		_lift = lift
+		rig.position.y = lift
+	var flinch := startled * -0.085
+	if flinch != _flinch:
+		_flinch = flinch
+		rig.rotation.x = flinch
+	if _breathes:
 		var pulse := sin(time * 2.4) * 0.039
 		rig.scale = Vector3(1.0 + pulse, 1.0 - pulse, 1.0 + pulse) * rest_scale
-	if family == "fusehare":
+	if _hops:
 		var spring := maxf(0.0, sin(stride)) * gait
 		rig.position.y += spring * 0.095
 		rig.rotation.x -= spring * 0.10
-	elif family in ["frostgill", "chrometail", "veiladder", "forkfin", "coilharp", "fiberfin", "catalyss", "etchfang", "thinstreak", "railshear", "etchweaver-ts"]:
+		# The hop is added to what the rig holds, so the next pose sets both again.
+		_lift = NAN
+		_flinch = NAN
+	elif _weaves:
 		rig.rotation.z = sin(time * 1.65 + stride * 0.45) * (0.024 + gait * 0.047)
+	# Legs follow only the walk, so a standing animal keeps the angles they have.
+	var striding := stride != _leg_stride or gait != _leg_gait
+	_leg_stride = stride
+	_leg_gait = gait
+	for index in _movers.size():
+		var joint := _movers[index]
+		var move := _moves[index]
+		# A joint turns about one or two axes. The others stay at rest, so one write sets all three.
+		var rest := _rests[index]
+		if move == Move.LEG:
+			if striding:
+				joint.rotation = Vector3(sin(stride + _offsets[index]) * gait * 0.48, rest.y, rest.z)
+		elif move == Move.HEAD:
+			joint.rotation = Vector3(rest.x, sin(time*1.24)*0.10, sin(time*1.4)*0.035 + sin(greeting*PI)*0.22)
+		elif move == Move.TENDRIL:
+			joint.rotation = Vector3(rest.x, rest.y, sin(time*2.9 + _offsets[index]) * 0.15)
+		elif move == Move.TAIL:
+			joint.rotation = Vector3(rest.x, sin(time*3.2 + gait) * (0.17 + gait*0.13), rest.z)
+		elif move == Move.WING_BEAT:
+			var beat := sin(time*_wing_rate + gait) * (0.22 + startled*0.19)
+			joint.rotation = Vector3(rest.x, rest.y, (beat + 0.08) * _sides[index])
+		elif move == Move.WING_LIFT:
+			# Folded flight feathers open briefly on a hop or when startled.
+			var spread := 0.023 * sin(time * 2.2) + 0.14 * gait * absf(sin(stride)) + 0.32 * startled
+			joint.rotation = Vector3(rest.x, rest.y, spread * _sides[index])
+		elif move == Move.WING_SHIVER:
+			var shiver := 0.035 * sin(time * 3.1) + startled * 0.10
+			joint.rotation = Vector3(rest.x, rest.y, shiver * _sides[index])
+		elif move == Move.EAR:
+			var listen := sin(time * 2.6 + _offsets[index])
+			joint.rotation = Vector3(listen * 0.05 - startled * 0.18, rest.y, rest.z)
+		elif move == Move.FLIPPER:
+			joint.rotation = Vector3(rest.x, rest.y, sin(time * 1.85 + gait) * 0.17 * _sides[index])
+		elif move == Move.CLAW:
+			joint.rotation = Vector3(sin(time * 2.1) * 0.05 - startled * 0.22, rest.y, rest.z)
+		elif move == Move.NECK:
+			joint.rotation = Vector3(rest.x, sin(time * 1.15) * 0.09, sin(time * 1.5 + gait) * 0.10)
+		elif move == Move.MANDIBLE:
+			var gape := sin(time * 2.7) * 0.055 + startled * 0.19
+			joint.rotation = Vector3(rest.x, gape * _sides[index], rest.z)
+		elif move == Move.CAP:
+			joint.rotation = Vector3(rest.x, rest.y, sin(time * 2.4 + gait) * (0.035 + gait * 0.06))
+		elif move == Move.LURE:
+			joint.rotation = Vector3(rest.x, rest.y, sin(time * 2.2) * 0.09)
+		elif move == Move.WHALE_TAIL:
+			joint.rotation = Vector3(sin(time * 1.85 + gait) * (0.16 + gait * 0.12), rest.y, rest.z)
+		else:
+			joint.rotation = Vector3(rest.x, time * 0.68, rest.z)
+
+
+## Sort the family and its joints by how they move. Neither changes once the rig is built.
+func _plan_motion() -> void:
+	_flies = family in ["moth","bird","ray","starwhale","jelly","orb","voidbell","phaseorb","tracewing","glimmermoth","lanternray","anvilwing",
+		"auricrow","witherwing","bogpuffer","dreamdrift","puffjack","floatfin","sunlens","lensling","verdantick","tracewing-tc","magnetmaw",
+		"fiberfin","brightfinder","anvilneedle","rhenowl","mirrorpool","mistbell","blueghost","thinstreak","meterling",
+		"afterbolt","pulsarling","railshear","twinrail","shieldchime","raystalk","phaseorb-cn","etchweaver-ts","voidbell-og"]
+	_breathes = family in ["dreamdrift", "puffjack", "floatfin", "lensling", "verdantick", "mirrorpool", "mistbell", "blueghost", "pulsarling", "shieldchime", "heavygleam", "voidbell-og"]
+	_hops = family == "fusehare"
+	_weaves = family in ["frostgill", "chrometail", "veiladder", "forkfin", "coilharp", "fiberfin", "catalyss", "etchfang", "thinstreak", "railshear", "etchweaver-ts"]
+	_wing_rate = 6.9 if family in ["moth","glimmermoth","witherwing"] else 3.7
+	var wings := Move.WING_BEAT
+	if family in ["mirrormantle", "threadseer"]:
+		wings = Move.WING_SHIVER
+	elif family in ["longfeather", "blueplume", "forkcrest", "shieldpecker", "prismjay", "scanwing", "silverswift", "quickquill", "escortbane", "facetgale"]:
+		wings = Move.WING_LIFT
 	for joint in joints:
 		var label := String(joint.name)
+		var move := Move.LEG
+		var offset := 0.0
 		if label.begins_with("Leg"):
 			var odd := (label.right(1).to_int() % 2 == 1) != label.begins_with("LegL")
-			joint.rotation.x = sin(stride + (PI if odd else 0.0)) * gait * 0.48
+			offset = PI if odd else 0.0
 		elif label.begins_with("Wing"):
-			if family in ["mirrormantle", "threadseer"]:
-				var shiver := 0.035 * sin(time * 3.1) + startled * 0.10
-				joint.rotation.z = shiver * (-1.0 if label.ends_with("L") else 1.0)
-				continue
-			if family in ["longfeather", "blueplume", "forkcrest", "shieldpecker", "prismjay", "scanwing", "silverswift", "quickquill", "escortbane", "facetgale"]:
-				# Folded flight feathers open briefly on a hop or when startled.
-				var lift := 0.023 * sin(time * 2.2) + 0.14 * gait * absf(sin(stride)) + 0.32 * startled
-				joint.rotation.z = lift * (-1.0 if label.ends_with("L") else 1.0)
-				continue
-			var beat := sin(time*(6.9 if family in ["moth","glimmermoth","witherwing"] else 3.7) + gait) * (0.22 + startled*0.19)
-			joint.rotation.z = (beat + 0.08) * (-1.0 if label.ends_with("L") else 1.0)
+			move = wings
 		elif label.begins_with("Tendril"):
-			joint.rotation.z = sin(time*2.9 + label.to_int()*0.88) * 0.15
+			move = Move.TENDRIL
+			offset = label.to_int()*0.88
 		elif label.begins_with("Ear"):
-			var listen := sin(time * 2.6 + (0.8 if label.ends_with("L") else 0.0))
-			joint.rotation.x = listen * 0.05 - startled * 0.18
+			move = Move.EAR
+			offset = 0.8 if label.ends_with("L") else 0.0
 		elif label.begins_with("Claw"):
-			joint.rotation.x = sin(time * 2.1) * 0.05 - startled * 0.22
+			move = Move.CLAW
 		elif label.begins_with("Flipper"):
-			joint.rotation.z = sin(time * 1.85 + gait) * 0.17 * (-1.0 if label.ends_with("L") else 1.0)
+			move = Move.FLIPPER
 		elif label.begins_with("Mandible"):
-			var spread := sin(time * 2.7) * 0.055 + startled * 0.19
-			joint.rotation.y = spread * (-1.0 if label.ends_with("L") else 1.0)
+			move = Move.MANDIBLE
 		elif label == "Neck":
-			joint.rotation.z = sin(time * 1.5 + gait) * 0.10
-			joint.rotation.y = sin(time * 1.15) * 0.09
+			move = Move.NECK
 		elif label == "Cap":
-			joint.rotation.z = sin(time * 2.4 + gait) * (0.035 + gait * 0.06)
+			move = Move.CAP
 		elif label == "Lure":
-			joint.rotation.z = sin(time * 2.2) * 0.09
-		elif label == "Tail" and family == "starwhale":
-			joint.rotation.x = sin(time * 1.85 + gait) * (0.16 + gait * 0.12)
+			move = Move.LURE
 		elif label == "Tail":
-			joint.rotation.y = sin(time*3.2 + gait) * (0.17 + gait*0.13)
+			move = Move.WHALE_TAIL if family == "starwhale" else Move.TAIL
 		elif label == "Orbit":
-			joint.rotation.y = time * 0.68
+			move = Move.ORBIT
 		elif label == "Head":
-			joint.rotation.z = sin(time*1.4)*0.035 + sin(greeting*PI)*0.22
-			joint.rotation.y = sin(time*1.24)*0.10
+			move = Move.HEAD
+		else:
+			continue
+		_movers.append(joint)
+		_moves.append(move)
+		_sides.append(-1.0 if label.ends_with("L") else 1.0)
+		_offsets.append(offset)
+		_rests.append(joint.rotation)

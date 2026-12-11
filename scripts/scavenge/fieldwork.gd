@@ -107,7 +107,9 @@ func instruction() -> String:
 func advance(sim, dt: float) -> void:
 	if not active():
 		return
-	var site := station()
+	# Equipment is worked from where it stands. For a decode, station() only marks the strip
+	# being read, so the waypoint can point at it.
+	var site := sites[index - 1] if needs_restart else sites[index]
 	var distance: float = sim.pos.distance_to(site)
 	if needs_restart:
 		if distance < 2.4:
@@ -128,9 +130,9 @@ func advance(sim, dt: float) -> void:
 	if action == "isolate":
 		return
 	var radius := 6.0 if action == "transmit" else (4.0 if action == "align" else 2.2)
-	if action == "decode":
-		radius = 1.0
 	if distance > radius or not sim.level.line_of_sight(sim.pos, site):
+		# The warning must not outlast the hostiles while the operator is away from the set.
+		jammed = jammed and sim._hostiles_at(site)
 		return
 	if not entered:
 		entered = true

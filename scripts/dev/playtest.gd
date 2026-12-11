@@ -404,6 +404,7 @@ func _run() -> void:
 	await frames(20)
 	await click(Vector2(608, 10)) # Retreat
 	check(b.over and not b.victory, "Retreat ends the stage as a loss")
+	check(not Game.save.has("paid") and _screen() == "stage", "the loss and its refund are saved while the end banner still shows")
 	await wait_for_screen("results", 240)
 	await shot("results_retreat")
 	check(int(main.current.res.get("refund", 0)) > 0, "a lost stage hands back some reactor cells")

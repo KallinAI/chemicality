@@ -24,6 +24,16 @@ var _aim_offset := 0.0
 var _aim_timer := 0.0
 var _strafe := 1.0
 var _strafe_timer := 0.0
+## Where the chapter route last sent it, for the playtest tools to report when a run stalls.
+var destination := Vector2.INF
+## Pickups it tried for and could not collect: one can lie inside the beacon or under a wing.
+var _out_of_reach := {}
+var _wanted := -1
+var _wanted_since := 0.0
+var _wanted_last := -10.0
+var _beside_since := -1.0
+## Where each target was last seen, when, and how fast it was going, for leading slow rounds.
+var _tracks := {}
 
 
 func _init(run, collect_everything := true, camper := false) -> void:
@@ -118,6 +128,36 @@ func _dodge() -> Vector2:
 				side = -side
 			return _local(side)
 	return Vector2.ZERO
+
+
+## The same on a chapter route, as {"way": a direction on the map or zero, "dash": whether a dash
+## now would carry it clear}. A slam is dashed out of at once; a charge is sidestepped, with the
+## dash kept until its lane is fixed, and the lane is left alone until the creature has gone by.
+func _evade() -> Dictionary:
+	var radius := float(sim.cfg["player"]["radius"])
+	for e in sim.enemies:
+		var off: Vector2 = sim.pos - e["pos"]
+		if e["slamming"]:
+			if e["windup"] < float(e["slam"]["windup"]) - REACTION and off.length() < float(e["slam"]["radius"]) + 0.8:
+				return {"way": off.normalized(), "dash": true}
+			continue
+		if e["charge_state"] == "":
+			continue
+		var lane: Vector2 = e["charge_dir"]
+		var side := Vector2(-lane.y, lane.x)
+		var across := off.dot(side)
+		var aiming: bool = e["charge_state"] == "aim"
+		if aiming and (e["charge_time"] >= float(e["charge"]["windup"]) - REACTION or off.length() > 15.0):
+			continue
+		if not aiming and (off.dot(lane) < -1.0 or absf(across) > float(e["radius"]) + radius + 0.6):
+			continue
+		# Out of the lane on the nearer side; from the middle of it, on the side without a wall.
+		if across < 0.0:
+			side = -side
+		if absf(across) < 0.5 and sim._blocked(sim.pos + side * 1.2, radius) and not sim._blocked(sim.pos - side * 1.2, radius):
+			side = -side
+		return {"way": side, "dash": not aiming or e["charge_time"] <= float(e["charge"].get("lock", 0.4))}
+	return {"way": Vector2.ZERO, "dash": false}
 
 
 func _big_attack_coming() -> bool:
@@ -232,6 +272,14 @@ func chapter_controls() -> Dictionary:
 		goal = sim.fieldwork.station()
 	elif (sim.rescue_mission or not sim.optional_rescue.is_empty()) and sim.rescue < Sim.Rescue.EVACUATE:
 		goal = sim.level.ridge_pod + sim.level.ridge_pod.direction_to(sim.start_pos()) * 2.1 if sim.rescue <= sim.Rescue.DESCEND else sim.radio_at
+	var beacon_next: bool = goal == sim.exit_pos()
+	# A guardian that has to die and has wandered off shows on the minimap: go and find it.
+	var hunting := false
+	if beacon_next and (sim.boarding == Sim.Boarding.GUARDIAN or (sim.mission.get("goal") == "guardian" and not sim.extracting)):
+		for e in sim.enemies:
+			if e.guardian and e.awake and (sim.pos.distance_to(e.pos) > 12.0 or not sim.level.line_of_sight(sim.pos, e.pos)):
+				goal = e.pos
+				hunting = true
 	if not sim.extracting:
 		if sim.relay_left > 0 and sim.weapon_rank == 1:
 			goal = sim.relays[1]
@@ -239,32 +287,48 @@ func chapter_controls() -> Dictionary:
 			goal = sim.relays[0]
 		if sim.hp < sim.max_hp * 0.50:
 			var closest := 14.0
+			var kit := {}
 			for item in sim.pickups:
 				var d: float = sim.pos.distance_to(item.pos)
-				if item.kind == "medkit" and d < closest and sim.level.line_of_sight(sim.pos,item.pos):
+				if item.kind == "medkit" and d < closest and not _out_of_reach.has(item.id) and sim.level.line_of_sight(sim.pos,item.pos):
 					closest = d
-					goal = item.pos
+					kit = item
+			if not kit.is_empty() and _still_trying(kit, closest):
+				goal = kit.pos
+	destination = goal
 	var waypoint := _chapter_waypoint(goal)
 	var move: Vector2 = sim.pos.direction_to(waypoint)
-	if sim.pos.distance_to(goal) < 0.6 or (sim.extracting and sim.in_extraction_zone()):
+	if sim.pos.distance_to(goal) < 0.6 or (sim.extracting and sim.in_extraction_zone() and not hunting):
 		move = Vector2.ZERO
 	var direction := move.angle() if move != Vector2.ZERO else float(sim.yaw)
 	var pitch := 0.0
 	var closest := 18.0
 	var fire := false
+	var covered := Vector2.INF
 	for e in sim.enemies:
 		var d: float = sim.pos.distance_to(e.pos)
 		if d >= closest or d < 0.01 or not sim.level.line_of_sight(sim.pos,e.pos):
 			continue
+		# The beacon's guardian sleeps until someone comes close: leave it be while there is work elsewhere.
+		if e.guardian and not e.awake and not beacon_next:
+			continue
 		var aim: Vector3 = sim.level.on_floor(e.pos,sim.hit_height(e)*0.65) - sim.eye_position()
 		if not _clear_aim(aim):
+			if e.awake and d < 12.0 and not covered.is_finite():
+				covered = e.pos
 			continue
 		closest = d
-		direction = sim.pos.angle_to_point(e.pos)
+		direction = sim.pos.angle_to_point(e.pos + _lead(e, d))
 		pitch = atan2(aim.y,d)
 		fire = true
-	if sim.extracting and sim.in_extraction_zone() and closest < 12:
+	if sim.extracting and sim.in_extraction_zone() and closest < 12 and not hunting:
 		move = Vector2.from_angle(direction+1.55) if sim.pos.distance_to(goal)<2.3 else sim.pos.direction_to(goal)
+	# Nothing to shoot, yet something is close behind the beacon or a wing: step round for a line of fire.
+	if not fire and move == Vector2.ZERO and covered.is_finite():
+		move = sim.pos.direction_to(covered).orthogonal() * _strafe
+		if sim._blocked(sim.pos + move * 0.6, float(sim.cfg.player.radius)):
+			_strafe = -_strafe
+			move = -move
 	if sim.working_route() and sim.fieldwork.steps[sim.fieldwork.index].action == "align" and sim.pos.distance_to(sim.fieldwork.station()) < 4 and closest > 5:
 		direction = sim.pos.angle_to_point(sim.fieldwork.station())
 		fire = false
@@ -276,6 +340,17 @@ func chapter_controls() -> Dictionary:
 			fire = true
 	if sim.radiation() > 0.35 or _hazard_escape() != Vector2.ZERO:
 		move = Vector2.from_angle(direction + PI*0.5)
+	var clear := _keep_clear()
+	if clear != Vector2.ZERO:
+		move = clear
+	# A body about to burst is run from, not merely sidestepped.
+	var burst := _burst_escape()
+	if burst != Vector2.ZERO:
+		move = burst
+	# A slam or a charge comes before everything else.
+	var evade := _evade()
+	if evade.way != Vector2.ZERO:
+		move = evade.way
 	var turn := angle_difference(sim.yaw, direction)
 	var facing := Vector2.from_angle(sim.yaw + turn)
 	var forward := move.dot(facing)
@@ -283,7 +358,74 @@ func chapter_controls() -> Dictionary:
 	var movement := Vector2(signf(strafe) if absf(strafe) > 0.38 else 0.0,
 		signf(forward) if absf(forward) > 0.38 else 0.0)
 	return {"turn": turn, "lift": pitch - sim.pitch, "move": movement,
-		"fire": fire and (sim.heat < 0.87 or closest < 4), "dash": _big_attack_coming()}
+		"fire": fire and (sim.heat < 0.87 or closest < 4), "dash": evade.dash or burst != Vector2.ZERO}
+
+
+## How far a target will have moved when a slow round reaches it, judged from how it has just been
+## moving. Weapons that hit at once need no lead.
+func _lead(e: Dictionary, distance: float) -> Vector2:
+	var speed := float(sim.weapon.get("round_speed", 0.0))
+	if speed <= 0.0:
+		return Vector2.ZERO
+	var velocity := Vector2.ZERO
+	var seen: Array = _tracks.get(e["id"], [])
+	if not seen.is_empty() and sim.time > seen[1] and sim.time - seen[1] < 0.25:
+		var before: Vector2 = seen[2]
+		velocity = before.lerp((e["pos"] - seen[0]) / (sim.time - seen[1]), 0.35)
+	_tracks[e["id"]] = [e["pos"], sim.time, velocity]
+	return velocity * (distance / speed)
+
+
+## The way clear of fallen creatures about to burst, as a direction on the map, or zero.
+func _burst_escape() -> Vector2:
+	var away := Vector2.ZERO
+	for f in sim.fuses:
+		var off: Vector2 = sim.pos - f["pos"]
+		var reach := float(sim.rule["radius"]) + 0.6
+		if off.length() < reach and f["fuse"] < float(sim.rule["fuse"]) - REACTION:
+			away += off.normalized() * (reach - off.length())
+	return away.normalized()
+
+
+## Brutes and the guardian are slow and hit hard: the way to back off before one is in reach, as a
+## direction on the map, or zero when none is close. While the beacon is held it circles inside
+## the zone instead of backing out of it.
+func _keep_clear() -> Vector2:
+	var away := Vector2.ZERO
+	for e in sim.enemies:
+		if not e["awake"] or float(e["speed"]) > 2.0:
+			continue
+		var off: Vector2 = sim.pos - e["pos"]
+		var keep: float = (float(e["slam"]["radius"]) if not e["slam"].is_empty() else float(e["reach"])) + 1.3
+		if off.length() < keep and sim.level.line_of_sight(sim.pos, e["pos"]):
+			away += off.normalized() * (keep - off.length())
+	if away == Vector2.ZERO:
+		return away
+	var radius := float(sim.cfg["player"]["radius"])
+	var hold := float(sim.cfg["extraction"]["hold_radius"]) - 1.0
+	for turn: float in [0.0, 0.9, -0.9, 1.7, -1.7]:
+		var way := away.normalized().rotated(turn)
+		var next: Vector2 = sim.pos + way * 0.9
+		if not sim._blocked(next, radius) and not (sim.extracting and next.distance_to(sim.exit_pos()) > hold):
+			return way
+	return away.normalized()
+
+
+## A pickup that stays just out of reach, or takes far too long to get to, is left where it lies.
+func _still_trying(item: Dictionary, distance: float) -> bool:
+	if item.id != _wanted or sim.time - _wanted_last > 1.0:
+		_wanted = item.id
+		_wanted_since = sim.time
+		_beside_since = -1.0
+	_wanted_last = sim.time
+	if distance > 1.8:
+		_beside_since = -1.0
+	elif _beside_since < 0.0:
+		_beside_since = sim.time
+	if sim.time - _wanted_since > 10.0 or (_beside_since >= 0.0 and sim.time - _beside_since > 2.0):
+		_out_of_reach[item.id] = true
+		return false
+	return true
 
 
 func _clear_aim(aim: Vector3) -> bool:
@@ -322,4 +464,22 @@ func _chapter_waypoint(goal: Vector2) -> Vector2:
 		if sim.pos.distance_to(_detour) > 0.5:
 			return _detour
 		_detour = Vector2.INF
-	return _next_waypoint(goal)
+	return _past_beacon(goal, _next_waypoint(goal))
+
+
+## The beacon is solid and stands on a cell center, where a route to somewhere else can lead
+## straight into it: bend that leg round whichever side lies nearer the way on.
+func _past_beacon(goal: Vector2, waypoint: Vector2) -> Vector2:
+	var beacon: Vector2 = sim.exit_pos()
+	var clear := Sim.BEACON_RADIUS + float(sim.cfg.player.radius)
+	if goal == beacon or Geometry2D.get_closest_point_to_segment(beacon, sim.pos, waypoint).distance_to(beacon) >= clear:
+		return waypoint
+	var onward: Vector2 = waypoint if waypoint != beacon else sim.level.downhill(sim.level.exit, _field(goal))
+	var out: Vector2 = (sim.pos - beacon).normalized()
+	var near := beacon + out.rotated(1.0) * (clear + 0.4)
+	var far := beacon + out.rotated(-1.0) * (clear + 0.4)
+	if far.distance_to(onward) < near.distance_to(onward):
+		var swap := near
+		near = far
+		far = swap
+	return far if sim._blocked(near, float(sim.cfg.player.radius)) and not sim._blocked(far, float(sim.cfg.player.radius)) else near

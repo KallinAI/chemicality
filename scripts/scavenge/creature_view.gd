@@ -90,17 +90,20 @@ func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length:
 	var travel := next - at
 	if next != at:
 		at = next
-		position = level.on_floor(at) if level != null else Vector3(at.x,0,at.y)
 		if level != null:
-			basis = level.floor_basis(at)
+			# One write, so the rig's parts hear about the move once.
+			transform = Transform3D(level.floor_basis(at), level.on_floor(at))
+		else:
+			position = Vector3(at.x,0,at.y)
 	var facing := travel if travel.length_squared() > 0.00001 else target - at
 	var charging := String(enemy["charge_state"])
 	if charging != "" or (kind == "titan" and float(enemy["stagger"]) > 0.0):
 		facing = enemy["charge_dir"]
 	if facing.length_squared() > 0.0001 and enemy["awake"]:
 		var weight := 1.0 if first else minf(dt * 12.0, 1.0)
-		var yaw := lerp_angle(rig.rotation.y, atan2(-facing.x, -facing.y), weight)
-		if not is_equal_approx(rig.rotation.y, yaw):
+		var heading: float = rig.rotation.y
+		var yaw := lerp_angle(heading, atan2(-facing.x, -facing.y), weight)
+		if not is_equal_approx(heading, yaw):
 			rig.rotation.y = yaw
 
 	# Keep roots and visible limbs responsive. Outside the view, articulated
@@ -143,8 +146,7 @@ func fall(progress: float) -> void:
 	# the walls. Carry the light chassis to that same landing point.
 	if landing != at and level != null:
 		var point := at.lerp(landing, smoothstep(0.0, 0.30, progress))
-		position = level.on_floor(point)
-		basis = level.floor_basis(point)
+		transform = Transform3D(level.floor_basis(point), level.on_floor(point))
 		if progress >= 0.30:
 			at = landing
 	if crawler != null:
