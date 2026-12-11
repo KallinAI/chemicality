@@ -270,6 +270,8 @@ func chapter_controls() -> Dictionary:
 	var goal: Vector2 = sim.exit_pos()
 	if sim.working_route():
 		goal = sim.fieldwork.station()
+		if not sim.fieldwork.needs_restart and sim.fieldwork.steps[sim.fieldwork.index].action == "sequence":
+			goal = sim.fieldwork.readers[sim.fieldwork.index][0]
 	elif (sim.rescue_mission or not sim.optional_rescue.is_empty()) and sim.rescue < Sim.Rescue.EVACUATE:
 		goal = sim.level.ridge_pod + sim.level.ridge_pod.direction_to(sim.start_pos()) * 2.1 if sim.rescue <= sim.Rescue.DESCEND else sim.radio_at
 	var beacon_next: bool = goal == sim.exit_pos()
@@ -332,12 +334,24 @@ func chapter_controls() -> Dictionary:
 	if sim.working_route() and sim.fieldwork.steps[sim.fieldwork.index].action == "align" and sim.pos.distance_to(sim.fieldwork.station()) < 4 and closest > 5:
 		direction = sim.pos.angle_to_point(sim.fieldwork.station())
 		fire = false
-	if sim.working_route() and not sim.fieldwork.needs_restart and sim.fieldwork.steps[sim.fieldwork.index].action == "isolate" and closest > 4:
-		var aim: Vector3 = sim.fieldwork.fuse_position(sim.level) - sim.eye_position()
-		if aim.length()<15 and _clear_aim(aim):
-			direction = Vector2(aim.x,aim.z).angle()
-			pitch = atan2(aim.y,Vector2(aim.x,aim.z).length())
-			fire = true
+	var dash_gate := false
+	if sim.working_route() and not sim.fieldwork.needs_restart:
+		var route = sim.fieldwork
+		var action: String = route.steps[route.index].action
+		if action == "boost" and sim.pos.distance_to(goal) < 2.5:
+			move = sim.pos.direction_to(goal)
+			direction = move.angle() if move != Vector2.ZERO else sim.yaw
+			dash_gate = true
+		elif action in ["track", "sequence", "intercept", "isolate"] and closest > 4 and route.link_left <= 0.0:
+			var point: Vector3 = route.aim_point(sim.level)
+			var aim: Vector3 = point - sim.eye_position()
+			if point.is_finite() and aim.length() < 14 and _clear_aim(aim):
+				direction = Vector2(aim.x,aim.z).angle()
+				pitch = atan2(aim.y, Vector2(aim.x,aim.z).length())
+				fire = action != "track"
+				var stance: Vector2 = route.readers[route.index][0] if action == "sequence" else route.station()
+				if absf(pitch) < sim.MAX_PITCH and goal == stance:
+					move = Vector2.ZERO
 	if sim.radiation() > 0.35 or _hazard_escape() != Vector2.ZERO:
 		move = Vector2.from_angle(direction + PI*0.5)
 	var clear := _keep_clear()
@@ -358,7 +372,7 @@ func chapter_controls() -> Dictionary:
 	var movement := Vector2(signf(strafe) if absf(strafe) > 0.38 else 0.0,
 		signf(forward) if absf(forward) > 0.38 else 0.0)
 	return {"turn": turn, "lift": pitch - sim.pitch, "move": movement,
-		"fire": fire and (sim.heat < 0.87 or closest < 4), "dash": evade.dash or burst != Vector2.ZERO}
+		"fire": fire and (sim.heat < 0.87 or closest < 4), "dash": dash_gate or evade.dash or burst != Vector2.ZERO}
 
 
 ## How far a target will have moved when a slow round reaches it, judged from how it has just been

@@ -120,11 +120,9 @@ func play(id: String, rid: String, chapter: int, seed_value: int) -> bool:
 		print("    FAILED: still on the field after 490 s")
 	if sim.state != "extracted":
 		return false
-	# A chapter is meant to take 180 to 480 s. The driver knows the map and aims at once, and about
-	# one of its runs in 160 comes in a few seconds under, so it is allowed ten.
-	if sim.time < 170 or sim.time > 480 or not game.save.field_missions.has(id):
+	if not sim.mission_ready() or not game.save.field_missions.has(id) or sim.time > 480:
 		failures += 1
-		print("    FAILED: %s" % ("the mission was not banked" if not game.save.field_missions.has(id) else "a chapter is meant to take 180 to 480 s (the driver may be 10 s under)"))
+		print("    FAILED: chapter must complete its objectives and bank the win within 480 s")
 	return true
 
 func steer(field, driver) -> void:

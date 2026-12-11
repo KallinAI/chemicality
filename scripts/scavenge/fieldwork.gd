@@ -13,45 +13,126 @@ var link_windows: Array[float] = []
 var link_left := 0.0
 var needs_restart := false
 var fuse_hits := 0
+const STRIP_SECONDS := 1.5
+var recovered := -1 # Index of the first recovered item in a two-site search.
+var search_focus := 0
+var patrols: Dictionary[int, PackedVector2Array] = {}
+var courier_at := Vector2.INF
+var patrol_step := 1
+var patrol_direction := 1
+var dropped := false
+var sweep := 0.0
+var locked := false
+var code_step := 0
+var last_panel := -1
+var code_prompt := ""
 
-func _init(level, orders: Array) -> void:
+func _init(level, orders: Array, weapon_pads := PackedVector2Array()) -> void:
 	steps = orders
 	var previous: Vector2i = level.start
 	var unused := []
 	for room: Rect2i in level.rooms:
 		var cell := room.get_center()
-		if cell != level.start and cell != level.exit and level.footprint_open(level.center_of(cell), 0.35):
-			unused.append(cell)
+		var center: Vector2 = level.center_of(cell)
+		if cell == level.start or cell == level.exit or not level.footprint_open(center, 0.35):
+			continue
+		# Keep mission equipment distinct from the gold weapon press even in the same room.
+		for offset: Vector2i in [Vector2i.ZERO, Vector2i(2,0), Vector2i(-2,0), Vector2i(0,2), Vector2i(0,-2)]:
+			var spot: Vector2 = level.center_of(cell + offset)
+			if room.has_point(cell + offset) and level.footprint_open(spot, 0.35) and _away_from_pads(spot, weapon_pads):
+				unused.append(cell + offset)
+				break
 	var candidates := unused.duplicate()
 	for order in steps:
 		if unused.is_empty():
 			unused = candidates.duplicate()
 		var distances: PackedInt32Array = level.distances(previous)
-		var best := -INF
-		var chosen: Vector2i = level.exit
-		for cell: Vector2i in unused:
-			var meters := float(distances[cell.y * level.size + cell.x]) * float(level.cell_size)
-			if meters <= 0.0:
-				continue
-			# Favor substantial journeys without sending the player to the furthest room every time.
-			var score := -absf(139.0 - meters)
-			if score > best:
-				best = score
-				chosen = cell
+		var chosen := _choose_site(level, unused, distances, 55.0, level.exit)
 		var center: Vector2 = level.center_of(chosen)
 		sites.append(center)
+		unused.erase(chosen)
 		var distance := float(distances[chosen.y * level.size + chosen.x]) * float(level.cell_size)
 		link_windows.append(distance / 4.6 * 1.7 + 18.0)
 		var points := PackedVector2Array()
-		for offset: Vector2 in [Vector2(-1.6,0),Vector2(0,1.6),Vector2(1.6,0)]:
-			var reader := center + offset
-			points.append(reader if level.footprint_open(reader, 0.35) else center)
+		if order.action == "intercept":
+			var path := PackedVector2Array([center])
+			var cell := chosen
+			for segment in 8:
+				var next: Vector2 = level.downhill(cell, distances)
+				if next == path[-1] or not level.footprint_open(next, 0.35) or level.cell_at(next) in [level.start, level.exit]:
+					break
+				path.append(next)
+				cell = level.cell_at(next)
+			if path.size() == 1:
+				for side: Vector2i in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+					var next: Vector2 = level.center_of(chosen + side)
+					if level.footprint_open(next, 0.35) and level.line_of_sight(center, next):
+						path.append(next)
+						break
+			patrols[sites.size() - 1] = path
+		elif order.action == "sequence":
+			# Guide someone approaching a console to where all three keys are in view.
+			for offset: Vector2 in [Vector2.DOWN, Vector2.UP, Vector2.RIGHT, Vector2.LEFT]:
+				var stance := center + offset * 2.2
+				if level.footprint_open(stance, 0.35) and level.line_of_sight(stance, center):
+					points.append(stance)
+			if points.is_empty():
+				points.append(center)
+		elif order.action == "recover":
+			var other := _choose_site(level, unused, level.distances(chosen), 32.0, level.start)
+			points.append(center)
+			points.append(level.center_of(other))
+			unused.erase(other)
+		else:
+			for offset: Vector2 in [Vector2(-1.6,0),Vector2(0,1.6),Vector2(1.6,0)]:
+				var reader := center + offset
+				points.append(reader if level.footprint_open(reader, 0.35) else center)
 		readers.append(points)
-		unused.erase(chosen)
 		previous = chosen
+	_start_step()
+
+
+func _away_from_pads(at: Vector2, pads: PackedVector2Array) -> bool:
+	for pad in pads:
+		if at.distance_squared_to(pad) < 3.6 * 3.6:
+			return false
+	return true
+
+
+func _start_step() -> void:
+	if patrols.has(index):
+		courier_at = patrols[index][0]
+		patrol_step = 1
+		patrol_direction = 1
+	dropped = false
+	sweep = 0.0
+	locked = false
+	code_step = 0
+	last_panel = -1
+	if active() and steps[index].action == "sequence":
+		var keys := PackedStringArray()
+		for key in steps[index].code:
+			keys.append(str(int(key)))
+		code_prompt = " › ".join(keys)
+
+
+func _choose_site(level, candidates: Array, distances: PackedInt32Array, target_meters: float, fallback: Vector2i) -> Vector2i:
+	var closest := INF
+	var chosen := fallback
+	for cell: Vector2i in candidates:
+		var meters := float(distances[cell.y * level.size + cell.x]) * float(level.cell_size)
+		var error := absf(target_meters - meters)
+		if meters > 0.0 and error < closest:
+			closest = error
+			chosen = cell
+	return chosen
+
 
 func active() -> bool:
 	return index < steps.size()
+
+func searching() -> bool:
+	return active() and steps[index].action == "recover"
 
 func station() -> Vector2:
 	if not active():
@@ -59,37 +140,97 @@ func station() -> Vector2:
 	if needs_restart:
 		return sites[index-1]
 	if steps[index]["action"] == "decode":
-		return readers[index][mini(2, floori(work / 5.0))]
+		return readers[index][mini(2, floori(work / STRIP_SECONDS))]
+	if searching():
+		return readers[index][search_focus]
+	if steps[index].action == "intercept":
+		return courier_at
 	return sites[index]
 
 func fuse_position(level) -> Vector3:
 	return level.on_floor(readers[index][mini(fuse_hits,2)], 1.45)
 
 
-func hit_fuse(sim, origin: Vector3, ray: Vector3) -> void:
-	if not active() or needs_restart or steps[index]["action"] != "isolate":
-		return
-	var offset := fuse_position(sim.level) - origin
+func panel_position(level, step_index: int, panel: int) -> Vector3:
+	return level.on_floor(sites[step_index], 0.82 + panel * 0.87)
+
+
+## The target used by the rendered instrument and the player's sight ray.
+func aim_point(level) -> Vector3:
+	match steps[index].action:
+		"track":
+			var side := Vector2(cos(sweep) * 1.45, sin(sweep) * 1.2)
+			return level.on_floor(sites[index], 2.65 + 0.32 * sin(2.0 * sweep)) + Vector3(side.x, 0.0, side.y)
+		"intercept":
+			if not dropped:
+				return level.on_floor(courier_at, 1.7)
+		"isolate":
+			return fuse_position(level)
+		"sequence":
+			return panel_position(level, index, int(steps[index].code[code_step]) - 1)
+	return Vector3.INF
+
+
+func _in_sights(sim, origin: Vector3, ray: Vector3, target: Vector3, radius: float) -> bool:
+	var offset := target - origin
 	var along := offset.dot(ray)
-	if along <= 0 or along > 18 or (offset - ray * along).length() > 0.34:
-		return
-	if float(sim._static_stop(origin,ray)["distance"]) + 0.34 < along:
-		return
-	var trace: Dictionary = sim._enemy_trace(origin,ray,along - 0.34)
-	if not trace["target"].is_empty():
-		return
-	sim.events.append({"type":"fuse_trip", "at":fuse_position(sim.level)})
-	fuse_hits += 1
-	if fuse_hits == 3:
-		complete(sim)
+	if along <= 0.0 or along > 18.0 or (offset - ray * along).length_squared() > radius * radius:
+		return false
+	if float(sim._static_stop(origin, ray)["distance"]) + radius < along:
+		return false
+	return sim._enemy_trace(origin, ray, maxf(0.0, along - radius)).target.is_empty()
+
+
+func shoot_equipment(sim, origin: Vector3, ray: Vector3) -> Vector3:
+	if not active() or needs_restart or link_left > 0.0:
+		return Vector3.INF
+	var action: String = steps[index].action
+	if action == "sequence":
+		var nearest := INF
+		var hit := -1
+		for i in 3:
+			var panel := panel_position(sim.level, index, i)
+			var distance := origin.distance_to(panel)
+			if distance < nearest and _in_sights(sim, origin, ray, panel, 0.43):
+				hit = i
+				nearest = distance
+		if hit < 0:
+			return Vector3.INF
+		var at := panel_position(sim.level, index, hit)
+		if hit != last_panel:
+			last_panel = hit
+			var correct := hit + 1 == int(steps[index].code[code_step])
+			code_step = code_step + 1 if correct else 0
+			# Keep a held burst on an accepted key from entering it a second time.
+			if not correct and hit + 1 == int(steps[index].code[0]):
+				last_panel = -1
+			sim.events.append({"type":"panel_key", "correct":correct, "at":at})
+			if code_step == steps[index].code.size():
+				complete(sim)
+		return at
+	if action != "isolate" and (action != "intercept" or dropped):
+		return Vector3.INF
+	var target := aim_point(sim.level)
+	if not _in_sights(sim, origin, ray, target, 0.42 if action == "intercept" else 0.34):
+		return Vector3.INF
+	if action == "intercept":
+		dropped = true
+		sim.events.append({"type":"courier_drop", "at":target})
+	else:
+		sim.events.append({"type":"fuse_trip", "at":target})
+		fuse_hits += 1
+		if fuse_hits == 3:
+			complete(sim)
+	return target
 
 
 func duration() -> float:
 	match steps[index]["action"]:
-		"transmit": return 27.0
-		"decode": return 15.0
-		"align": return 11.0
-		"install": return 6.0
+		"track": return 2.4
+		"transmit": return 6.0
+		"decode": return 3.0 * STRIP_SECONDS
+		"align": return 2.5
+		"install": return 1.2
 	return 0.8
 
 func instruction() -> String:
@@ -97,11 +238,16 @@ func instruction() -> String:
 		return "Link lost · return to " + String(steps[index-1]["site"])
 	var name := String(steps[index]["site"])
 	match steps[index]["action"]:
+		"intercept": return ("Collect dropped " + name) if dropped else ("Shoot the courier’s gold latch · " + name)
+		"track": return "Track the moving light with your crosshair"
+		"boost": return "Dash through %s · Space" % name
+		"sequence": return "Shoot %s · %s · %d/%d" % [name, code_prompt, code_step, steps[index].code.size()]
 		"isolate": return "%s · shoot lit fuse %d/3" % [name,fuse_hits+1]
 		"salvage": return "Recover " + name
+		"recover": return "%s · recover %d/2" % [name, int(recovered >= 0)]
 		"install": return "Deliver %s to %s" % [cargo, name]
 		"align": return "Face " + name + " to tune"
-		"decode": return "%s · scan strip %d/3" % [name, mini(3,1 + floori(work / 5.0))]
+		"decode": return "%s · scan strip %d/3" % [name, mini(3,1 + floori(work / STRIP_SECONDS))]
 	return "Clear hostiles near " + name if jammed else "Cover " + name
 
 func advance(sim, dt: float) -> void:
@@ -125,9 +271,48 @@ func advance(sim, dt: float) -> void:
 			if link_left == 0:
 				needs_restart = true
 				sim.events.append({"type":"link_lost"})
-				return
+			return
 	var action := String(steps[index]["action"])
-	if action == "isolate":
+	if action in ["isolate", "sequence"]:
+		return
+	if action == "intercept":
+		if dropped:
+			if sim.pos.distance_to(courier_at) <= 1.8 and sim.level.line_of_sight(sim.pos, courier_at):
+				complete(sim)
+		else:
+			var path := patrols[index]
+			if path.size() > 1:
+				courier_at = courier_at.move_toward(path[patrol_step], 2.5 * dt)
+				if courier_at == path[patrol_step]:
+					if patrol_step == path.size() - 1 or patrol_step == 0:
+						patrol_direction *= -1
+					patrol_step += patrol_direction
+		return
+	if action == "track":
+		sweep = fmod(sweep + dt * 0.95, TAU)
+		locked = distance < 15.0 and _in_sights(sim, sim.eye_position(), sim.sight_direction(), aim_point(sim.level), 0.43)
+		work = minf(duration(), work + dt) if locked else maxf(0.0, work - dt * 0.22)
+		if work >= duration():
+			complete(sim)
+		return
+	if action == "boost":
+		if sim.dash_time > 0.0 and sim.walk_delta.length_squared() > 0.0001:
+			var crossing := Geometry2D.get_closest_point_to_segment(site, sim.pos - sim.walk_delta, sim.pos)
+			if crossing.distance_to(site) <= 1.0 and sim.level.line_of_sight(crossing, site):
+				complete(sim)
+		return
+	if action == "recover":
+		var points := readers[index]
+		if recovered < 0:
+			search_focus = int(sim.pos.distance_squared_to(points[1]) < sim.pos.distance_squared_to(points[0]))
+		var target := points[search_focus]
+		if sim.pos.distance_to(target) <= 1.8 and sim.level.line_of_sight(sim.pos, target):
+			if recovered < 0:
+				recovered = search_focus
+				search_focus = 1 - recovered
+				sim.events.append({"type":"field_pickup", "site":steps[index].site})
+			else:
+				complete(sim)
 		return
 	var radius := 6.0 if action == "transmit" else (4.0 if action == "align" else 2.2)
 	if distance > radius or not sim.level.line_of_sight(sim.pos, site):
@@ -137,16 +322,14 @@ func advance(sim, dt: float) -> void:
 	if not entered:
 		entered = true
 		sim.events.append({"type":"station_start", "action":action})
-		if action == "transmit":
-			sim._send_wave(["crawler","skitter"], 0, true)
 	if action == "align" and distance > 0.55 and sim.forward().dot(sim.pos.direction_to(site)) < 0.86:
 		return
 	jammed = action == "transmit" and sim._hostiles_at(site)
 	if jammed:
 		return
-	var old_strip := floori(work / 5.0)
+	var old_strip := floori(work / STRIP_SECONDS)
 	work += dt
-	if action == "decode" and work < duration() and floori(work / 5.0) != old_strip:
+	if action == "decode" and work < duration() and floori(work / STRIP_SECONDS) != old_strip:
 		sim.events.append({"type":"scan_strip"})
 	if work < duration():
 		return
@@ -155,7 +338,7 @@ func advance(sim, dt: float) -> void:
 
 func complete(sim) -> void:
 	var action := String(steps[index]["action"])
-	if action == "salvage":
+	if action in ["salvage", "recover", "intercept"]:
 		cargo = steps[index]["site"]
 	elif action == "install":
 		cargo = ""
@@ -163,7 +346,10 @@ func complete(sim) -> void:
 	# Working field equipment includes emergency medical supplies for the next leg.
 	sim.hp = minf(sim.max_hp, sim.hp + 20.0)
 	index += 1
+	_start_step()
 	fuse_hits = 0
+	recovered = -1
+	search_focus = 0
 	link_left = link_windows[index] if active() and steps[index].get("timed_link", false) else 0.0
 	work = 0.0
 	entered = false

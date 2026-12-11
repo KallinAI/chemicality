@@ -41,6 +41,11 @@ func _build() -> void:
 		add_child(UI.place(UI.rich("{crown:%s}  %s MASTERY: every %s creature deals +10%% damage, forever." % [UI.hex(mc), Game.type_name(mt).to_upper(), Game.type_name(mt)], 10, mc.lightened(0.3), HORIZONTAL_ALIGNMENT_CENTER), 0, 48, 640, 14))
 	elif res.get("ending", false):
 		add_child(UI.place(UI.rich("{beacon}  The beacon is transmitting. Someone is going to hear it.", 9, UI.WARN, HORIZONTAL_ALIGNMENT_CENTER), 0, 48, 640, 14))
+	elif res.get("first_clear", false):
+		var message := "%s core ready for Wreck Camp" % Game.type_name(core) if recovered else "A defense pennant goes up at Wreck Camp."
+		var camp_note := UI.label(message, 8, UI.ACCENT)
+		camp_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		add_child(UI.place(camp_note, 0, 48, 640, 13))
 	if not victory:
 		var refund := int(res.get("refund", 0))
 		var fl := UI.label("No creature is ever lost. Everyone keeps the XP they earned.%s" % ("   %d reactor cells recovered (%d banked)." % [refund, Game.cells()] if refund > 0 else ""), 8, UI.DIM)

@@ -719,6 +719,7 @@ func _check_discoveries() -> void:
 	Game.save["dry_runs"] = 10
 	var eligible_everywhere := true
 	var sightings_everywhere := true
+	var repeat_seed := -1
 	for reg in Game.regions:
 		var rid := String(reg["id"])
 		var residents := Game.region_residents(rid)
@@ -733,6 +734,10 @@ func _check_discoveries() -> void:
 		var legendary := false
 		for seed_value in 400:
 			var id := Game.roll_sighting(rid, seed_value)
+			if id == "":
+				continue
+			if rid == "nw" and repeat_seed < 0:
+				repeat_seed = seed_value
 			var creature := Game.model(id)
 			var rarity := String(creature["rarity"])
 			rare = rare or (rarity == "rare" and creature["class"] != reg["type"])
@@ -742,7 +747,7 @@ func _check_discoveries() -> void:
 		sightings_everywhere = sightings_everywhere and rare and legendary
 	_check(eligible_everywhere and not roamers.is_empty(), "every Rare and Legendary build is eligible in every region and excluded from local guide counts")
 	_check(sightings_everywhere, "fresh regions roll local Commons and roaming Rares and Legendaries, excluding owned builds")
-	_check(Game.roll_sighting("nw", 5) == Game.roll_sighting("nw", 5) and Game.roll_sighting("nw", 5) != "", "a run's wild creature is the same for the same seed")
+	_check(repeat_seed >= 0 and Game.roll_sighting("nw", repeat_seed) == Game.roll_sighting("nw", repeat_seed), "a run's wild creature is the same for the same seed")
 	var res := _win("nw1")
 	_check((res["discovery"] as Dictionary).is_empty() and Game.pending_find().is_empty(), "clearing a stage no longer hands out a creature")
 	_win("nw1b")
@@ -759,17 +764,30 @@ func _check_discoveries() -> void:
 	for seed_value in 400:
 		if Game.roll_sighting("nw", seed_value) != "":
 			pity_hits += 1
-	_check(hits > 150 and hits < 290 and pity_hits > hits, "about half of runs hold a creature, more after dry runs (%d, then %d of 400)" % [hits, pity_hits])
+	Game.save["dry_runs"] = 80
+	var capped := 0
+	for seed_value in 400:
+		capped += int(Game.roll_sighting("nw", seed_value) != "")
+	_check(hits > 55 and hits < 110 and pity_hits > hits and capped > pity_hits and capped < 235,
+		"sightings start near one in five and cap near half after a long dry spell (%d, %d, %d of 400)" % [hits, pity_hits, capped])
 
 	# Bringing one home.
 	Game.new_game(["A", "B", "C"], ["Na", "Fe", "Cl"])
-	Game.bank_scavenge({"kept": 3, "creature": ""}, "nw")
-	_check(int(Game.save["dry_runs"]) == 1 and Game.pending_find().is_empty(), "a run without a creature counts toward the next sighting")
+	Game.bank_scavenge({"state":"abandoned"}, "nw")
+	Game.bank_scavenge({"state":"dead"}, "nw")
+	Game.bank_scavenge({"state":"extracted", "kept":3}, "nw")
+	_check(int(Game.save["dry_runs"]) == 1 and Game.pending_find().is_empty(), "only a completed dry outing counts toward the next sighting")
+	Game.bank_scavenge({"state":"dead", "sighted":true}, "nw")
+	Game.bank_scavenge({"state":"abandoned"}, "nw")
+	_check(Game.roll_sighting("nw", repeat_seed) == "" and Game.save.sighting_rest, "seeing a creature starts a quiet outing even if the player never brought it home")
+	Game.bank_scavenge({"state":"extracted"}, "nw")
+	_check(not Game.save.sighting_rest and Game.save.dry_runs == 0, "a quiet extraction restores normal sighting odds")
 	Game.bank_scavenge({"kept": 3, "creature": "Cu"}, "nw")
 	var find := Game.pending_find()
 	_check(find.get("model") == "Cu" and find.get("region") == "nw" and bool(find.get("new", false)) and Game.has_met("Cu") and int(Game.save["dry_runs"]) == 0,
 		"a calmed creature brought to the beacon waits at camp as a new species")
 	Game.save["dry_runs"] = 10
+	Game.bank_scavenge({"state":"extracted"}, "nw")
 	var again := true
 	for seed_value in 200:
 		again = again and Game.roll_sighting("nw", seed_value) != "Cu"
@@ -1607,16 +1625,16 @@ func _check_scavenge() -> void:
 	for tick in 60:
 		escort._update_companion(1.0 / 60.0)
 	var offset := escort.companion_at - escort.pos
-	_check(offset.dot(escort.forward()) > 2.8 and offset.dot(escort.forward().orthogonal()) > 1.6,
-		"the equipped companion takes a visible position to the left of the sightline")
+	_check(offset.dot(escort.forward()) < -2.8 and offset.dot(escort.forward().orthogonal()) > 1.6,
+		"the equipped companion falls in behind the player's shoulder")
 	escort.mission = cfg["campaign_missions"][4]
 	escort.mission_id = "nw2"
 	escort.pos = escort.exit_pos()
 	escort._update_extraction(0.02)
-	_check(not escort.extracting, "the beacon waits for the field objective")
+	_check(escort.state == "playing" and not escort.extracting, "the beacon waits for the field objective")
 	escort.cells = int(escort.mission["target"])
 	escort._update_extraction(0.02)
-	_check(escort.extracting, "meeting the field objective enables extraction")
+	_check(escort.state == "extracted", "meeting the courier objective enables pickup")
 	var maps_ok := true
 	var relays_ok := true
 	for seed_value in range(1, 41) + [84, 136]:
@@ -2024,6 +2042,16 @@ func _placement_faults(run: ScavengeSim) -> PackedStringArray:
 			var name := String(step["site"])
 			if site == beacon or stations.sites.find(site) != i:
 				faults.append("%s shares its spot with the beacon or an earlier station" % name)
+			for pad: Vector2 in run.relays:
+				if site.distance_to(pad) < 3.6:
+					faults.append("%s is on a weapon pad" % name)
+			if action == "intercept":
+				if stations.patrols[i].size() < 2:
+					faults.append(name + " has no patrol")
+				for point: Vector2 in stations.patrols[i]:
+					things.append([name + " drop", point, 1.8, "sight"])
+			if action == "sequence":
+				things.append([name + " firing position", stations.readers[i][0], 0.0, ""])
 			if action == "isolate":
 				# Its three fuses are shot out from a distance; anywhere within 6 m will do.
 				things.append([name, site, 0.0, ""])
@@ -2032,6 +2060,11 @@ func _placement_faults(run: ScavengeSim) -> PackedStringArray:
 			else:
 				# Worked from near the site's center, in sight of it.
 				things.append([name, site, 6.0 if action == "transmit" else (4.0 if action == "align" else 2.2), "sight"])
+			if action == "recover":
+				if stations.readers[i][0] == stations.readers[i][1]:
+					faults.append(name + " shares both search sites")
+				for point: Vector2 in stations.readers[i]:
+					things.append([name + " cache", point, 1.8, "sight"])
 			if action == "decode":
 				for point: Vector2 in stations.readers[i]:
 					things.append([name + " strip", point, 0.0, ""])
@@ -2118,7 +2151,7 @@ func _check_fieldwork(cfg: Dictionary) -> void:
 			for ev: Dictionary in run.events:
 				read += int(ev["type"] == "scan_strip")
 				done += int(ev["type"] == "station_done")
-		return {"complete": done == 1 and read == 2 and run.time < 15.2, "work": run.fieldwork.work, "entered": run.fieldwork.entered}
+		return {"complete": done == 1 and read == 2 and run.time < 4.7, "work": run.fieldwork.work, "entered": run.fieldwork.entered}
 	_check(scan.call(crate)["complete"], "a decode reads all three strips from the equipment itself")
 	_check(scan.call(crate + far_side)["complete"], "a decode progresses anywhere within reach of its crate, also on the side away from the lit strip")
 	_check(scan.call(strips[0])["complete"] and scan.call(strips[1])["complete"] and scan.call(strips[2])["complete"] and scan.call(null)["complete"],
@@ -2130,12 +2163,12 @@ func _check_fieldwork(cfg: Dictionary) -> void:
 	marker.pos = crate
 	var marked := true
 	for strip in 3:
-		for tick in 75:
+		for tick in 22:
 			marker.step(1.0 / 30.0, Vector2.ZERO)
 		marked = marked and marker.fieldwork.station() == strips[strip] and marker.fieldwork.instruction().ends_with("scan strip %d/3" % (strip + 1))
-		for tick in 75:
+		for tick in 23:
 			marker.step(1.0 / 30.0, Vector2.ZERO)
-	_check(marked, "the waypoint and instruction still name each strip in turn while its five seconds are read")
+	_check(marked, "the waypoint and instruction name each strip in turn while it is read")
 	# The first strip is 3.6 m from the east side of the crate, beyond the 3 m that makes a link.
 	var linked := ScavengeSim.new(cfg, seed_value, "transition", 0, "", false, story)
 	linked.enemies.clear()
@@ -2145,12 +2178,27 @@ func _check_fieldwork(cfg: Dictionary) -> void:
 		linked.step(1.0 / 30.0, Vector2.ZERO)
 	_check(not linked.fieldwork.needs_restart and linked.fieldwork.link_left == 0.0 and linked.fieldwork.work > 1.9,
 		"reaching a decode's equipment from any side makes a timed link")
-	# Every chapter ends on a transmit, which hostiles beside the set interrupt.
-	var uplink := ScavengeSim.new(cfg, seed_value, "transition", 0, "", false, story)
+	# Both search routes work. A second visit to the same cache cannot finish the mission.
+	for first in [0, 1]:
+		var search := ScavengeSim.new(cfg, seed_value, "transition", 0, "", false, cfg["campaign_missions"][1])
+		search.fieldwork.index = 2
+		var items := search.fieldwork.readers[2]
+		search.pos = items[first]
+		search.fieldwork.advance(search, 0.1)
+		search.fieldwork.advance(search, 0.1)
+		var half := not search.mission_ready() and search.fieldwork.station() == items[1-first]
+		search.pos = items[1-first]
+		search.fieldwork.advance(search, 0.1)
+		search.pos = search.exit_pos() + Vector2.RIGHT
+		search._update_extraction(0.1)
+		_check(half and search.state == "extracted" and search.waves_sent == 0, "both distinct caches in either order earn an immediate pickup")
+	# Hostiles beside an active transmitter interrupt it.
+	var uplink := ScavengeSim.new(cfg, seed_value, "transition", 0, "", false, cfg["campaign_missions"][3])
 	var relay = uplink.fieldwork
 	relay.index = relay.steps.size() - 1
 	var transmitter: Vector2 = relay.sites[relay.index]
 	uplink.pos = transmitter
+	uplink.enemies.clear()
 	relay.advance(uplink, 0.1)
 	uplink.enemies.clear()
 	uplink._spawn("skitter", transmitter + Vector2(0.8, 0), true)
@@ -2163,6 +2211,68 @@ func _check_fieldwork(cfg: Dictionary) -> void:
 	relay.advance(uplink, 0.1)
 	_check(warned and not relay.jammed and relay.instruction().begins_with("Cover "),
 		"the warning to clear a transmitter lasts while hostiles are beside it and ends with them, also while the operator is out of range")
+	_check_active_fieldwork(cfg)
+
+
+func _check_active_fieldwork(cfg: Dictionary) -> void:
+	var courier := ScavengeSim.new(cfg, 2038, "transition", 0, "", false, cfg.campaign_missions[1])
+	var route := courier.fieldwork
+	var start := route.station()
+	courier.enemies.clear()
+	route.advance(courier, 0.5)
+	var latch := route.aim_point(courier.level)
+	var eye := latch + Vector3(0, 0, 1.4)
+	var aimed := eye.direction_to(latch)
+	courier.static_impact = func(_from: Vector3, _dir: Vector3, _limit: float): return 0.2
+	var blocked := not route.shoot_equipment(courier, eye, aimed).is_finite()
+	courier.static_impact = Callable()
+	var hit := route.shoot_equipment(courier, eye, aimed).is_finite()
+	var drop := route.station()
+	route.advance(courier, 1.0)
+	_check(blocked and hit and drop != start and route.station() == drop and route.index == 0,
+		"the courier moves, cover blocks a latch shot, and released cargo stays where it fell")
+	courier.pos = drop
+	route.advance(courier, 0.05)
+	_check(route.index == 1 and route.cargo == "Receiver coil", "collecting the downed cargo gives the actual coil")
+
+	var bearing := ScavengeSim.new(cfg, 2064, "transition", 0, "", false, cfg.campaign_missions[3])
+	route = bearing.fieldwork
+	bearing.enemies.clear()
+	bearing.pos = route.station()
+	bearing.pitch = -0.9
+	for frame in 120:
+		route.advance(bearing, 1.0 / 30.0)
+	var idle := route.index == 0 and route.work == 0.0
+	for frame in 85:
+		if route.index == 1:
+			break
+		var aim := route.aim_point(bearing.level) - bearing.eye_position()
+		var flat := Vector2(aim.x, aim.z)
+		bearing.yaw = flat.angle()
+		bearing.pitch = atan2(aim.y, flat.length())
+		route.advance(bearing, 1.0 / 30.0)
+	_check(idle and route.index == 1 and route.link_left > 0.0, "following the moving light earns a bearing and starts the handoff clock")
+
+	var circuit := ScavengeSim.new(cfg, 2207, "transition", 0, "", false, cfg.campaign_missions[14])
+	route = circuit.fieldwork
+	circuit.enemies.clear()
+	var press := func(key: int) -> void:
+		var switch := circuit.fieldwork.panel_position(circuit.level, 0, key - 1)
+		var from := switch + Vector3(0, 0, 1.2)
+		circuit.fieldwork.shoot_equipment(circuit, from, from.direction_to(switch))
+	press.call(2)
+	press.call(2)
+	var single := route.code_step == 1
+	press.call(1)
+	var reset := route.code_step == 0
+	for key in [2,3,1]:
+		press.call(key)
+	_check(single and reset and route.index == 1, "held fire enters one key, a wrong key resets the code, and the displayed order opens the circuit")
+	circuit.pos = route.station()
+	route.advance(circuit, 2.0)
+	var waiting := route.index == 1
+	circuit.step(1.0 / 60.0, Vector2.UP, 0.0, 0.0, false, true)
+	_check(waiting and route.index == 2, "walking to the gate leaves it open until a moving dash carries the charge through")
 
 
 ## Reinforcements scatter around an open cell out of sight (ScavengeSim._reinforce). Beside the

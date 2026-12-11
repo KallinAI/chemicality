@@ -108,7 +108,7 @@ static func family_of(model: Dictionary) -> String:
 	return SCULPTS.get(id, shared)
 
 
-func _init(model: Dictionary, at: Vector2, ground: Level) -> void:
+func _init(model: Dictionary, at: Vector2, ground: Level, equipped := false) -> void:
 	level = ground
 	var id := String(model["id"])
 	var look: Dictionary = model["look"]
@@ -125,7 +125,7 @@ func _init(model: Dictionary, at: Vector2, ground: Level) -> void:
 	var size := clampf(float(look.get("size", 1.0)), 0.78, 1.32)
 	if String(model["rarity"]) == "legendary":
 		size *= 1.16
-	rest_scale = size * 1.19
+	rest_scale = minf(size * 0.72, 0.78) if equipped else size * 1.19
 	rig.scale = Vector3.ONE * rest_scale
 	add_child(rig)
 	if SCULPTS.has(id):

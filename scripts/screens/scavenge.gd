@@ -889,6 +889,11 @@ func _draw_effects() -> void:
 		var strength := clampf((dash_pulse_until - sim.time) / 0.24, 0.0, 1.0)
 		effects_layer.draw_rect(Rect2(c + Vector2(-9, 12), Vector2(18, 2)), Color(SHOT_COLOR, strength))
 	var calm: float = sim.calm_progress()
+	if sim.working_route() and sim.fieldwork.steps[sim.fieldwork.index].action == "track" and sim.pos.distance_to(sim.fieldwork.station()) < 15.0:
+		var work = sim.fieldwork
+		effects_layer.draw_arc(c, 16, 0, TAU, 40, Color(UI.DIM, 0.6), 1)
+		if work.work > 0.0:
+			effects_layer.draw_arc(c, 16, -PI/2, -PI/2 + TAU * work.work / work.duration(), 40, UI.GOOD if work.locked else UI.WARN, 2)
 	if calm > 0.0 and not sim.wild["calmed"]:
 		var rc := Game.rarity_color(String(Game.model(String(sim.wild["model"]))["rarity"]))
 		effects_layer.draw_arc(c, 30.0, -PI / 2.0, -PI / 2.0 + TAU * calm, 48, rc, 3.0)
@@ -1142,6 +1147,12 @@ func _draw_minimap() -> void:
 				var tip := p + Vector2(0, j * 2.4 - i * 1.2 - 1.4)
 				minimap.draw_polyline(PackedVector2Array([tip + Vector2(-2.7, 2.3), tip, tip + Vector2(2.7, 2.3)]), color, 1.4, true)
 	if mission.is_finite():
+		if sim.working_route() and sim.fieldwork.searching():
+			var search = sim.fieldwork
+			for i in search.readers[search.index].size():
+				if i != search.recovered:
+					var at: Vector2 = search.readers[search.index][i] / lv.cell_size * px
+					minimap.draw_circle(at, 2.4, UI.WARN)
 		var mark: Vector2 = mission / lv.cell_size * px
 		minimap.draw_arc(mark, 4.1, 0.0, TAU, 20, RESCUE_COLOR, 1.3, true)
 		if sim.rescue != Sim.Rescue.ABSENT:
@@ -1167,7 +1178,7 @@ func _draw_minimap() -> void:
 func _mission_target() -> Vector2:
 	if sim.working_route():
 		return sim.fieldwork.station()
-	if sim.fieldwork != null and not sim.fieldwork.active() and not sim.extracting:
+	if sim.fieldwork != null and not sim.rescue_mission and not sim.fieldwork.active() and not sim.extracting:
 		return sim.exit_pos()
 	if sim.extracting or sim.rescue == Sim.Rescue.ABSENT:
 		return Vector2.INF
@@ -1228,6 +1239,10 @@ func _draw_waypoint() -> void:
 		nameplate = "WEAPON PAD I" if pad == 0 else "WEAPON PAD II"
 		col = UI.WARN
 	var point := sim.level.on_floor(at, height)
+	if sim.working_route() and not sim.fieldwork.needs_restart:
+		match sim.fieldwork.steps[sim.fieldwork.index].action:
+			"track": point = sim.fieldwork.aim_point(sim.level) + Vector3.UP * 0.75
+			"sequence": point = sim.level.on_floor(at, 3.2)
 	if camera.is_position_behind(point) or aim_zoom > 0.5:
 		return
 	var screen := camera.unproject_position(point) * SCREEN_SIZE / world_view.get_visible_rect().size
@@ -1334,7 +1349,10 @@ func _update_hud() -> void:
 			else:
 				goal += "  ·  " + _bearing(work.station())
 		elif sim.fieldwork != null and not sim.rescue_mission:
-			goal = ("Return to extraction" if sim.mission_ready() else "Defeat the beacon guardian") + "  ·  " + _bearing(sim.exit_pos())
+			goal = "Rendezvous with pickup" if sim.mission.get("pickup_exit", false) else "Return to extraction"
+			if not sim.mission_ready():
+				goal = "Defeat the beacon guardian"
+			goal += "  ·  " + _bearing(sim.exit_pos())
 		elif _mission_target().is_finite():
 			match sim.rescue:
 				Sim.Rescue.SIGNAL, Sim.Rescue.WAVE, Sim.Rescue.DESCEND:
@@ -1493,7 +1511,8 @@ func _play(dt: float) -> void:
 				sfx.play("spawn")
 				break
 	var here: Vector2i = sim.level.cell_at(sim.pos)
-	if here != minimap_cell:
+	var moved_target: bool = sim.working_route() and sim.fieldwork.steps[sim.fieldwork.index].action == "intercept" and route_end != sim.level.cell_at(sim.fieldwork.station())
+	if here != minimap_cell or moved_target:
 		minimap_cell = here
 		_map_route(here)
 		var revealed := false
@@ -1531,6 +1550,16 @@ func _react(ev: Dictionary) -> void:
 		"fuse_trip":
 			sfx.play("shield_break", 0.7)
 			_burst(ev["at"], UI.CHARGE, 14, 0.055, 2.2)
+		"panel_key":
+			_burst(ev.at, UI.GOOD if ev.correct else UI.BAD, 8, 0.045, 1.3)
+			sfx.play("armory_tick" if ev.correct else "shield_break", 0.65)
+			if not ev.correct:
+				_say("Code reset · start with the first number", UI.WARN)
+		"courier_drop":
+			sfx.play("armory_latch", 0.8)
+			_burst(ev.at, UI.WARN, 10, 0.05, 1.6)
+			_say("Latch released · pick up the cargo", UI.WARN)
+			minimap_cell = Vector2i(-1,-1)
 		"link_restart", "link_lost":
 			minimap_cell = Vector2i(-1,-1)
 			_say("Carrier restored" if ev["type"] == "link_restart" else "Carrier lost · reconnect at the last station", UI.WARN)
@@ -1539,6 +1568,10 @@ func _react(ev: Dictionary) -> void:
 			minimap_cell = Vector2i(-1,-1)
 		"station_start":
 			sfx.play("armory_tick", 0.7)
+		"field_pickup":
+			minimap_cell = Vector2i(-1,-1)
+			_say("%s · 1/2 recovered" % ev.site, UI.WARN)
+			sfx.play("armory_latch", 0.7)
 		"station_done":
 			field_radio.text = ev["signal"]
 			radio_until = sim.time + 7.0
@@ -1687,7 +1720,7 @@ func _react(ev: Dictionary) -> void:
 					_say("Transmitting pickup coordinates. Incoming hostiles!", RESCUE_COLOR)
 					sfx.play("spawn")
 				"radio_sent":
-					_say("We have a carrier. Find my flight case." if sim.working_route() else "Pickup inbound. Clear the guardian and hold the beacon.", RESCUE_COLOR)
+					_say("Pickup inbound. Clear the guardian and hold the beacon.", RESCUE_COLOR)
 					sfx.play("greeting")
 		"relay_expired", "relay_restart":
 			_refresh_relays()
@@ -1810,6 +1843,9 @@ func _sync_world(dt: float) -> void:
 			world.add_child(station_view)
 		station_view.sync(sim)
 	if companion_actor != null:
+		var offset := sim.companion_at - sim.pos
+		var distance := offset.length()
+		companion_actor.visible = distance > 1.15 and (distance > 4.0 or sim.forward().dot(offset / distance) < 0.91)
 		var aiming := sim.companion_target.is_finite()
 		var since_shot := sim.time - companion_shot_at
 		var kick := clampf(1.0 - since_shot / PARTNER_TRACER_TIME, 0.0, 1.0)
@@ -2042,7 +2078,7 @@ func _prepare_companion(armory: Armory) -> void:
 		if WildPacks.has(family):
 			var flank := sim.companion_flank()
 			sim.companion_at = flank if flank.is_finite() else sim.start_pos()
-			companion_actor = WildView.new(Game.model(sim.companion["model"]), sim.companion_at, sim.level)
+			companion_actor = WildView.new(Game.model(sim.companion["model"]), sim.companion_at, sim.level, true)
 			companion_actor.skin.set_shader_parameter("equipped_partner", true)
 			world.add_child(companion_actor)
 			# A portrait measures its artwork the first time it is drawn. Draw the partner's once
@@ -2148,9 +2184,11 @@ func _finish() -> void:
 		box.add_child(UI.place(UI.label("The surveyor made it back to camp.", 8, UI.GOOD), 172, 218, 296, 12))
 	elif bool(res["calmed"]):
 		box.add_child(UI.place(UI.label("The creature you calmed fled back into the dark.", 8, UI.WARN), 172, 218, 296, 12))
+	if res["field_mission"] != "":
+		box.add_child(UI.place(UI.label("At Wreck Camp · " + String(sim.mission.keepsake), 8, UI.ACCENT), 172, 242, 174, 18))
 	box.add_child(UI.place(UI.primary(UI.button("MEET CREATURE" if found != "" else "BACK TO CAMP", _leave, 10)), 348, 240, 120, 24))
 
 
 func _leave() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	main.goto("hub")
+	main.goto("hub", {"show_camp": sim.state == "extracted"})

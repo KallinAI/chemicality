@@ -327,6 +327,12 @@ func _run() -> void:
 	# Stage clears no longer bring creatures; a creature brought back from scavenging opens its reveal.
 	var hub = main.current
 	check(Game.pending_find().is_empty() and hub.find_keep == null, "clearing a stage brings no creature to camp")
+	await click(hub.camp_button.global_position + hub.camp_button.size / 2.0)
+	check(hub.camp.exhibits.size() == 1 and hub.camp.exhibits[0].defenses == PackedStringArray([Game.stage_by_id("nw1").name])
+		and hub.map_hint.text.contains("1 defense "), "the first defense has a pennant and a named record before the first core")
+	await click(hub.camp.record_button.global_position + hub.camp.record_button.size / 2.0)
+	check(hub.camp.record_panel != null and hub.camp.record_panel.is_visible_in_tree(), "the camp record opens from the vista")
+	await click(hub.camp_button.global_position + hub.camp_button.size / 2.0)
 	check(hub.guide_buttons.has("nw"), "Rust Hollow shows its creature progress and a guide shortcut")
 	Game.bank_scavenge({"kept": 0, "creature": "Cu"}, "nw")
 	main.goto("hub")
@@ -470,6 +476,13 @@ func _run() -> void:
 	main.goto("hub")
 	await frames(3)
 	check(main.current.mission_button.text == "START FIELD MISSION" and main.current.stage_buttons["beacon"].disabled, "the sixteenth chapter comes before the Beacon")
+	main.current._show_camp(true)
+	var late_camp = main.current.camp
+	check(late_camp.mission_id == last_region + "3b" and late_camp.mission_button.text == "Final Handshake"
+		and late_camp.recovered_kit.size() == 15 and late_camp.exhibits.size() == 8
+		and late_camp.exhibits.all(func(e): return e.core and e.defenses.size() == 6),
+		"reopening an advanced save restores all regional exhibits and exposes the final mission in camp")
+	main.current._show_camp(false)
 	var chapter_button: Button = main.current.mission_button
 	await click(chapter_button.position + chapter_button.size / 2.0)
 	await wait_for_screen("scavenge", 90)
@@ -700,6 +713,12 @@ func _ridge_trip() -> void:
 	await click(Vector2(408, 252))
 	check(_screen() == "hub" and main.current.camp.visible and main.current.camp.settled and not main.current.camp.mission_button.visible,
 		"returning from the joint extraction opens camp with the recovered parachute")
+	var camp = main.current.camp
+	check(camp.recovered_kit.size() == 1 and camp.recovered_kit[0].keepsake == "Surveyor’s field pack"
+		and camp.exhibits.any(func(e): return e.type == "transition" and e.core), "the chapter brings home its equipment beside the installed Warden core")
+	await click(camp.global_position + camp._kit_position(0) - Vector2(0,4))
+	check(camp.record_panel != null and camp.exhibits[camp.record_page].type == "transition", "selecting a recovered item opens its region in the camp record")
+	await click(camp.record_button.global_position + camp.record_button.size / 2.0)
 	await shot("ridge_shelter")
 
 

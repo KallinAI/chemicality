@@ -209,7 +209,7 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 
 func _begin_fieldwork(story: Dictionary) -> void:
 	mission = story
-	fieldwork = Fieldwork.new(level, story["fieldwork"])
+	fieldwork = Fieldwork.new(level, story["fieldwork"], PackedVector2Array(relays))
 	rescue_mission = story["goal"] == "surveyor"
 
 
@@ -497,6 +497,9 @@ func _update_extraction(dt: float) -> void:
 			return
 		if (rescue_mission or rescue >= Rescue.FOLLOW) and (rescue != Rescue.EVACUATE or waiting_for_escort()):
 			return
+		if mission.get("pickup_exit", false) and rescue < Rescue.FOLLOW:
+			state = "extracted"
+			return
 		extracting = true
 		if rescue == Rescue.EVACUATE:
 			_station_approach = level.distances(level.exit)
@@ -611,7 +614,14 @@ func _update_hazards(dt: float) -> void:
 
 ## Active mission instruments shelter their immediate work area from radiation.
 func under_field_shield() -> bool:
-	return working_route() and pos.distance_squared_to(fieldwork.sites[fieldwork.index]) <= 3.0 * 3.0
+	if not working_route():
+		return false
+	if fieldwork.searching():
+		for site: Vector2 in fieldwork.readers[fieldwork.index]:
+			if pos.distance_squared_to(site) <= 9.0:
+				return true
+		return false
+	return pos.distance_squared_to(fieldwork.sites[fieldwork.index]) <= 9.0
 
 
 func radiation() -> float:
@@ -788,9 +798,12 @@ func shoot() -> bool:
 	_since_shot = 0.0
 	var origin := eye_position()
 	var trace := {}
+	var instrument := Vector3.INF
 	if working_route():
-		fieldwork.hit_fuse(self, origin, sight_direction())
-	if weapon.has("round_speed"):
+		instrument = fieldwork.shoot_equipment(self, origin, sight_direction())
+	if instrument.is_finite():
+		events.append({"type":"shot", "at":instrument, "rank":weapon_rank})
+	elif weapon.has("round_speed"):
 		_launch_volley(origin)
 	else:
 		trace = trace_shot()
@@ -1395,16 +1408,15 @@ func _follow(wpos: Vector2, dt: float, offset: float) -> Vector2:
 	return _slide(wpos, step - wpos, 0.25)
 
 
-## The equipped partner takes the left flank, leaving the sight and weapon visible.
-## Fall back to trailing in tight corridors using the same collision rules as a rescue.
+## Follow one shoulder behind the player. Try the other side beside a wall.
 func companion_flank() -> Vector2:
 	var ahead := forward()
-	var front := pos + ahead * 3.4
-	var shoulder := ahead.orthogonal() * 2.1
-	if _clear_path(pos, front + shoulder, 0.25):
-		return front + shoulder
-	if _clear_path(pos, front - shoulder, 0.25):
-		return front - shoulder
+	var rear := pos - ahead * 3.0
+	var shoulder := ahead.orthogonal() * 1.9
+	if _clear_path(pos, rear + shoulder, 0.25):
+		return rear + shoulder
+	if _clear_path(pos, rear - shoulder, 0.25):
+		return rear - shoulder
 	return Vector2.INF
 
 
@@ -1412,7 +1424,9 @@ func _update_companion(dt: float) -> void:
 	if companion.is_empty() or state != "playing":
 		return
 	var flank := companion_flank()
-	if flank.is_finite() and _clear_path(companion_at, flank, 0.25):
+	var offset := companion_at - pos
+	var in_front := offset.dot(forward()) > 0.0 and absf(offset.dot(forward().orthogonal())) < 1.6
+	if not in_front and flank.is_finite() and _clear_path(companion_at, flank, 0.25):
 		var step := companion_at.move_toward(flank, float(cfg["player"]["speed"]) * 1.35 * dt)
 		companion_at = _slide(companion_at, step - companion_at, 0.25)
 	else:
@@ -1643,4 +1657,4 @@ func result() -> Dictionary:
 	var found := String(wild["model"]) if not wild.is_empty() and wild["calmed"] and state == "extracted" else ""
 	var home := state == "extracted" and rescue == Rescue.EVACUATE and surveyor_at.distance_to(exit_pos()) <= float(cfg["extraction"]["hold_radius"]) + 1.5
 	return {"field_mission": mission_id if state == "extracted" and not mission.is_empty() and mission_ready() else "", "state": state, "cells": cells, "kept": kept, "kills": kills, "time": time, "creature": found, "survivor": home,
-		"wild": String(wild.get("model", "")), "calmed": not wild.is_empty() and bool(wild["calmed"])}
+		"wild": String(wild.get("model", "")), "sighted": bool(wild.get("seen", false)), "calmed": bool(wild.get("calmed", false))}

@@ -87,7 +87,7 @@ func _build() -> void:
 	_core_tooltips()
 	camp = RidgeCamp.new()
 	add_child(UI.place(camp, 13, 79, 350, 251))
-	camp.set_out.connect(func(): main.goto("scavenge", {"region": Game.ridge_region(), "ridge_mission": true}))
+	camp.set_out.connect(_start_camp_mission)
 	_scavenge_tip()
 	camp_button.disabled = survey.delivery != "" and survey.delivery_age < SurveyMap.INSTALL_AT
 	survey.core_docked.connect(_camp_on_arrival)
@@ -102,7 +102,7 @@ func _camp_on_arrival(_cls := "") -> void:
 		return
 	camp_button.disabled = false
 	var visit := 2 if Game.save.get("survivor_home", false) else int(Game.cores() > 0)
-	if int(Game.save.get("camp_seen", 0)) < visit and not camp.visible and Game.pending_find().is_empty():
+	if (params.get("show_camp", false) or int(Game.save.get("camp_seen", 0)) < visit) and not camp.visible and Game.pending_find().is_empty():
 		_show_camp(true)
 
 
@@ -118,12 +118,12 @@ func _show_camp(on: bool) -> void:
 	map_heading.text = "WRECK CAMP" if on else "PLANETARY SURVEY"
 	map_hint.text = survey_hint
 	if on:
-		map_hint.text = "Overlooking %s" % Game.region(Game.ridge_region())["name"] if Game.ridge_region() != "" else ""
+		map_hint.text = camp.progress_text()
 	_scavenge_tip()
 
 
 func _update_camp_tab(open: bool) -> void:
-	var pending := Game.ridge_waiting(Game.ridge_region())
+	var pending := Game.pending_field_id() != "" or Game.ridge_waiting(Game.ridge_region())
 	camp_button.text = "Survey map" if open else ("Camp · Mission" if pending else "Camp")
 	camp_button.add_theme_color_override("font_color", UI.WARN if pending and not open else UI.TEXT)
 
@@ -189,6 +189,13 @@ func _field_nodes() -> void:
 
 func _open_field(id: String) -> void:
 	main.goto("scavenge", {"region": Game.stage_by_id(id)["region"], "field_mission": id})
+
+
+func _start_camp_mission() -> void:
+	if camp.mission_id != "":
+		_open_field(camp.mission_id)
+	elif Game.ridge_waiting(Game.ridge_region()):
+		main.goto("scavenge", {"region": Game.ridge_region(), "ridge_mission": true})
 
 
 func _stage_tip(st: Dictionary) -> String:
@@ -483,7 +490,7 @@ func _release_find() -> void:
 
 func _leave_find(joined: Dictionary) -> void:
 	var delivery := survey.delivery if survey.delivery_age < SurveyMap.INSTALL_AT else ""
-	main.goto("hub", {"joined": joined, "core_delivery": delivery})
+	main.goto("hub", {"joined": joined, "core_delivery": delivery, "show_camp":params.get("show_camp", false)})
 
 
 func _node_pos(region_idx: int, ring: int, sub: int = 0) -> Vector2:

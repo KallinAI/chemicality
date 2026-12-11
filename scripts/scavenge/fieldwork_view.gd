@@ -4,6 +4,7 @@ const Terrain = preload("res://scripts/scavenge/terrain.gd")
 const AMBER := Color("#ffb349")
 const BLUE := Color("#67d9ef")
 const GREEN := Color("#65ed9f")
+const STEEL := Color("#4f626c")
 var lamps: Array[MeshInstance3D] = []
 var dishes: Array[Node3D] = []
 var payloads: Array[Node3D] = []
@@ -21,7 +22,11 @@ func _init(sim) -> void:
 		add_child(base)
 		var site: Vector2 = route.sites[i]
 		base.position = sim.level.on_floor(site)
-		var unit := Terrain.instrument(Terrain.CACHE if action in ["salvage","decode"] else Terrain.RELAY)
+		var unit: Node3D
+		if action not in ["intercept", "sequence", "boost"]:
+			unit = Terrain.instrument(Terrain.CACHE if action in ["salvage","decode","recover"] else Terrain.RELAY)
+		else:
+			unit = Node3D.new()
 		base.add_child(unit)
 		var cargo := Terrain.instrument(preload("res://assets/art/scavenge/field/reactor-cell.glb"))
 		base.add_child(cargo)
@@ -31,6 +36,57 @@ func _init(sim) -> void:
 		var sockets := Node3D.new()
 		base.add_child(sockets)
 		strips.append(sockets)
+		match action:
+			"intercept":
+				sockets.add_child(_courier())
+				sockets.add_child(_recorder())
+			"track":
+				var marker := Node3D.new()
+				_part(marker, globe_mesh(), BLUE, Vector3.ZERO, true)
+				var ring := _ring(marker, 0.35, 0.41, BLUE, Vector3.ZERO)
+				ring.rotation.z = PI / 3
+				sockets.add_child(marker)
+			"sequence":
+				var plinth := Terrain.instrument(Terrain.CACHE)
+				plinth.scale = Vector3(0.72, 0.46, 0.72)
+				base.add_child(plinth)
+				_box(base, Vector3(0.13, 2.6, 0.13), STEEL, Vector3(0,1.3,0))
+				for j in 3:
+					var key := Node3D.new()
+					sockets.add_child(key)
+					key.position = route.panel_position(sim.level, i, j) - base.position
+					_part(key, globe_mesh(), [BLUE,AMBER,GREEN][j], Vector3.ZERO, true)
+					_ring(key, 0.19, 0.23, STEEL, Vector3(0,-0.19,0), false)
+					var numeral := Label3D.new()
+					numeral.text = str(j + 1)
+					numeral.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+					numeral.pixel_size = 0.0075
+					numeral.font_size = 40
+					numeral.outline_size = 8
+					key.add_child(numeral)
+			"boost":
+				var gate := Node3D.new()
+				sockets.add_child(gate)
+				_ring(gate, 0.95, 1.06, BLUE, Vector3(0,0.20,0))
+				for j in 3:
+					var angle := j * TAU / 3
+					var foot := Vector3(cos(angle), 0.0, sin(angle)) * 1.08
+					var post := Terrain.instrument(preload("res://assets/art/scavenge/field/reactor-cell.glb"))
+					post.scale = Vector3(0.9,1.2,0.9)
+					post.position = foot
+					gate.add_child(post)
+					_box(gate, Vector3(0.13,0.80,0.13), STEEL, foot + Vector3.UP * 0.42)
+					_box(gate, Vector3(0.16, 0.14, 0.16), AMBER, foot + Vector3.UP * 0.84, true)
+		if action == "recover":
+			var other: Vector2 = route.readers[i][1]
+			var crate := Terrain.instrument(Terrain.CACHE)
+			base.add_child(crate)
+			crate.position = sim.level.on_floor(other) - base.position
+			add_child(Terrain.ground_light(other, 1.65, Color(BLUE,0.5), true, sim.level))
+			for point: Vector2 in route.readers[i]:
+				var tape := _recorder()
+				sockets.add_child(tape)
+				tape.position = sim.level.on_floor(point, 1.2) - base.position
 		if action in ["decode","isolate"]:
 			for point: Vector2 in route.readers[i]:
 				var strip := Terrain.instrument(preload("res://assets/art/scavenge/field/reactor-cell.glb"))
@@ -51,10 +107,79 @@ func _init(sim) -> void:
 		globe.material = material
 		lamp.mesh = globe
 		lamp.position.y = 1.7
+		lamp.visible = action not in ["intercept", "sequence", "boost"]
 		base.add_child(lamp)
 		lamps.append(lamp)
 		indicators.append(material)
-		add_child(Terrain.ground_light(site, 3.0 if sim.rule_is("irradiated") else 1.65, Color(BLUE,0.5), true, sim.level))
+		if action not in ["intercept", "boost"]:
+			add_child(Terrain.ground_light(site, 3.0 if sim.rule_is("irradiated") else 1.65, Color(BLUE,0.5), true, sim.level))
+
+func _part(parent: Node3D, mesh: Mesh, color: Color, at: Vector3, lit := false) -> MeshInstance3D:
+	var part := MeshInstance3D.new()
+	part.mesh = mesh
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.emission_enabled = lit
+	mat.emission = color
+	mat.emission_energy_multiplier = 0.42
+	part.material_override = mat
+	part.position = at
+	parent.add_child(part)
+	return part
+
+func _box(parent: Node3D, dims: Vector3, color: Color, at: Vector3, lit := false) -> void:
+	var shape := BoxMesh.new()
+	shape.size = dims
+	_part(parent, shape, color, at, lit)
+
+func _ring(parent: Node3D, inner: float, outer: float, color: Color, at: Vector3, lit := true) -> MeshInstance3D:
+	var ring := TorusMesh.new()
+	ring.inner_radius = inner
+	ring.outer_radius = outer
+	ring.rings = 16
+	ring.ring_segments = 6
+	return _part(parent, ring, color, at, lit)
+
+func _courier() -> Node3D:
+	var drone := Node3D.new()
+	var fuselage := Terrain.instrument(Terrain.CACHE)
+	fuselage.scale = Vector3(0.58,0.46,0.72)
+	fuselage.position.y = 0.14
+	drone.add_child(fuselage)
+	for side: float in [-1.0,1.0]:
+		for end: float in [-1.0,1.0]:
+			var hub := Vector3(side * 0.54, 0.43, end * 0.43)
+			_box(drone, Vector3(0.43,0.09,0.13), STEEL, Vector3(side * 0.40,0.43,end * 0.43))
+			_ring(drone, 0.20, 0.26, STEEL.lightened(0.2), hub, false)
+			_box(drone, Vector3(0.38, 0.04, 0.065), BLUE, hub, true)
+	_box(drone, Vector3(0.36,0.25,0.42), AMBER, Vector3.ZERO, true)
+	return drone
+
+func _recorder() -> Node3D:
+	var tape := MeshInstance3D.new()
+	var shell := BoxMesh.new()
+	shell.size = Vector3(0.72, 0.4, 0.16)
+	var enamel := StandardMaterial3D.new()
+	enamel.albedo_color = AMBER
+	enamel.emission_enabled = true
+	enamel.emission = AMBER.darkened(0.5)
+	shell.material = enamel
+	tape.mesh = shell
+	var reel := CylinderMesh.new()
+	reel.top_radius = 0.105
+	reel.bottom_radius = 0.105
+	reel.height = 0.18
+	reel.radial_segments = 12
+	var metal := StandardMaterial3D.new()
+	metal.albedo_color = Color("#384957")
+	reel.material = metal
+	for x in [-0.17, 0.17]:
+		var spool := MeshInstance3D.new()
+		spool.mesh = reel
+		spool.rotation.x = PI / 2
+		spool.position.x = x
+		tape.add_child(spool)
+	return tape
 
 func globe_mesh() -> SphereMesh:
 	var mesh := SphereMesh.new()
@@ -70,7 +195,13 @@ func globe_mesh() -> SphereMesh:
 func sync(sim) -> void:
 	var route = sim.fieldwork
 	var live: bool = sim.working_route()
-	var cursor := int(route.fuse_hits) if live and route.steps[route.index].action == "isolate" else floori(route.work / 5.0)
+	var cursor := floori(route.work / route.STRIP_SECONDS)
+	if live and route.searching():
+		cursor = route.recovered + 1
+	elif live and route.steps[route.index].action == "isolate":
+		cursor = route.fuse_hits
+	elif live and route.steps[route.index].action == "intercept":
+		cursor = int(route.dropped)
 	if route.index != displayed_site or live != displayed_live or cursor != displayed_step:
 		displayed_site = route.index
 		displayed_step = cursor
@@ -85,7 +216,14 @@ func sync(sim) -> void:
 				lamps[i].scale = Vector3.ONE * 0.8
 			for j in strips[i].get_child_count():
 				var strip := strips[i].get_child(j) as Node3D
-				strip.visible = not done and (not selected or j >= cursor)
+				if action == "recover":
+					strip.visible = selected and j != route.recovered
+				elif action == "intercept":
+					strip.visible = selected and j == cursor
+				elif action in ["sequence", "track", "boost"]:
+					strip.visible = selected
+				else:
+					strip.visible = not done and (not selected or j >= cursor)
 				if action == "isolate":
 					strip.get_child(-1).visible = selected and j == cursor
 	if not live:
@@ -94,7 +232,26 @@ func sync(sim) -> void:
 	lamps[i].scale = Vector3.ONE * (1.3 + 0.3*sin(sim.time*4.5))
 	if dishes[i] != null:
 		dishes[i].rotation.y = sim.time * (0.7 if route.work == 0 else 0.16)
-	if cursor < strips[i].get_child_count():
+	var action: String = route.steps[i].action
+	if action == "track":
+		var marker := strips[i].get_child(0) as Node3D
+		marker.global_position = route.aim_point(sim.level)
+		marker.rotation.y = sim.time * 2.4
+	elif action == "sequence":
+		var eye: Vector3 = sim.eye_position()
+		for key: Node3D in strips[i].get_children():
+			# Print each numeral on the face of its lens, including from behind the mast.
+			var numeral := key.get_child(-1) as Label3D
+			numeral.position = key.global_position.direction_to(eye) * 0.31
+	elif action == "intercept":
+		var part := strips[i].get_child(cursor) as Node3D
+		part.global_position = sim.level.on_floor(route.courier_at, 0.48 if route.dropped else 1.7)
+		if not route.dropped:
+			part.rotation.y = sim.time * 0.64
+	elif action == "recover":
+		for tape: Node3D in strips[i].get_children():
+			tape.rotation.y = sim.time * 1.7
+	elif action in ["decode", "isolate"] and cursor < strips[i].get_child_count():
 		var current := strips[i].get_child(cursor) as Node3D
 		current.rotation.y = sim.time * 2.0
 		current.scale = Vector3.ONE * (0.85 + sin(sim.time*5)*0.13)

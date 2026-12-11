@@ -107,14 +107,14 @@ The window opens at the largest integer multiple of 640x360 that fits your scree
   set for the 1st through 8th region (now ring-1 waves for regions 1-3, ring-2 for 4-6, ring-3 for 7-8). Within a
   region, `hp_mult` in `stages.json` rises from 1.0 to 1.45 toward the Behemoth. Securing all 8 regions unlocks
   **The Beacon**, the finale.
-- **Campaign field missions.** Sixteen story chapters follow the order you visit the regions. After each Warden at 2A, complete a Scavenge chapter to continue to 2B. After each Behemoth at 3B, extract from the next chapter to secure the region. The sixteenth chapter opens the Beacon finale. Free Scavenge runs remain available.
+- **Campaign field missions.** Sixteen chapters follow your route through the regions. The surveyor’s rescue leads to courier interceptions, recording hunts, moving signal locks, numbered circuits and dash gates. Most chapters end when you reach pickup with the job done. Complete the chapter after each Warden at 2A to reach 2B, and the chapter after each Behemoth at 3B to secure the region. The sixteenth chapter opens the Beacon finale.
 - **Field companions.** Choose one of your named creatures at the Scavenge armory. It follows behind you and automatically fires at nearby, alerted enemies with a clear line of sight. You can still calm a wild creature and bring it home on the same run.
 - **Wild creature discoveries.** Scavenge runs can reveal a creature. Common creatures live in their class's region,
   and local Uncommon creatures become eligible after two stages there. Rare and Legendary creatures can appear on
-  any scavenge run. Calm a creature and extract to meet it at camp, where you can name it and bring it along at
+  any eligible outing. Sighting odds start at 20%, rise with dry extractions and cap at 50%. After a sighting, one quiet extraction resets the odds. Calm a creature and extract to meet it at camp, where you can name it and bring it along at
   level 1 or let it go. Pending reveals are saved until you decide.
 - **Command center.** The planetary map sits beside the next mission, the region’s six defenses and two field chapters, local guide progress
-  and your ready squad. **Journal** opens the story and activity notes on a separate screen.
+  and your ready squad. Wreck Camp flies a pennant for each defense, displays recovered field equipment and powers its reactor with the cores you bring home. Select an exhibit or open **Camp record** to see what you earned. **Journal** holds the story and activity notes.
 - **Field guide.** Every species by element, including its forms and attacks. Species you haven't met show as
   silhouettes. Region book icons show progress for local species.
 - **Salvage.** Defeated natives still drop salvage of their element, but nothing spends it right now.

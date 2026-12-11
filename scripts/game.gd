@@ -393,6 +393,15 @@ func field_mission_available(stage: Dictionary) -> bool:
 	return save["cleared"].has(id) and not done.has(id) and (id.ends_with("2") or done.has(String(stage["region"]) + "2"))
 
 
+func pending_field_id() -> String:
+	var rid := current_region()
+	if rid != "":
+		for suffix in ["2", "3b"]:
+			if field_mission_available(stage_by_id(rid + suffix)):
+				return rid + suffix
+	return ""
+
+
 func unlock_hint(stage: Dictionary) -> String:
 	var previous := String(stage.get("requires", ""))
 	if previous != "" and field_mission_available(stage_by_id(previous)):
@@ -595,6 +604,9 @@ func load_game() -> void:
 func _normalize() -> void:
 	for key in ["version", "next_id", "total_stages", "run_counter", "cells", "scavenges", "dry_runs"]:
 		save[key] = int(save.get(key, 0))
+	if not save.has("sighting_rest"):
+		# In older saves, bringing a creature home was the only way to reset dry_runs.
+		save["sighting_rest"] = save.scavenges > 0 and save.dry_runs == 0
 	for m in save.get("machines", []):
 		for key in ["id", "level", "kills", "stages_cleared", "mvps", "deployments"]:
 			m[key] = int(m.get(key, 0))
@@ -1019,8 +1031,7 @@ func stage_refund(stage: Dictionary, waves_cleared: int, waves_total: int) -> in
 
 
 ## Banks a finished scavenge run (scripts/scavenge/sim.gd result) and returns the cells kept. A creature
-## brought home from `rid` waits at camp for a name (pending_find); runs without one count toward the
-## next sighting's pity bonus.
+## brought home from `rid` waits at camp for a name. A sighting is followed by one quiet extraction.
 func bank_scavenge(result: Dictionary, rid := "") -> int:
 	var id := String(result.get("field_mission", ""))
 	if result.get("state") == "extracted":
@@ -1037,9 +1048,14 @@ func bank_scavenge(result: Dictionary, rid := "") -> int:
 	var found := String(result.get("creature", ""))
 	if found != "" and models.has(found):
 		queue_find(found, rid if rid != "" else String(homes_of(found)[0]))
+	if result.get("sighted", false) or found != "":
 		save["dry_runs"] = 0
-	else:
-		save["dry_runs"] = int(save.get("dry_runs", 0)) + 1
+		save["sighting_rest"] = true
+	elif result.get("state") == "extracted":
+		if save.get("sighting_rest", false):
+			save["sighting_rest"] = false
+		else:
+			save["dry_runs"] = int(save.get("dry_runs", 0)) + 1
 	var kept := int(result.get("kept", 0))
 	save["cells"] = cells() + kept
 	save["scavenges"] = int(save.get("scavenges", 0)) + 1
@@ -1065,10 +1081,13 @@ func scavenge_regions() -> Array:
 ## Roll a sighting, then a rarity and eligible build. Picking a rarity first keeps the size of
 ## the roaming pool from making Rare and Legendary sightings more common than intended.
 func roll_sighting(rid: String, seed_value: int) -> String:
+	if save.get("sighting_rest", false):
+		return ""
 	var d: Dictionary = scavenge["discovery"]
 	var r := RandomNumberGenerator.new()
 	r.seed = hash([seed_value, "wild"])
-	if r.randf() >= float(d["chance"]) + float(d["pity_step"]) * int(save.get("dry_runs", 0)):
+	var chance := float(d["chance"]) + float(d["pity_step"]) * int(save.get("dry_runs", 0))
+	if r.randf() >= minf(chance, float(d["max_chance"])):
 		return ""
 	var waiting: Array = (save.get("finds", []) as Array).map(func(f): return String(f["model"]))
 	var pools := {}
