@@ -223,27 +223,29 @@ func _step_legs(floor: Transform3D, pace: float, speed: float, dt: float, stride
 		var home := leg.rest_foot.origin
 		var floor_home := floor * home
 		var phase := fposmod(_phase + leg.group * 0.5, 1.0)
+		var contact := leg.contact
 		if not _has_floor_pose:
-			leg.contact = floor_home
+			contact = floor_home
 		elif pace < 0.0007:
-			leg.contact.y = move_toward(leg.contact.y, floor_home.y, dt * 1.2)
+			contact.y = move_toward(contact.y, floor_home.y, dt * 1.2)
 			leg.swinging = false
 		elif phase >= stance:
 			if not leg.swinging:
-				leg.lift_off = leg.contact
+				leg.lift_off = contact
 				leg.swing_start = phase
 				leg.swinging = true
 			var lift := (phase - leg.swing_start) / (1.0 - leg.swing_start)
 			var advance := (floor_home - _floor_pose * home).normalized()
 			var landing := floor_home + advance * stride * stance * 0.44 * speed
-			leg.contact = leg.lift_off.lerp(landing, smoothstep(0.0, 1.0, lift))
+			contact = leg.lift_off.lerp(landing, smoothstep(0.0, 1.0, lift))
 			var leg_lift := lift_height * (0.40 if _kind == "skitter" and i == 2 else 1.0)
-			leg.contact.y += sin(lift * PI) * leg_lift * lerpf(0.46, 1.0, speed)
+			contact.y += sin(lift * PI) * leg_lift * lerpf(0.46, 1.0, speed)
 		elif leg.swinging:
 			leg.swinging = false
-			leg.contact.y = floor_home.y
-		leg.contact = floor_home + (leg.contact - floor_home).limit_length(stride * 0.60)
-		var foot := to_local_floor * leg.contact
+			contact.y = floor_home.y
+		contact = floor_home + (contact - floor_home).limit_length(stride * 0.60)
+		leg.contact = contact
+		var foot := to_local_floor * contact
 		var tuck := raised_forelegs if i < 2 else 0.0
 		foot += Vector3(0.0, 0.85, 0.06) * tuck
 		_place_leg(leg, foot, tuck)
@@ -264,14 +266,18 @@ func _place_leg(leg: Leg, foot: Vector3, tuck := 0.0) -> void:
 	var knee := hip + along * axis + sqrt(maxf(0.0, a * a - along * along)) * bend
 	var hinge := axis.cross(bend)
 	var ankle := hip + axis * length
-	_place_link(leg.upper, hip, knee, hinge)
-	_place_link(leg.shin, knee, ankle, hinge)
-	_set_bone(leg.toe, Transform3D(leg.rest_foot.basis, ankle))
-
-
-func _place_link(bone: int, from: Vector3, to: Vector3, across: Vector3) -> void:
-	var axis := (to - from).normalized()
-	_set_bone(bone, Transform3D(Basis(across, axis, across.cross(axis)), from))
+	# Three bones per leg on every posed frame: written here, a call for each costs more.
+	var thigh := (knee - hip).normalized()
+	var next := _frame_inverse * Transform3D(Basis(hinge, thigh, hinge.cross(thigh)), hip) * _bone_axes
+	if not _skeleton.get_bone_pose(leg.upper).is_equal_approx(next):
+		_skeleton.set_bone_pose(leg.upper, next)
+	var shin := (ankle - knee).normalized()
+	next = _frame_inverse * Transform3D(Basis(hinge, shin, hinge.cross(shin)), knee) * _bone_axes
+	if not _skeleton.get_bone_pose(leg.shin).is_equal_approx(next):
+		_skeleton.set_bone_pose(leg.shin, next)
+	next = _frame_inverse * Transform3D(leg.rest_foot.basis, ankle) * _bone_axes
+	if not _skeleton.get_bone_pose(leg.toe).is_equal_approx(next):
+		_skeleton.set_bone_pose(leg.toe, next)
 
 
 func _add_belt(mesh: Mesh, x: float) -> void:

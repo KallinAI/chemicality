@@ -527,6 +527,8 @@ func _pickup_node(p: Dictionary, kill := {}) -> void:
 
 
 func _sync_falling_cells() -> void:
+	if falling_cells.is_empty():
+		return
 	for id: int in falling_cells.keys():
 		var drop := falling_cells[id]
 		var age: float = sim.time - drop["release"]
@@ -617,8 +619,11 @@ func _sync_wild(dt: float) -> void:
 	var at: Vector2 = sim.wild["pos"]
 	var startled := clampf((startled_until - sim.time) * 2.2, 0.0, 1.0)
 	var greeting := clampf((settled_at + 0.65 - sim.time) / 0.65, 0.0, 1.0)
+	# The ring lies under the animal, so it moves only when the animal does.
+	var moved := wild_actor.first or at != wild_actor.last_pos
 	wild_actor.pose(at, sim.pos, sim.time, dt, startled, greeting, sim.wild["calmed"])
-	wild_ring.position = sim.level.on_floor(at,0.015)
+	if moved:
+		wild_ring.position = sim.level.on_floor(at,0.015)
 	if sim.wild["calmed"]:
 		var bond := clampf((sim.time - settled_at) / 0.85, 0.0, 1.0)
 		wild_ring.visible = bond < 1.0
@@ -923,7 +928,18 @@ func _weapon_pose() -> Transform2D:
 	return Transform2D(roll, CROSSHAIR - axis * distance)
 
 
+var _gun_shown := PackedFloat64Array()
+
+
+## Everything the gun layer is drawn from, apart from the camera behind a muzzle flash and
+## the clock behind vent steam. A frame that finds these as drawn leaves the layer alone.
+func _gun_inputs() -> PackedFloat64Array:
+	return PackedFloat64Array([step_phase, sway, strafe_lean, recoil, aim_zoom, flash, vent,
+		sim.heat, sim.spool, rotor_phase, float(sim.weapon_rank), float(sim.overheated)])
+
+
 func _draw_gun() -> void:
+	_gun_shown = _gun_inputs()
 	var size := _weapon_size()
 	var pose := _weapon_pose()
 	var muzzle := pose.origin
@@ -1106,12 +1122,14 @@ func _draw_minimap() -> void:
 		var rc := Game.rarity_color(String(Game.model(String(sim.wild["model"]))["rarity"]))
 		minimap.draw_circle(sim.wild["pos"] / lv.cell_size * px, 2.0, rc)
 	var show_guards := mission.is_finite() and sim.rescue <= Sim.Rescue.WAVE
+	var evacuating: bool = sim.rescue == Sim.Rescue.EVACUATE
+	var cell: float = lv.cell_size
+	# Most hostiles are asleep and off the map: only a marked one needs its map point.
 	for e in sim.enemies:
-		var point: Vector2 = e["pos"] / lv.cell_size * px
-		if (show_guards and e.get("pod_guard", false)) or (sim.rescue == Sim.Rescue.EVACUATE and e["guardian"]):
-			minimap.draw_arc(point, 2.3, 0, TAU, 12, UI.BAD, 1.1, true)
+		if (show_guards and e.get("pod_guard", false)) or (evacuating and e["guardian"]):
+			minimap.draw_arc(e["pos"] / cell * px, 2.3, 0, TAU, 12, UI.BAD, 1.1, true)
 		elif e["awake"]:
-			minimap.draw_circle(point, 1.2, UI.BAD)
+			minimap.draw_circle(e["pos"] / cell * px, 1.2, UI.BAD)
 	var me: Vector2 = sim.pos / lv.cell_size * px
 	minimap.draw_line(me, me + sim.forward() * 5.0, UI.TEXT, 1.0)
 	minimap.draw_circle(me, 1.8, UI.TEXT)
@@ -1276,7 +1294,20 @@ func _update_hud() -> void:
 		UI.set_text(objective, "%s  ·  Wave %d/%d" % [action, sim.waves_sent, waves.size()] if not waves.is_empty() else action)
 	else:
 		var goal := "Reach the extraction beacon"
-		if _mission_target().is_finite():
+		# A field route or its return leg names the goal, so the standing orders are only
+		# worked out when neither does.
+		if sim.working_route():
+			var work = sim.fieldwork
+			goal = work.instruction()
+			if work.link_left > 0:
+				goal += " · link %ds · %s" % [ceili(work.link_left), _bearing(work.station())]
+			elif work.work > 0.0:
+				goal += "  ·  %d%%" % floori(100 * work.work / work.duration())
+			else:
+				goal += "  ·  " + _bearing(work.station())
+		elif sim.fieldwork != null and not sim.rescue_mission:
+			goal = ("Return to extraction" if sim.mission_ready() else "Defeat the beacon guardian") + "  ·  " + _bearing(sim.exit_pos())
+		elif _mission_target().is_finite():
 			match sim.rescue:
 				Sim.Rescue.SIGNAL, Sim.Rescue.WAVE, Sim.Rescue.DESCEND:
 					goal = "Meet the surveyor at the pod  ·  " + _bearing(sim.level.ridge_pod)
@@ -1306,17 +1337,6 @@ func _update_hud() -> void:
 				goal = "%s  ·  %s  ·  %s" % [action, _bearing(sim.relays[0]), sim.weapon["upgrades"][sim.weapon_rank]["name"]]
 		elif not sim.wild.is_empty() and sim.wild["calmed"]:
 			goal = "%s is following you" % _wild_name()
-		if sim.working_route():
-			var work = sim.fieldwork
-			goal = work.instruction()
-			if work.link_left > 0:
-				goal += " · link %ds · %s" % [ceili(work.link_left), _bearing(work.station())]
-			elif work.work > 0.0:
-				goal += "  ·  %d%%" % floori(100 * work.work / work.duration())
-			else:
-				goal += "  ·  " + _bearing(work.station())
-		elif sim.fieldwork != null and not sim.rescue_mission:
-			goal = ("Return to extraction" if sim.mission_ready() else "Defeat the beacon guardian") + "  ·  " + _bearing(sim.exit_pos())
 		UI.set_text(objective, goal)
 
 
@@ -1377,7 +1397,11 @@ func _process(dt: float) -> void:
 	recoil = maxf(0.0, recoil - elapsed)
 	vent = move_toward(vent, 1.0 if sim.overheated else 0.0, elapsed * 4.5)
 	_update_hud()
-	gun.queue_redraw()
+	# A muzzle flash follows the camera and vent steam follows the clock. Without them the
+	# gun layer needs a new drawing only once something it is drawn from has moved on. The
+	# walking bob is tried first, as the one that moves most often.
+	if flash > 0.0 or vent > 0.0 or _gun_shown.is_empty() or step_phase != _gun_shown[0] or _gun_inputs() != _gun_shown:
+		gun.queue_redraw()
 	minimap.queue_redraw()
 	effects_layer.queue_redraw()
 
@@ -1425,14 +1449,21 @@ func _play(dt: float) -> void:
 	var sighted := sim.weapon.has("scope_fov") and _down(MOUSE_BUTTON_RIGHT) and sim.dash_time <= 0.0
 	aim_zoom = move_toward(aim_zoom, 1.0 if sighted else 0.0, dt * 7.5)
 	var fov := lerpf(BASE_FOV, float(sim.weapon.get("scope_fov", BASE_FOV)), aim_zoom)
-	camera.fov = lerpf(camera.fov, fov + (DASH_FOV if sim.dash_time > 0.0 else 0.0), minf(1.0, dt * 18.0))
+	var lens := camera.fov
+	var widened := lerpf(lens, fov + (DASH_FOV if sim.dash_time > 0.0 else 0.0), minf(1.0, dt * 18.0))
+	# A lens at rest already has this angle.
+	if widened != lens:
+		camera.fov = widened
 	_walk_feedback(dt)
 	for ev in sim.events:
 		_react(ev)
-	if not guardian_seen and sim.enemies.any(func(e): return e["guardian"] and e["awake"]):
-		guardian_seen = true
-		_say("The beacon's guardian stirs!", UI.BAD)
-		sfx.play("spawn")
+	if not guardian_seen:
+		for e in sim.enemies:
+			if e["guardian"] and e["awake"]:
+				guardian_seen = true
+				_say("The beacon's guardian stirs!", UI.BAD)
+				sfx.play("spawn")
+				break
 	var here: Vector2i = sim.level.cell_at(sim.pos)
 	if here != minimap_cell:
 		minimap_cell = here
@@ -1779,23 +1810,44 @@ func _sync_world(dt: float) -> void:
 			var material := mark.mesh.material as ShaderMaterial
 			material.set_shader_parameter("fuse_remaining", clampf(float(fuse["fuse"]) / float(sim.rule["fuse"]), 0.0, 1.0))
 	_aim_camera()
-	var frustum := camera.get_frustum()
-	var alive := {}
+	var frustum: Array[Plane] = []
+	var time := sim.time
+	var observer := sim.pos
+	var windup := float(sim.cfg["windup"])
+	var warned := not warnings.is_empty()
 	for e in sim.enemies:
-		alive[e["id"]] = true
-		if not sprites.has(e["id"]):
+		var id: int = e["id"]
+		var actor: CreatureView = sprites.get(id)
+		if actor == null:
 			_enemy_sprite(e)
-		var actor: CreatureView = sprites[e["id"]]
-		actor.update_pose(e, sim.time, sim.pos, float(sim.cfg["windup"]), frustum)
-		_sync_warning(e)
-	for id in warnings.keys():
-		if not alive.has(id):
-			warnings[id].queue_free()
-			warnings.erase(id)
-	for id in sprites.keys():
-		if not alive.has(id):
-			sprites[id].queue_free()
-			sprites.erase(id)
+			actor = sprites[id]
+		var awake: bool = e["awake"]
+		# A hostile that has not stirred only keeps its clock, unless it is new or a shield
+		# flash is fading on it.
+		if not awake and actor.last_time >= 0.0 and actor.shield_until < 0.0:
+			actor.last_time = time
+		else:
+			if frustum.is_empty():
+				frustum = camera.get_frustum()
+			actor.update_pose(e, time, observer, windup, frustum)
+		# Only a hostile that has stirred winds up a slam or a charge.
+		if (awake and (e["slamming"] or e["charge_state"] == "aim")) or (warned and warnings.has(id)):
+			_sync_warning(e)
+	# Every hostile has a view now. One left without its hostile makes the views outnumber
+	# the hostiles, and a warning can only be left over if one was showing, so most frames
+	# skip the roll call.
+	if warned or sprites.size() != sim.enemies.size():
+		var alive := {}
+		for e in sim.enemies:
+			alive[e["id"]] = true
+		for id in warnings.keys():
+			if not alive.has(id):
+				warnings[id].queue_free()
+				warnings.erase(id)
+		for id in sprites.keys():
+			if not alive.has(id):
+				sprites[id].queue_free()
+				sprites.erase(id)
 	_sync_falling_cells()
 	if wild_actor != null:
 		_sync_wild(dt)
@@ -1805,19 +1857,23 @@ func _sync_world(dt: float) -> void:
 	beacon_signal.set_shader_parameter("charge", charge)
 	beacon_dish.rotation.y = sim.time * 0.63 + charge * TAU
 	beacon_mat.set_shader_parameter("tint", Color(SHOT_COLOR, 0.58 + sin(sim.time * 3.0) * 0.10 + charge * 0.31))
-	var flying := {}
 	for projectile in sim.projectiles:
 		var id: int = projectile["id"]
-		flying[id] = true
-		if not spit_nodes.has(id):
-			var view := SpitView.new(projectile,sim.level)
+		var view: SpitView = spit_nodes.get(id)
+		if view == null:
+			view = SpitView.new(projectile,sim.level)
 			world.add_child(view)
 			spit_nodes[id] = view
-		spit_nodes[id].pose(projectile, sim.time)
-	for id in spit_nodes.keys():
-		if not flying.has(id):
-			spit_nodes[id].queue_free()
-			spit_nodes.erase(id)
+		view.pose(projectile, time)
+	# Every slug in flight has a view now, so a spent one makes the views outnumber the slugs.
+	if spit_nodes.size() != sim.projectiles.size():
+		var flying := {}
+		for projectile in sim.projectiles:
+			flying[projectile["id"]] = true
+		for id in spit_nodes.keys():
+			if not flying.has(id):
+				spit_nodes[id].queue_free()
+				spit_nodes.erase(id)
 	for fx in effects.duplicate():
 		fx["life"] -= dt
 		if fx.get("defeated", false):
