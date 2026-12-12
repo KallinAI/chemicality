@@ -4,7 +4,7 @@ extends Control
 signal indexed(index: int)
 signal settled
 
-const SPIN_TIME := 0.85
+const SPIN_TIME := 2.2
 const CENTER := Vector2(102, 101)
 const RADIUS := 87.0
 const BRASS := Color("#d6b87c")
@@ -31,7 +31,7 @@ func _ready() -> void:
 
 func configure(pool: Array, winner: Dictionary, already_elapsed: float) -> void:
 	weapons = pool
-	finish_angle = TAU - pool.find(winner) * TAU / pool.size()
+	finish_angle = TAU * 4.0 - pool.find(winner) * TAU / pool.size()
 	elapsed = clampf(already_elapsed, 0.0, SPIN_TIME)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_update_angle()
@@ -41,7 +41,7 @@ func configure(pool: Array, winner: Dictionary, already_elapsed: float) -> void:
 
 
 func _process(dt: float) -> void:
-	elapsed = minf(elapsed + dt, SPIN_TIME)
+	elapsed = minf(elapsed + minf(dt, 0.05), SPIN_TIME)
 	click_kick = maxf(0.0, click_kick - dt * 7.0)
 	_update_angle()
 	if elapsed >= SPIN_TIME:

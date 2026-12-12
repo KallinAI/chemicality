@@ -34,6 +34,8 @@ var _wanted_last := -10.0
 var _beside_since := -1.0
 ## Where each target was last seen, when, and how fast it was going, for leading slow rounds.
 var _tracks := {}
+var _mission_revision := -1
+var listening_route := "protected"
 
 
 func _init(run, collect_everything := true, camper := false) -> void:
@@ -267,9 +269,29 @@ func _next_waypoint(goal: Vector2) -> Vector2:
 ## Cross the chapter's route while aiming independently of travel. Both the balance
 ## simulation and the screen playthrough use these same movement and weapon inputs.
 func chapter_controls() -> Dictionary:
+	if _mission_revision != sim.level.mission_revision:
+		_mission_revision = sim.level.mission_revision
+		_paths.clear()
+		_detour = Vector2.INF
 	var goal: Vector2 = sim.exit_pos()
 	if sim.working_route():
 		goal = sim.fieldwork.station()
+		var authored = sim.fieldwork.authored_operation()
+		if authored != null:
+			if authored.beat == 1 and listening_route == "direct":
+				goal = authored.BREACH + Vector2(0, 3)
+			elif authored.beat == 3:
+				goal = authored.UPLINK + Vector2(0, 1.0)
+		var operation = sim.fieldwork.operation()
+		if operation != null:
+			if operation.action == "reroute" and operation.integrity > 75.0 and operation.power_mode == 0 and sim.fieldwork.entered:
+				goal = operation.switches[1]
+			else:
+				for side: Vector2 in [operation.at.direction_to(sim.pos), Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT, Vector2.UP]:
+					var stance: Vector2 = operation.at + side * 1.8
+					if not sim._blocked(stance, 0.35) and sim.level.line_of_sight(stance, operation.at):
+						goal = stance
+						break
 		if not sim.fieldwork.needs_restart and sim.fieldwork.steps[sim.fieldwork.index].action == "sequence":
 			goal = sim.fieldwork.readers[sim.fieldwork.index][0]
 	elif (sim.rescue_mission or not sim.optional_rescue.is_empty()) and sim.rescue < Sim.Rescue.EVACUATE:
@@ -338,7 +360,44 @@ func chapter_controls() -> Dictionary:
 	if sim.working_route() and not sim.fieldwork.needs_restart:
 		var route = sim.fieldwork
 		var action: String = route.steps[route.index].action
-		if action == "boost" and sim.pos.distance_to(goal) < 2.5:
+		var operation = route.operation()
+		var authored = route.authored_operation()
+		if authored != null and closest > 4.0:
+			var point := Vector3.INF
+			if authored.beat == 0:
+				point = authored.target(sim.level)
+				fire = true
+			elif authored.beat == 1:
+				if listening_route == "direct":
+					point = sim.level.on_floor(authored.BREACH, 1.45)
+					fire = true
+				else:
+					point = sim.level.on_floor(authored.SERVICE, 1.35)
+					fire = false
+			if point.is_finite():
+				var aim: Vector3 = point - sim.eye_position()
+				direction = Vector2(aim.x, aim.z).angle()
+				pitch = atan2(aim.y, Vector2(aim.x, aim.z).length())
+				fire = fire and aim.length() < 16.0 and _clear_aim(aim)
+				if fire or sim.pos.distance_to(goal) < 0.5:
+					move = Vector2.ZERO
+		elif operation != null and closest > 4.0:
+			var point := Vector3.INF
+			if operation.brake_locked:
+				point = operation.target(sim.level)
+				fire = true
+			elif operation.integrity < 95.0 and sim.pos.distance_to(operation.at) <= 2.6 and not operation.blocked:
+				point = operation.target(sim.level)
+				fire = false
+			elif action == "reroute" and goal == operation.switches[1] and sim.pos.distance_to(goal) <= 3.2:
+				point = operation.switch_target(sim.level, 1)
+				fire = true
+			if point.is_finite():
+				var aim: Vector3 = point - sim.eye_position()
+				direction = Vector2(aim.x, aim.z).angle()
+				pitch = atan2(aim.y, Vector2(aim.x, aim.z).length())
+				move = Vector2.ZERO
+		elif action == "boost" and sim.pos.distance_to(goal) < 2.5:
 			move = sim.pos.direction_to(goal)
 			direction = move.angle() if move != Vector2.ZERO else sim.yaw
 			dash_gate = true
@@ -444,8 +503,6 @@ func _still_trying(item: Dictionary, distance: float) -> bool:
 
 func _clear_aim(aim: Vector3) -> bool:
 	var distance := aim.length()
-	if sim.static_impact.is_valid():
-		return float(sim.static_impact.call(sim.eye_position(), aim.normalized(), distance)) + 0.15 >= distance
 	return float(sim._static_stop(sim.eye_position(), aim.normalized()).distance) + 0.15 >= distance
 
 

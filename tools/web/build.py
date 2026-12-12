@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,6 +21,8 @@ CHUNK_SIZE = 16 * 1024 * 1024
 # The wild creature models are more than half of the game's data and a run shows at most two,
 # so each ships as its own small pack that the game fetches when a field needs it.
 FIELD = ROOT / "assets/art/scavenge/field"
+FIELD_MODELS = {"field-relay.glb", "cell-cache.glb", "medical-case.glb", "reactor-cell.glb",
+                "weapon-press.glb", "ridge-pod.glb", "orange-chute.glb", "ridge-surveyor.glb"}
 PACKS = SITE / "chemicality/packs"
 # Family -> pack file name. Exported inside the game pack for scripts/scavenge/wild_packs.gd.
 WILD_MANIFEST = ROOT / "data/wild_packs.json"
@@ -35,6 +38,14 @@ def godot(arguments, log, failure, timeout=None):
         raise SystemExit(f"{failure} See export/{log}")
 
 
+def creature_artwork(creature):
+    atlas = creature.get("animation", {}).get("atlas")
+    if atlas:
+        return {atlas}
+    looks = [creature.get("look", {})] + [form.get("look", {}) for form in creature.get("evolutions", [])]
+    return {look["atlas"] for look in looks if look.get("atlas")}
+
+
 def export_preset(bundle_wild=False):
     # JSON is loaded through FileAccess; PNGs through dynamic atlas names. Both
     # need explicit inclusion. Historical art/review videos never enter the game.
@@ -42,30 +53,27 @@ def export_preset(bundle_wild=False):
         "title-creatures-v1.png", "biomes-v3.png", "props-v3.png",
         "expedition/elemental-cores-v1.png", "expedition/reactor-v1.png", "expedition/survey-ship-v1.png",
         "expedition/camp-valley.webp", "expedition/ridge-shelter.webp",
-        "expedition/brute-v2.png", "expedition/skitter-v2.png",
-        "expedition/hostile-chassis-v1.png", "expedition/titan-overhead-v1.png",
+        "expedition/td-mineral-hostiles-v1.png",
         "scavenge/arc-pistol-v3.png", "scavenge/ferrite-rail-v1.webp", "scavenge/neon-cyclotron-v1.webp",
         "scavenge/cinder-scattergun-v1.webp", "scavenge/night-sky-v1.png",
         "scavenge/expedition-sky.gdshader", "scavenge/grade.gdshaderinc", "scavenge/relay-signal.gdshader",
         "scavenge/field-creature.gdshader", "scavenge/wild-skin.gdshader", "scavenge/field-metal.gdshader", "scavenge/field-fabric.gdshader", "scavenge/armor-wear-v1.png",
+        "scavenge/armor-surface.gdshader", "scavenge/sediment.gdshader", "scavenge/crash-alloy.gdshader",
         "scavenge/vent-vapor.gdshader", "scavenge/native-surface.gdshader", "scavenge/bank-growth.gdshader", "scavenge/canyon.gdshader", "scavenge/ground-light.gdshader", "scavenge/charge-lane.gdshader",
-        "scavenge/shield-impact.gdshader", "scavenge/carapace.gdshader", "scavenge/crawler-v2.glb",
-        "scavenge/skitter-v3.glb", "scavenge/brute-v3.glb", "scavenge/titan-v3.glb",
+        "scavenge/shield-impact.gdshader", "scavenge/carapace.gdshader", "scavenge/fps-crawler-v1.glb",
+        "scavenge/fps-skitter-v1.glb", "scavenge/fps-brute-v1.glb", "scavenge/fps-titan-v1.glb",
     }
+    # Mineral scenery is generated; obsolete vegetation and outcrop meshes stay as source art.
     artwork.update("scavenge/field/" + path.name for path in FIELD.iterdir()
-                   if path.suffix in {".glb", ".jpg"} and (bundle_wild or not path.name.startswith("wild-")))
+                   if path.suffix == ".jpg" or path.name in FIELD_MODELS
+                   or (bundle_wild and path.suffix == ".glb" and path.name.startswith("wild-")))
     artwork.update(path.relative_to(ROOT / "assets/art").as_posix()
                    for path in (ROOT / "assets/art/expedition").glob("trail-*-v1.png"))
     for path in sorted((ROOT / "data/creatures").glob("*.json")):
         if path.name.startswith("_"):
             continue
         creature = json.loads(path.read_text())
-        atlas = creature.get("animation", {}).get("atlas")
-        if atlas:
-            artwork.add(atlas)
-        for look in [creature.get("look", {})] + [f.get("look", {}) for f in creature.get("evolutions", [])]:
-            if look.get("atlas"):
-                artwork.add(look["atlas"])
+        artwork.update(creature_artwork(creature))
     resources = ["res://icon.svg", "res://assets/audio/scavenge.res"]
     for folder in ["scripts", "scenes"]:
         resources += ["res://" + p.relative_to(ROOT).as_posix() for p in sorted((ROOT / folder).rglob("*")) if p.suffix in [".gd", ".tscn"]]
@@ -150,6 +158,9 @@ def export_game(bundle_wild):
 
 
 def build(skip_export=False, bundle_wild=False):
+    if not skip_export:
+        for helper in ["tools/art/portrait_bounds.py", "tools/performance_resources.py"]:
+            subprocess.run([sys.executable, str(ROOT / helper), "--check"], cwd=ROOT, check=True)
     export_preset(bundle_wild)
     GAME.mkdir(parents=True, exist_ok=True)
     (EXPORT / ".gdignore").touch()

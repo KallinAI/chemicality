@@ -1,0 +1,113 @@
+extends Node
+## --navigation-performance exercises real async transitions without persistent saves.
+## Add --navigation-menu-only to stop before the field preparation and combat samples.
+const Perf = preload("res://scripts/performance.gd")
+var main
+var failures := 0
+
+
+func _ready() -> void:
+	main = get_parent()
+	call_deferred("run")
+
+
+func check(ok: bool, description: String) -> void:
+	print("NAV_CHECK ", "PASS " if ok else "FAIL ", description)
+	if not ok:
+		failures += 1
+
+
+func run() -> void:
+	Game.new_game(["Pip", "Rivet", "Moss"], ["Li", "Na", "Ne"])
+	await main.goto("title")
+	check(main.current.get_script().resource_path.ends_with("title.gd"), "title interactive")
+	var title = main.current
+	main.goto("scavenge", {"region": "nw", "seed": 2038})
+	main.cancel_navigation()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	check(main.current == title and not main.navigating and title.can_process(), "cancel restores the active screen")
+	main.goto("guide")
+	await main.goto("hub")
+	check(main.current.get_script().resource_path.ends_with("hub.gd") and not main.navigating, "newest navigation wins")
+	await main.goto("guide")
+	main.current._select("transition")
+	await frames(12)
+	check(main.current.catalog_rows.size() <= 5, "guide builds only nearby rows")
+	main.current.catalog_scroll.scroll_vertical = 1700
+	await frames(12)
+	check(main.current.catalog_rows.size() <= 5, "guide scroll replaces offscreen rows")
+	await main.goto("bench", {"stage": Game.stages[0]})
+	var cells_before := Game.cells()
+	var bench_before: Array = Game.save["bench"].duplicate()
+	main.current._launch()
+	main.cancel_navigation()
+	await frames(3)
+	check(Game.cells() == cells_before and Game.save["bench"] == bench_before, "cancelled launch keeps cells and squad")
+	await main.goto("stage", {"stage": Game.stages[0], "seed": 4201, "launch_bench": bench_before})
+	check(Game.cells() == cells_before - Game.stage_cost(Game.stages[0]), "completed launch charges exactly once")
+	var board = main.current
+	var tick: int = board.battle.tick
+	var settings_start := Time.get_ticks_usec()
+	main.open_settings()
+	await frames(3)
+	check(main.settings_open() and board.battle.tick == tick, "settings pauses tower defense")
+	main.close_settings()
+	Perf.elapsed("settings.interactive", settings_start)
+	if "--navigation-menu-only" not in OS.get_cmdline_user_args():
+		board.battle.charge = 100000
+		var bot = load("res://scripts/dev/bot.gd")
+		for unit in board.battle.units:
+			board.battle.deploy(unit, bot.best_cell(board.battle, unit))
+		for i in 100:
+			board.battle._spawn({"kind": ["crawler", "skitter", "brute", "titan", "warden", "behemoth", "colossus"][i % 7], "wave": 1,
+				"etype": "carbon", "elite": i % 5 == 0, "boss": i % 7 >= 3, "affixes": []})
+			var enemy = board.battle.enemies[-1]
+			enemy.dist = fmod(i * 19.0, board.battle.path_len * 0.8)
+			enemy.pos = board.battle.pos_at(enemy.dist)
+			enemy.hp = 1000000
+			enemy.max_hp = enemy.hp
+			enemy.max_shield = 1000000 if i % 4 == 0 else 0
+			enemy.shield = enemy.max_shield
+			enemy.speed = 1.0
+		Perf.mark("td.crowd", {"enemies": board.battle.enemies.size()})
+		await sample(300, "td.crowd")
+		check(board.battle.enemies.size() == 100 and not board.battle.over, "crowded TD stays occupied through the sample")
+		var attacks := 0
+		for unit in board.battle.units:
+			attacks += unit.shot_count
+		check(attacks > 0, "crowded TD includes friendly attacks")
+		await main.goto("scavenge", {"region": "nw", "seed": 2038, "wild": ""})
+		var field = main.current
+		while field.preparation != null:
+			await get_tree().process_frame
+		check(not field.overlay.deploy.disabled and field.sim.time == 0.0, "field ready without advancing gameplay")
+		field._begin()
+		field.sim.hp = 100000
+		field.keys = {KEY_RIGHT: true, field.KEY_MOUSE_FIRE: true}
+		await sample(240, "scavenge.combat")
+		await main.goto("hub")
+	print("NAVIGATION complete failures=", failures)
+	main.current.queue_free()
+	main.current = null
+	await frames(3)
+	get_tree().quit(1 if failures else 0)
+
+
+func frames(count: int) -> void:
+	for i in count:
+		await get_tree().process_frame
+
+
+func sample(count: int, phase: String) -> void:
+	var samples: Array[float] = []
+	var previous := Time.get_ticks_usec()
+	for i in count:
+		await get_tree().process_frame
+		var now := Time.get_ticks_usec()
+		samples.append((now - previous) / 1000.0)
+		previous = now
+	samples.sort()
+	Perf.mark(phase + ".sample", {"frames": samples.size(), "p95_ms": samples[floori(samples.size() * 0.95)],
+		"max_ms": samples[-1], "over_50ms": samples.filter(func(ms): return ms >= 50.0).size(),
+		"headless": DisplayServer.get_name() == "headless"})

@@ -156,11 +156,14 @@ func _check_creature_presentation() -> void:
 			seen[look] = true
 			var atlas := String(look.get("atlas", ""))
 			var slot := "%s:%d" % [atlas, int(look.get("sprite", 0))]
+			if DrawnAnimation.available(cd):
+				atlas = cd["animation"]["atlas"]
+				slot = "%s:row%d" % [atlas, Evolution.tier(cd, int(f["level"]))]
 			valid_forms = valid_forms and not atlas.is_empty() and ResourceLoader.exists("res://assets/art/" + atlas)
 			valid_forms = valid_forms and not painted_cells.has(slot)
 			painted_cells[slot] = true
 		valid_forms = valid_forms and seen.size() == forms.size()
-	_check(valid_forms, "every creature form has its own available painted atlas cell")
+	_check(valid_forms, "every creature form has its own available active artwork cell")
 	_check(styles.size() == DrawnAnimation.ROSTER.size(), "the original creatures retain their individual attack signatures")
 	var boundaries := true
 	var evolving := Game.model("Fe")
@@ -2040,7 +2043,8 @@ func _placement_faults(run: ScavengeSim) -> PackedStringArray:
 			var action := String(step["action"])
 			var site: Vector2 = stations.sites[i]
 			var name := String(step["site"])
-			if site == beacon or stations.sites.find(site) != i:
+			var reused: bool = step.get("reuse_site", false) and i > 0 and site == stations.sites[i - 1]
+			if site == beacon or (stations.sites.find(site) != i and not reused):
 				faults.append("%s shares its spot with the beacon or an earlier station" % name)
 			for pad: Vector2 in run.relays:
 				if site.distance_to(pad) < 3.6:
@@ -2179,10 +2183,11 @@ func _check_fieldwork(cfg: Dictionary) -> void:
 	_check(not linked.fieldwork.needs_restart and linked.fieldwork.link_left == 0.0 and linked.fieldwork.work > 1.9,
 		"reaching a decode's equipment from any side makes a timed link")
 	# Both search routes work. A second visit to the same cache cannot finish the mission.
+	var recover_story := {"goal":"caches", "target":2, "pickup_exit":true,
+		"fieldwork":[{"action":"recover", "site":"Recording spools", "signal":"Recovered"}]}
 	for first in [0, 1]:
-		var search := ScavengeSim.new(cfg, seed_value, "transition", 0, "", false, cfg["campaign_missions"][1])
-		search.fieldwork.index = 2
-		var items := search.fieldwork.readers[2]
+		var search := ScavengeSim.new(cfg, seed_value, "transition", 0, "", false, recover_story)
+		var items := search.fieldwork.readers[0]
 		search.pos = items[first]
 		search.fieldwork.advance(search, 0.1)
 		search.fieldwork.advance(search, 0.1)
@@ -2193,7 +2198,9 @@ func _check_fieldwork(cfg: Dictionary) -> void:
 		search._update_extraction(0.1)
 		_check(half and search.state == "extracted" and search.waves_sent == 0, "both distinct caches in either order earn an immediate pickup")
 	# Hostiles beside an active transmitter interrupt it.
-	var uplink := ScavengeSim.new(cfg, seed_value, "transition", 0, "", false, cfg["campaign_missions"][3])
+	var transmit_story: Dictionary = cfg["campaign_missions"][3].duplicate(true)
+	transmit_story.fieldwork = [{"action":"transmit", "site":"Test transmitter", "signal":"Sent"}]
+	var uplink := ScavengeSim.new(cfg, seed_value, "transition", 0, "", false, transmit_story)
 	var relay = uplink.fieldwork
 	relay.index = relay.steps.size() - 1
 	var transmitter: Vector2 = relay.sites[relay.index]
@@ -2212,10 +2219,60 @@ func _check_fieldwork(cfg: Dictionary) -> void:
 	_check(warned and not relay.jammed and relay.instruction().begins_with("Cover "),
 		"the warning to clear a transmitter lasts while hostiles are beside it and ends with them, also while the operator is out of range")
 	_check_active_fieldwork(cfg)
+	_check_field_encounters(cfg)
+	preload("res://scripts/dev/escape_operation_checks.gd").run(cfg, _check)
+
+
+func _check_field_encounters(cfg: Dictionary) -> void:
+	var story := {"goal":"cells", "fieldwork":[{"action":"defend", "site":"Test uplink", "signal":"Held",
+		"seconds":4.0, "waves":[["crawler", "skitter"], ["brute"]]}]}
+	var run := ScavengeSim.new(cfg, 2038, "transition", 0, "", false, story)
+	var route := run.fieldwork
+	run.enemies.clear()
+	run.pos = route.sites[0]
+	route.advance(run, 0.1)
+	_check(route.waves_sent == 1 and run.enemies.size() == 2 and route.index == 0,
+		"arriving at a defense starts its first wave without completing the objective")
+	var reachable := run.level.distances(run.level.cell_at(run.pos))
+	var hidden := true
+	for enemy: Dictionary in run.enemies:
+		var cell := run.level.cell_at(enemy.pos)
+		hidden = hidden and not run.level.line_of_sight(run.pos, enemy.pos) and not run._blocked(enemy.pos, enemy.radius)
+		hidden = hidden and reachable[cell.y * run.level.size + cell.x] >= 0 and enemy.field_station == 0
+	_check(hidden, "objective reinforcements enter on reachable ground out of sight")
+	route.advance(run, 12.0)
+	_check(route.index == 0 and route.waves_sent == 1, "waiting out a defense cannot bypass living attackers")
+	run.enemies.clear()
+	var contested := run._spawn("skitter", run.pos + Vector2(0.8, 0), true)
+	var before := route.work
+	route.advance(run, 0.1)
+	_check(route.jammed and route.work == before and route.instruction().contains("Clear nearby hostiles"), "nearby hostiles halt the objective upload and explain the interruption")
+	run.enemies.erase(contested)
+	route.advance(run, 2.1)
+	_check(route.waves_sent == 2 and run.enemies.size() == 1, "clearing a wave allows the next, heavier attack")
+	run.enemies.clear()
+	run.pos = run.start_pos()
+	route.advance(run, 5.0)
+	_check(route.index == 0 and route.instruction().begins_with("Return to"), "leaving the defense zone pauses its upload and asks the player to return")
+	run.pos = route.sites[0]
+	run.hp = 40.0
+	route.advance(run, 5.0)
+	_check(route.index == 1 and run.hp == 40.0 + cfg.station_heal, "defeating every wave and holding the site completes it once")
+	story = {"goal":"cells", "fieldwork":[{"action":"assault", "site":"Guarded cell", "signal":"Secured", "waves":[["brute"]]}]}
+	run = ScavengeSim.new(cfg, 2038, "transition", 0, "", false, story)
+	route = run.fieldwork
+	run.enemies.clear()
+	run.pos = route.sites[0]
+	route.advance(run, 0.1)
+	_check(route.index == 0 and not run.enemies.is_empty(), "assault cargo stays locked until its defenders fall")
+	run.enemies.clear()
+	route.advance(run, 0.1)
+	_check(route.index == 1 and route.cargo == "Guarded cell", "clearing an assault secures its cargo without a passive timer")
 
 
 func _check_active_fieldwork(cfg: Dictionary) -> void:
-	var courier := ScavengeSim.new(cfg, 2038, "transition", 0, "", false, cfg.campaign_missions[1])
+	var courier_story := {"goal":"cells", "fieldwork":[{"action":"intercept", "site":"Receiver coil", "signal":"Recovered"}]}
+	var courier := ScavengeSim.new(cfg, 2038, "transition", 0, "", false, courier_story)
 	var route := courier.fieldwork
 	var start := route.station()
 	courier.enemies.clear()
@@ -2279,7 +2336,10 @@ func _check_active_fieldwork(cfg: Dictionary) -> void:
 ## lander that scatter can reach into the hull, where a creature could never move again: it takes
 ## the cell's center instead.
 func _check_reinforcements(cfg: Dictionary) -> void:
-	var field := ScavengeSim.new(cfg, 1, "transition", 0, "", false, cfg["campaign_missions"][2])
+	var fixture := cfg.duplicate(true)
+	fixture["campaign_field"]["map_size"] = 47
+	fixture["campaign_field"]["rooms"] = 12
+	var field := ScavengeSim.new(fixture, 1, "transition", 0, "", false, fixture["campaign_missions"][2])
 	var level = field.level
 	# An open cell beside the hull, and somewhere out of its sight to stand with the back to it.
 	var center: Vector2i = level.cell_at(level.lander_at)
@@ -2347,6 +2407,7 @@ func _check_scavenge_combat(cfg: Dictionary) -> void:
 	c.shoot()
 	_check(is_equal_approx(dummy["max_hp"] - dummy["hp"], float(w["damage"]) * float(w["weak_mult"])), "a dead-center shot strikes the weak spot for extra damage")
 	_check(dummy["windup"] == 0.3 and dummy["stagger"] == 0.0, "a heavy creature's wind-up isn't spoiled by a hit")
+	_check_light_enemy_pressure(cfg)
 
 	var t: Dictionary = cfg["kinds"]["titan"]
 	var s = ScavengeSim.new(cfg, 7, "alkali", 0)
@@ -2689,7 +2750,42 @@ func _check_weapon_relays(cfg: Dictionary) -> void:
 	_check(not s._crossfire_spot(mover, mover["pos"]).is_finite(), "the flanking crawler stays in its lane when walls block both alternatives")
 
 
+func _check_light_enemy_pressure(cfg: Dictionary) -> void:
+	var run := ScavengeSim.new(cfg, 7, "alkali", 0)
+	run.enemies.clear()
+	run.level.grid.fill(1)
+	run.level.grade_axis = Vector2.ZERO
+	run.pos = Vector2(12, 12)
+	run.rule = {}
+	var ammo: Dictionary = cfg.weapons[0].duplicate(true)
+	ammo["damage"] = 1.0
+	ammo["knockback"] = 0.0
+	var target := run._spawn("crawler", Vector2(18, 12), true)
+	var origin := run.eye_position()
+	var impact := run.level.on_floor(target.pos, ScavengeSim.hit_height(target) * 0.2)
+	var traces := [{"target":target, "at":impact, "ray":origin.direction_to(impact)}]
+	target.windup = 0.3
+	run._hit(traces, origin, ammo)
+	_check(target.stagger > 0.0 and target.windup == 0.0, "the first body hit interrupts a light enemy")
+	target.stagger = 0.0
+	target.windup = 0.3
+	run.time = 0.2
+	run._hit(traces, origin, ammo)
+	_check(target.stagger == 0.0 and target.windup == 0.3, "rapid body hits cannot permanently interrupt light enemies")
+	impact = run.level.on_floor(target.pos, ScavengeSim.hit_height(target) * 0.7)
+	run._hit([{"target":target, "at":impact, "ray":origin.direction_to(impact)}], origin, ammo)
+	_check(target.stagger > 0.0 and target.windup == 0.0, "weak-point hits still interrupt during body-hit recovery")
+	target.stagger = 0.0
+	target.windup = 0.0
+	target.spit_timer = 0.0
+	run.velocity = Vector2(0, 4.6)
+	run._update_enemies(0.01)
+	_check(run.projectiles.size() == 1 and run.projectiles[0].vel.y > 0.0,
+		"crawler shots lead lateral movement instead of trailing the player's previous position")
+
+
 func _check_scavenge_armory(cfg: Dictionary) -> void:
+	_check_armory_spin(cfg["weapons"])
 	var s := ScavengeSim.new(cfg, 144, "noble")
 	var other := ScavengeSim.new(cfg, 144, "alkali")
 	_check(s.weapon == other.weapon, "browsing provinces keeps the same seeded armory draw")
@@ -2742,6 +2838,37 @@ func _check_scavenge_armory(cfg: Dictionary) -> void:
 	for i in 20:
 		s.step(1.0 / 30.0, Vector2.ZERO)
 	_check(s.spool == 0.0, "releasing the rotary trigger spins it down")
+
+
+func _check_armory_spin(weapons: Array) -> void:
+	var wheel_script := preload("res://scripts/scavenge/armory_wheel.gd")
+	for winner_index in weapons.size():
+		var wheel := wheel_script.new()
+		add_child(wheel)
+		wheel.configure(weapons, weapons[winner_index], 0.0)
+		var initial_angle := wheel.angle
+		var signals := {"ticks":0, "settles":0}
+		wheel.indexed.connect(func(_index: int): signals.ticks += 1)
+		wheel.settled.connect(func(): signals.settles += 1)
+		wheel._process(3.0)
+		_check(wheel.is_processing() and wheel.elapsed < 0.1,
+			"a loading hitch cannot skip the weapon spin for slot %d" % winner_index)
+		var resumed := wheel_script.new()
+		add_child(resumed)
+		resumed.configure(weapons, weapons[winner_index], wheel.elapsed)
+		_check(is_equal_approx(resumed.angle, wheel.angle), "browsing regions preserves the weapon spin position")
+		resumed.free()
+		for frame in 180:
+			if not wheel.is_processing():
+				break
+			wheel._process(1.0 / 60.0)
+		_check(wheel.angle - initial_angle >= TAU * 3.0 and signals.ticks >= weapons.size() * 3,
+			"weapon slot %d visibly spins through at least three full turns" % winner_index)
+		_check(wheel.index == winner_index and signals.settles == 1 and not wheel.is_processing(),
+			"weapon slot %d settles once on its seeded result" % winner_index)
+		wheel.configure(weapons, weapons[winner_index], wheel_script.SPIN_TIME)
+		_check(wheel.index == winner_index and not wheel.is_processing(), "a completed weapon draw stays settled when changing regions")
+		wheel.free()
 
 
 func _check_round_flight(cfg: Dictionary) -> void:

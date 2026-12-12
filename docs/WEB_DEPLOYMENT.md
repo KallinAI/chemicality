@@ -7,13 +7,14 @@ The public homepage lives at **https://vanillak.games/**. The Godot game lives a
 
 Install Godot **4.7.2** and its matching standard export templates through the
 editor's **Manage Export Templates** screen. The single-thread Web release
-template is required. Node 24 and Python 3 are also used.
+template is required. Node 24 and Python 3 with Pillow are also used.
 
 From the repository root:
 
 ```sh
 npm ci --prefix web
 python3 tools/web/build.py
+python3 -m unittest discover -s tools/web -p 'test_*.py'
 npm test --prefix web
 python3 tools/web/deploy.py
 ```
@@ -45,6 +46,12 @@ when only the homepage changes. Godot shell or game changes require a full build
 `--bundle-wild` on the build helper keeps the wild creature models inside the game
 pack instead of shipping them as separate packs (see below).
 
+Full builds verify the baked portrait bounds and screen resource lists. After changing
+creature atlases or evolution layouts, regenerate `data/portrait_bounds.json` with
+`python3 tools/art/portrait_bounds.py`. After changing a screen's preload dependencies,
+run `python3 tools/performance_resources.py`. These files let menus frame portraits
+without reading pixels back from the GPU and prepare screen assets across frames.
+
 ## What ships
 
 - `web/index.html`, `style.css`, and the existing game artwork form the homepage.
@@ -56,7 +63,9 @@ pack instead of shipping them as separate packs (see below).
 - `export_presets.cfg` is generated from runtime scripts and the atlas names in
   creature JSON. Raw JSON is included explicitly because it is loaded with
   `FileAccess`. Unreferenced historical artwork, documentation, review videos,
-  tools, dependencies, and credentials stay out of the game pack.
+  tools, dependencies, and credentials stay out of the game pack. Animated
+  creatures ship their active animation atlas, not the superseded static portraits.
+  Creatures without an animation atlas retain every painted form.
 - The wild creature models (`assets/art/scavenge/field/wild-*.glb`) are more than
   half of the game's data, and a Scavenge run shows at most two of them. They stay
   out of the game pack. The build helper writes each one as its own small pack in
@@ -99,8 +108,9 @@ normally; no custom browser download protocol or paid storage is needed.
 The creature packs are ordinary static assets under `/chemicality/packs/`. The
 largest is about 3 MiB, well under the file limit, and Cloudflare serves them
 without running the Worker. Only a request for a pack that is not there reaches
-the Worker, as a miss. Leaving the models out takes the first download from about
-210 MiB to about 94 MiB. The build helper prints both figures.
+the Worker, as a miss. With superseded portraits omitted, leaving the models out
+takes the first download from about 187 MiB to about 70 MiB. The build helper
+prints both figures; these are transfer sizes, not load-time guarantees.
 
 The [Free plan's dynamic request allowance](https://developers.cloudflare.com/workers/platform/limits/) applies to the two virtual downloads,
 redirects, and Worker-handled misses. Ordinary static asset requests are [free and
@@ -136,7 +146,8 @@ keep their `workers.dev` and preview URLs disabled; traffic uses the custom doma
 
 ## Verification and saves
 
-`npm test --prefix web` covers streaming reconstruction, cache validation, HEAD
+`python3 -m unittest discover -s tools/web -p 'test_*.py'` checks which creature
+artwork enters the export. `npm test --prefix web` covers streaming reconstruction, cache validation, HEAD
 requests, incomplete assets, rejected writes, and canonical redirects. The unit
 and creature suites can also run from the exported pack:
 

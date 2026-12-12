@@ -57,8 +57,8 @@ void fragment() {
 	if (pigment == 5) { color = vec3(0.98,0.91,0.79); }
 	vec2 uv = vec2(local.z + abs(local.x)*0.63,local.y - abs(local.x)*0.35);
 	if (fur && pigment < 4) {
-		float guard = texture(coat,uv*1.42+vec2(phase*0.11,0.17)).r;
-		color *= 0.82 + guard * 0.42;
+		float guard = texture(coat,uv*4.8+vec2(phase*0.11,0.17)).r;
+		color *= 0.87 + guard * 0.27;
 	}
 	// Thin mantle tissue picks up cool light at glancing angles. Radial canals continue
 	// across the separately modeled lips, keeping the stacked bells visibly connected.
@@ -78,11 +78,12 @@ void fragment() {
 	// their volume under the canyon's broad ambient fill.
 	float sky = smoothstep(-0.9, 0.8, surface.y);
 	ALBEDO = color * mix(vec3(0.57, 0.59, 0.64), vec3(0.90), sky);
-	ROUGHNESS = pigment == 4 ? 0.14 : (abyssal ? 0.37 : (fur ? 0.88 : 0.51));
+	float grain = texture(coat,uv*7.0).g;
+	ROUGHNESS = pigment == 4 ? 0.14 : (abyssal ? 0.37 : (fur ? 0.91 : 0.59+grain*0.13));
 	RIM = fur ? 0.10 : 0.06;
 	RIM_TINT = 0.72;
 	SPECULAR = pigment == 4 ? 0.66 : 0.31;
-	EMISSION = color * ((pigment == 6 ? 0.32 : 0.015) + scatter);
+	EMISSION = color * ((pigment == 6 ? 0.32 : 0.0) + scatter);
 	if (equipped_partner) {
 		float edge = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 2.6);
 		EMISSION += ALBEDO * 0.12 + vec3(0.10, 0.82, 0.69) * edge * 0.60;

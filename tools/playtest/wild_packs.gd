@@ -38,7 +38,7 @@ func run() -> void:
 	game.save["field_companion"] = game.save["machines"][1]["id"]
 	for id: String in [Wild, "Li", "Na", "Ne"]:
 		bundled[id] = wild_packs.has(family(id))
-	main.goto("scavenge", {"region": "nw", "seed": 99, "wild": Wild})
+	await main.goto("scavenge", {"region": "nw", "seed": 99, "wild": Wild})
 	await process_frame
 	var field = main.current
 	if await set_out_ready(field):

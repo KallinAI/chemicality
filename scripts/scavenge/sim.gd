@@ -47,6 +47,7 @@ var kills := 0
 var caches := 0
 const Fieldwork = preload("res://scripts/scavenge/fieldwork.gd")
 var fieldwork: Fieldwork
+var firing := false
 var mission_id := ""
 var mission: Dictionary = {}
 var companion: Dictionary = {}
@@ -140,6 +141,7 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 	if story.has("fieldwork"):
 		cfg = config.duplicate()
 		cfg.merge(config["campaign_field"], true)
+		cfg["mission_layout"] = story.get("mission_layout", "")
 	rng.seed = seed_value
 	# A separate draw keeps all map, creature and loot rolls reproducible.
 	var armory_rng := RandomNumberGenerator.new()
@@ -210,6 +212,8 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 func _begin_fieldwork(story: Dictionary) -> void:
 	mission = story
 	fieldwork = Fieldwork.new(level, story["fieldwork"], PackedVector2Array(relays))
+	if fieldwork.authored_operation() != null:
+		fieldwork.authored_operation().populate(self)
 	rescue_mission = story["goal"] == "surveyor"
 
 
@@ -318,11 +322,16 @@ func _place_relays() -> void:
 ## it takes some exploring).
 func _place_wild(model_id: String) -> void:
 	var options: Array[Rect2i] = []
+	var reachable := level.distances(level.start)
 	for r in level.rooms:
-		if not r.has_point(level.start) and not r.has_point(level.exit):
+		var cell: Vector2i = r.get_center()
+		var at := level.center_of(cell) + Vector2(0.3, -0.2)
+		# Discovery should not place a creature behind a mission's locked doors.
+		if not r.has_point(level.start) and not r.has_point(level.exit) \
+				and reachable[level._index(cell)] >= 0 and not _blocked(at, 0.4):
 			options.append(r)
 	if options.is_empty():
-		options = level.rooms.duplicate()
+		return
 	var room: Rect2i = options[rng.randi_range(0, options.size() - 1)]
 	wild = {"model": model_id, "pos": level.center_of(room.get_center()) + Vector2(0.3, -0.2), "calm": 0.0,
 		"calmed": false, "seen": false, "ambushed": false}
@@ -377,6 +386,7 @@ func _spawn(kind: String, at: Vector2, awake: bool) -> Dictionary:
 	_next_id += 1
 	var e := {"id": _next_id, "kind": kind, "pos": at, "hp": float(k["hp"]) * hp_mult, "max_hp": float(k["hp"]) * hp_mult,
 		"awake": awake, "cooldown": rng.randf_range(0.0, 0.6), "windup": 0.0, "stagger": 0.0, "flash": 0.0,
+		"stagger_ready": 0.0,
 		"speed": float(k["speed"]), "damage": float(k["damage"]) * damage_mult, "attack_every": float(k["attack_every"]),
 		"reach": float(k["reach"]), "cells": roundi(int(k["cells"]) * cell_mult), "height": float(k["height"]), "radius": float(k["radius"]),
 		"spit": k.get("spit", {}), "spit_timer": rng.randf_range(0.5, 1.5), "spit_lane": null, "guardian": false,
@@ -403,6 +413,7 @@ func _add_pickup(kind: String, at: Vector2, amount: int) -> Dictionary:
 ## `move` is (strafe right, forward). Look and movement apply before a shot in the same step.
 func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false, request_dash := false) -> void:
 	events.clear()
+	firing = fire
 	if state != "playing":
 		return
 	time += dt
@@ -738,6 +749,10 @@ func _static_stop(eye: Vector3, ray: Vector3) -> Dictionary:
 		if floor_distance < distance:
 			distance = floor_distance
 			surface = "floor"
+	var machinery := level.mission_ray(eye, ray, distance)
+	if machinery < distance:
+		distance = machinery
+		surface = "wall"
 	return {"distance": distance, "surface": surface}
 
 
@@ -814,7 +829,7 @@ func shoot() -> bool:
 		events.append({"type": "overheat"})
 	# Gunfire wakes creatures that can see the survivor.
 	for e in enemies:
-		if not e["awake"] and pos.distance_to(e["pos"]) < float(cfg["sight"]) * 0.6 and level.line_of_sight(pos, e["pos"]):
+		if not e["awake"] and not e.get("mission_reserve", false) and pos.distance_to(e["pos"]) < float(cfg["sight"]) * 0.6 and level.line_of_sight(pos, e["pos"]):
 			e["awake"] = true
 	if not trace.is_empty():
 		_resolve_impacts([trace], origin, weapon)
@@ -908,8 +923,9 @@ func _hit(traces: Array, origin: Vector3, ammo: Dictionary) -> void:
 	target["awake"] = true
 	target["hits"] += 1
 	# A hit staggers light creatures: knocked back, their wind-up spoiled. Heavy ones barely flinch.
-	if not target["poise"]:
+	if not target["poise"] and (crit or time >= float(target["stagger_ready"])):
 		target["stagger"] = float(ammo.get("stagger", 0.15))
+		target["stagger_ready"] = time + 0.65
 		target["windup"] = 0.0
 		var ray: Vector3 = trace["ray"]
 		var push := Vector2(ray.x, ray.z).normalized()
@@ -1002,13 +1018,14 @@ func _hurt(amount: float, from: Vector2, hazard := false) -> void:
 		wild["calm"] = float(wild["calm"]) * 0.75
 	hurt_time = 0.35
 	hurt_from = from
-	events.append({"type": "hurt", "from": from, "hazard": hazard})
+	events.append({"type": "hurt", "from": from, "hazard": hazard, "damage": amount})
 	if hp <= 0.0:
 		hp = 0.0
 		state = "dead"
 
 
 func _update_enemies(dt: float) -> void:
+	var operation = fieldwork.operation() if working_route() and fieldwork.entered else null
 	var here := level.cell_at(pos)
 	var player_radius := float(cfg["player"]["radius"])
 	# Most of the map sleeps through most steps, so a sleeping creature's turn is kept short:
@@ -1035,6 +1052,8 @@ func _update_enemies(dt: float) -> void:
 		var to := pos - at
 		var dist := to.length()
 		if not e["awake"]:
+			if e.get("mission_reserve", false):
+				continue
 			if near_pod and e.get("pod_guard", false):
 				e["awake"] = true
 			elif dist < farthest_wake and dist < (guardian_wake if e["guardian"] else sight) and level.line_of_sight(at, pos):
@@ -1042,6 +1061,11 @@ func _update_enemies(dt: float) -> void:
 			continue
 		if e["stagger"] > 0.0:
 			e["stagger"] = maxf(0.0, e["stagger"] - dt)
+			if e.get("sabotage_windup", 0.0) > 0.0:
+				e.sabotage_windup = 0.0
+				e.windup = 0.0
+			continue
+		if operation != null and e.get("field_station", -1) == fieldwork.index and operation.advance_saboteur(self, e, dt):
 			continue
 		if e["charge_state"] != "":
 			_charging(e, dt)
@@ -1117,9 +1141,11 @@ func _update_enemies(dt: float) -> void:
 					e["spit_timer"] = float(spit["every"]) * rng.randf_range(0.85, 1.2)
 					_next_id += 1
 					var launch: Vector2 = e["pos"] + to / dist * (e["radius"] + 0.1)
+					var lead := velocity.limit_length(float(cfg["player"]["speed"])) * minf(0.42, dist / float(spit["speed"]))
+					var aim := pos + lead if level.line_of_sight(at, pos + lead) else pos
 					var projectile := {"id": _next_id, "kind": e["kind"], "pos": launch, "launch": launch,
 						"launch_height": hit_height(e) * 0.49,
-						"vel": to / dist * float(spit["speed"]), "damage": float(spit["damage"]) * damage_mult}
+						"vel": launch.direction_to(aim) * float(spit["speed"]), "damage": float(spit["damage"]) * damage_mult}
 					projectiles.append(projectile)
 					events.append({"type": "spit", "id": e["id"], "projectile": projectile.duplicate()})
 				# Move between shots and plant again for the visible wind-up.
@@ -1273,7 +1299,7 @@ func _update_projectiles(dt: float) -> void:
 		var previous: Vector2 = p["pos"]
 		var delta: Vector2 = p["vel"] * dt
 		var next := previous + delta
-		if not level.is_open(level.cell_at(next)) or level.lander_blocks(next, 0.02):
+		if not level.is_open(level.cell_at(next)) or level.lander_blocks(next, 0.02) or level.mission_ray(level.on_floor(previous, 1.0), Vector3(delta.x, 0, delta.y).normalized(), delta.length()) < delta.length():
 			projectiles.erase(p)
 			var travel := delta.normalized()
 			var wall := level.ray_to_wall(previous, travel, delta.length())
@@ -1343,6 +1369,10 @@ func _collect() -> void:
 ## The longer a run goes, the more creatures home in on the survivor: out of sight, a short walk
 ## away, and from behind when they can, so no corridor stays safe for long.
 func _reinforce(dt: float) -> void:
+	if level.mission_layout == "listening_yard":
+		return
+	if enemies.size() + cfg["reinforce_pack"].size() > int(cfg["enemy_limit"]) or (working_route() and fieldwork.entered and fieldwork.steps[fieldwork.index].has("waves")):
+		return
 	_reinforce_timer += dt
 	if _reinforce_timer < float(cfg["reinforce_every"]):
 		return
@@ -1355,6 +1385,38 @@ func _reinforce(dt: float) -> void:
 		var spot: Vector2 = at + Vector2(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5))
 		_spawn(String(kind), at if _blocked(spot, float(cfg["kinds"][kind]["radius"])) else spot, true)
 	events.append({"type": "spawn", "at": at})
+
+
+func send_field_wave(pack: Array, station: Vector2, station_index: int, wave_index: int, saboteurs := false) -> int:
+	if enemies.size() + pack.size() > int(cfg["enemy_limit"]):
+		return 0
+	var approach := level.distances(level.cell_at(station))
+	var entry := Vector2.INF
+	var best := -INF
+	var previous := Vector2.from_angle(float(wave_index) * PI)
+	for cell_index in approach.size():
+		var distance := approach[cell_index]
+		if distance < 3 or distance > 18:
+			continue
+		var candidate := level.center_of(Vector2i(cell_index % level.size, cell_index / level.size))
+		if candidate.distance_to(pos) < 6.0 or _blocked(candidate, 0.6) or level.line_of_sight(pos, candidate):
+			continue
+		var score := -absf(distance - 5) + previous.dot(station.direction_to(candidate)) * 3.0
+		if score > best:
+			best = score
+			entry = candidate
+	if not entry.is_finite():
+		return 0
+	for kind: String in pack:
+		var offset := Vector2(rng.randf_range(-0.4, 0.4), rng.randf_range(-0.4, 0.4))
+		var at := entry + offset
+		if _blocked(at, float(cfg.kinds[kind].radius)) or level.line_of_sight(pos, at):
+			at = entry
+		var hostile := _spawn(kind, at, true)
+		hostile["field_station"] = station_index
+		if saboteurs:
+			hostile["field_saboteur"] = (enemies.size() % 2 == 0) or pack.size() == 1
+	return pack.size()
 
 
 ## Where reinforcements appear: an open cell out of sight and `reinforce_behind` steps away on foot,

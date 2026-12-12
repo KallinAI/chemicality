@@ -1,127 +1,117 @@
 extends RefCounted
-## Bank deposits follow the shoreline of the traversable grid. Small stands share
-## one draw per species per sector so vegetation behind the player can be culled.
+## Mineral colonies follow the same cleavage and sheltered contacts as their parent rock.
 const Level = preload("res://scripts/scavenge/level.gd")
 const FieldPreparation = preload("res://scripts/scavenge/field_preparation.gd")
-const AGAVE = preload("res://assets/art/scavenge/field/bank-agave.glb")
-const SEDGE = preload("res://assets/art/scavenge/field/bank-sedge.glb")
-const BRACKET = preload("res://assets/art/scavenge/field/bank-bracket.glb")
-const SHINGLE = preload("res://assets/art/scavenge/field/bank-shingle.glb")
-const SPECIES := [AGAVE, SEDGE, BRACKET, SHINGLE,
-		preload("res://assets/art/scavenge/field/region-halite-0.glb"),
-		preload("res://assets/art/scavenge/field/region-prism-0.glb"),
-		preload("res://assets/art/scavenge/field/region-veilcap-0.glb"),
-		preload("res://assets/art/scavenge/field/region-fumarole-0.glb")]
-const SHADER = preload("res://assets/art/scavenge/bank-growth.gdshader")
-const GRAIN = preload("res://assets/art/scavenge/field/bedded-shale.jpg")
-const GRAVEL = preload("res://assets/art/scavenge/field/alluvial-floor.jpg")
-const TINT := ["#c0b398","#d2c8a4","#cb9d75","#acafd7","#93a89b","#aad4bb","#b0b4cb","#a2bc81"]
-const GRAVEL_TINT := ["#97887a","#ad9c86","#936c59","#716576","#676769","#646c62","#83768b","#737a63"]
-const DOMINANT := [4, 2, 0, 5, 3, 1, 6, 7]
-const SECONDARY := [3, 1, 3, 3, 2, 2, 1, 3]
-const COVER := [0.20,0.40,0.37,0.31,0.26,0.62,0.46,0.28]
-static var meshes: Array[Mesh] = []
+const Mineral = preload("res://scripts/scavenge/mineral_forms.gd")
+const CARDINAL := [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
+
 
 static func populate(scene: Node3D, level: Level, slot: int, seed_value: int, prep: FieldPreparation) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + 60331
-	var stands := {}
-	for y in range(1,level.size-1):
+	var fans: Array[Dictionary] = []
+	var colonies: Array[Dictionary] = []
+	for y in range(1, level.size - 1):
 		if not await prep.checkpoint():
 			return
-		for x in range(1,level.size-1):
-			var cell := Vector2i(x,y)
+		for x in range(1, level.size - 1):
+			var cell := Vector2i(x, y)
 			if not level.is_open(cell):
 				continue
-			for step: Vector2i in [Vector2i.UP,Vector2i.DOWN,Vector2i.LEFT,Vector2i.RIGHT]:
-				if level.is_open(cell+step):
+			for step: Vector2i in CARDINAL:
+				var wall := cell + step
+				if level.is_open(wall):
 					continue
-				var inward := -Vector2(step)
+				var inward := Vector2(step)
 				var tangent := inward.orthogonal()
-				var edge := level.center_of(cell)-inward*level.cell_size*0.5
-				var exposure := sin(edge.dot(Vector2(0.17,0.25))+level.cliff_phase)
-				if rng.randf() > COVER[slot]+exposure*0.18:
-					continue
-				var family: int = DOMINANT[slot]
-				if rng.randf() < 0.32:
-					family = SECONDARY[slot]
-				var count := rng.randi_range(2,5) if family < 3 else rng.randi_range(1,2)
-				for i in count:
-					var p := edge+tangent*rng.randf_range(-0.94,0.94)+inward*rng.randf_range(-0.06,0.54)
-					var origin := level.on_floor(p,-0.025)
-					var size := rng.randf_range(0.38,0.94)
-					if i == 0:
-						size *= 1.43
-					if family >= 4:
-						size *= 0.34
-					_place(stands,family,origin,level.floor_basis(p),size,rng)
-				var shale := edge+tangent*rng.randf_range(-0.35,0.35)+inward*rng.randf_range(0.31,0.91)
-				_place(stands,3,level.on_floor(shale,-0.028),level.floor_basis(shale),rng.randf_range(0.64,1.23),rng)
-				# Wind-sown growth at the lip silhouettes the ridge near the player.
-				if family < 3 and exposure > 0.18 and rng.randf() < 0.53:
-					var p := edge-inward*rng.randf_range(0.78,1.08)
-					var c := Vector2i(floori(p.x/level.cell_size),floori(p.y/level.cell_size))
-					var uv := p/level.cell_size-Vector2(c)
-					var top := lerpf(lerpf(level.rim_height(c),level.rim_height(c+Vector2i.RIGHT),uv.x),
-							lerpf(level.rim_height(c+Vector2i.DOWN),level.rim_height(c+Vector2i.ONE),uv.x),uv.y)
-					_place(stands,1 if family == 2 else family,Vector3(p.x,top-0.19,p.y),Basis.IDENTITY,rng.randf_range(0.68,1.13),rng)
-	var materials: Array[ShaderMaterial] = []
-	if meshes.is_empty():
-		for species: PackedScene in SPECIES:
-			var plant := species.instantiate()
-			meshes.append((plant.find_children("*","MeshInstance3D",true,false)[0] as MeshInstance3D).mesh)
-			if meshes.size() > 4:
-				var native_slots := [0,3,6,7]
-				finish_specimen(meshes[-1],native_slots[meshes.size()-5])
-			plant.free()
-	for family in 4:
-		var mat := ShaderMaterial.new()
-		mat.shader = SHADER
-		mat.set_shader_parameter("grain",GRAVEL if family == 3 else GRAIN)
-		mat.set_shader_parameter("region_tint",Color(GRAVEL_TINT[slot] if family == 3 else TINT[slot]))
-		mat.set_shader_parameter("gravel",family == 3)
-		mat.set_shader_parameter("foliage",family < 2)
-		materials.append(mat)
-	for sector: Vector3i in stands:
+				var edge := level.center_of(cell) + inward * level.cell_size * 0.5
+				var exposure := 0.5 + 0.5 * sin(edge.dot(Vector2(0.17, 0.25)) + level.cliff_phase)
+				var side := Vector2i(-step.y, step.x)
+				var broad := true
+				for offset in range(-1, 2):
+					if level.is_open(wall + side * offset) or level.is_open(wall + side * offset + step):
+						broad = false
+				var candidate := {"at":edge, "inward":inward, "tangent":tangent, "wall":wall, "priority":rng.randf()}
+				if broad and exposure > 0.24:
+					fans.append(candidate)
+				elif exposure > 0.37 and rng.randf() < 0.38:
+					colonies.append(candidate)
+	fans.sort_custom(func(a, b): return a.priority < b.priority)
+	colonies.sort_custom(func(a, b): return a.priority < b.priority)
+	var sectors := {}
+	var occupied: Array[Vector2] = []
+	var fan_count := 0
+	for candidate in fans:
+		var at: Vector2 = candidate.at
+		if occupied.any(func(p: Vector2): return p.distance_squared_to(at) < 52.0):
+			continue
 		if not await prep.checkpoint():
 			return
-		var transforms: Array = stands[sector]
-		var batch := MultiMesh.new()
-		batch.transform_format = MultiMesh.TRANSFORM_3D
-		batch.mesh = meshes[sector.z]
-		batch.instance_count = transforms.size()
-		for i in transforms.size():
-			batch.set_instance_transform(i,transforms[i])
-		var node := MultiMeshInstance3D.new()
-		node.multimesh = batch
-		if sector.z < 4:
-			node.material_override = materials[sector.z]
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		node.visibility_range_end = 46.0
-		scene.add_child(node)
-
-static func _place(stands: Dictionary, family: int, at: Vector3, slope: Basis, size: float, rng: RandomNumberGenerator) -> void:
-	var sector := Vector3i(floori(at.x/10.0),floori(at.z/10.0),family)
-	if not stands.has(sector):
-		stands[sector] = []
-	var basis := slope*Basis(Vector3.UP,rng.randf_range(-PI,PI))*Basis.from_scale(Vector3.ONE*size)
-	stands[sector].append(Transform3D(basis,at))
-
-## Landmark and juvenile instances use the same finish; signal veins keep their unlit pigment.
-static var finishes := {}
-
-static func finish_specimen(mesh: Mesh, slot: int) -> void:
-	if not finishes.has(slot):
-		var finish := ShaderMaterial.new()
-		finish.shader = preload("res://assets/art/scavenge/native-surface.gdshader")
-		finish.set_shader_parameter("strata",GRAIN)
-		finish.set_shader_parameter("habitat",slot)
-		finishes[slot] = finish
-	for surface in mesh.get_surface_count():
-		var source := mesh.surface_get_material(surface) as StandardMaterial3D
-		if source == null:
+		occupied.append(at)
+		var inward: Vector2 = candidate.inward
+		var tangent: Vector2 = candidate.tangent
+		var root := at + inward * 1.16
+		var basis := Basis(Vector3(tangent.x, 0, tangent.y), Vector3.UP, Vector3(inward.x, 0, inward.y))
+		var top := _root_height(level, root)
+		var frame := Transform3D(basis, Vector3(root.x, top - 0.64, root.y))
+		var size := Vector3(rng.randf_range(3.1, 4.6), rng.randf_range(2.8, 5.3), rng.randf_range(1.1, 1.5))
+		Mineral.fan(_sector(sectors, at), frame, size, rng)
+		# The shell stands in the fan's lee, so its opening survives the cliff cap.
+		var mouth := at + inward * 0.58 + tangent * rng.randf_range(-0.44, 0.44)
+		var shell := Transform3D(basis, Vector3(mouth.x, _root_height(level, mouth) - 0.24, mouth.y))
+		Mineral.geode(_sector(sectors, at), shell, Vector3(1.05, rng.randf_range(1.15, 1.65), 0.56), rng)
+		fan_count += 1
+		if fan_count == 23:
+			break
+	var colony_count := 0
+	for candidate in colonies:
+		var at: Vector2 = candidate.at
+		if occupied.any(func(p: Vector2): return p.distance_squared_to(at) < 5.0):
 			continue
-		if source.resource_name == "signal":
-			source.vertex_color_use_as_albedo = true
-		else:
-			mesh.surface_set_material(surface,finishes[slot])
+		if not await prep.checkpoint():
+			return
+		occupied.append(at)
+		var inward: Vector2 = candidate.inward
+		var tangent: Vector2 = candidate.tangent
+		var root := at + inward * 0.39
+		var basis := Basis(Vector3(tangent.x, 0, tangent.y), Vector3.UP, Vector3(inward.x, 0, inward.y))
+		var top := _root_height(level, root)
+		var frame := Transform3D(basis, Vector3(root.x, top - 0.24, root.y))
+		Mineral.colony(_sector(sectors, at), frame, Vector3(rng.randf_range(0.72, 1.0), rng.randf_range(1.15, 1.65), 0.54), rng)
+		colony_count += 1
+		if colony_count == 18:
+			break
+	var finish := Mineral.material(slot)
+	var root := Node3D.new()
+	root.name = "CleavageColonies"
+	root.set_meta("mineral_fans", fan_count)
+	root.set_meta("porous_colonies", colony_count)
+	scene.add_child(root)
+	for st: SurfaceTool in sectors.values():
+		if not await prep.checkpoint():
+			return
+		prep.add_terrain_faces(st.commit_to_arrays()[Mesh.ARRAY_VERTEX])
+		st.index()
+		st.set_material(finish)
+		var node := MeshInstance3D.new()
+		node.name = "MineralEcology"
+		node.set_meta("authored_environment", true)
+		node.mesh = st.commit()
+		root.add_child(node)
+
+
+static func _sector(sectors: Dictionary, at: Vector2) -> SurfaceTool:
+	var key := Vector2i((at / 20.0).floor())
+	if not sectors.has(key):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		sectors[key] = st
+	return sectors[key]
+
+
+static func _root_height(level: Level, at: Vector2) -> float:
+	# The ridge tilts across a cell; its upper-left corner can be a metre above
+	# the actual contact. Bury the root below all four corners, including erosion.
+	var cell := level.cell_at(at)
+	return minf(minf(level.rim_height(cell), level.rim_height(cell + Vector2i.RIGHT)),
+		minf(level.rim_height(cell + Vector2i.DOWN), level.rim_height(cell + Vector2i.ONE))) - 0.42

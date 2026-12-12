@@ -12,20 +12,24 @@ uniform vec3 moon_dir = vec3(-0.86,0.34,-0.39);
 void sky() {
 	vec3 ray = EYEDIR;
 	float altitude = max(ray.y,0.0);
-	float air = exp(-altitude*5.8);
+	float air = exp(-altitude*4.5);
 	vec3 night = texture(stars,SKY_COORDS).rgb;
-	vec3 sky_color = mix(night * 0.87 + vec3(0.016,0.028,0.045), haze.rgb, air * 0.86);
 	vec3 sun = normalize(sun_direction);
-	sky_color = mix(sky_color,atmosphere.rgb*(0.55+air*0.51),0.48);
 	float daylight = clamp(dot(ray,sun),0.0,1.0);
-	float horizon = exp(-abs(ray.y-0.036)*5.4);
-	sky_color += horizon*mix(vec3(0.11,0.14,0.16),vec3(0.40,0.25,0.14),daylight*daylight);
-	sky_color += vec3(0.55,0.32,0.16)*pow(daylight,36.0);
-	sky_color += vec3(1.0,0.85,0.59)*smoothstep(0.99942,0.99983,daylight);
+	float horizon = exp(-abs(ray.y)*7.0);
+	vec3 zenith = atmosphere.rgb * vec3(0.64,0.75,0.88);
+	vec3 sky_color = mix(zenith, haze.rgb, air*0.88);
+	// A broad aerosol lobe surrounds the sun; the rest of the sky stays cool.
+	sky_color += vec3(0.18,0.14,0.095)*pow(daylight,8.0);
+	sky_color += vec3(0.32,0.26,0.18)*pow(daylight,64.0);
+	sky_color += vec3(2.6,2.30,1.95)*smoothstep(0.99989,0.99996,daylight);
+	if (ray.y < 0.0) {
+		sky_color = mix(haze.rgb*0.67,vec3(0.13,0.115,0.10),smoothstep(0.0,0.48,-ray.y));
+	}
 	vec3 moon = normalize(moon_dir);
 	vec3 right = normalize(cross(moon,vec3(0.0,1.0,0.0)));
 	vec3 up = cross(right,moon);
-	vec2 disc = vec2(dot(ray,right),dot(ray,up)) / 0.133;
+	vec2 disc = vec2(dot(ray,right),dot(ray,up)) / 0.059;
 	float radius = length(disc);
 	if (dot(ray,moon) > 0.94) {
 		vec2 tilt = mat2(vec2(0.93,0.37),vec2(-0.37,0.93))*disc;
@@ -46,12 +50,15 @@ void sky() {
 	}
 	// A thin high cloud deck disperses into haze at the horizon and passes
 	// in front of the planet. Sampling a baked density field keeps the sky static.
-	vec2 plane = ray.xz / (0.25+max(0.0,ray.y)*1.6);
-	vec3 vapor = texture(clouds,plane*vec2(0.19,0.32)+moon_dir.xz*0.32).rgb;
-	float layer = smoothstep(0.41,0.67,vapor.r*0.86+vapor.b*0.14);
-	float wisps = smoothstep(0.53,0.77,vapor.b)*0.16;
-	vec3 cloud_light = mix(atmosphere.rgb*0.75,vec3(0.83,0.79,0.73),0.28+vapor.g*0.42+daylight*0.18);
-	float cover = cloud_cover*(layer*0.52+wisps)*smoothstep(-0.04,0.16,ray.y);
+	vec2 plane = ray.xz / (0.13+max(0.0,ray.y)*1.7);
+	vec3 vapor = texture(clouds,plane*vec2(0.17,0.25)+moon_dir.xz*0.32).rgb;
+	float wisps = texture(clouds,plane*vec2(0.39,0.14)+vec2(0.31,0.73)).b;
+	float layer = smoothstep(0.49-cloud_cover*0.12,0.78,vapor.r*0.78+wisps*0.22);
+	float optical_depth = 1.0-exp(-layer*3.0);
+	vec3 cloud_base = mix(atmosphere.rgb*0.72,haze.rgb*0.85,0.55);
+	vec3 cloud_light = mix(cloud_base,vec3(0.91,0.90,0.86),smoothstep(0.26,0.78,vapor.g));
+	cloud_light += vec3(0.22,0.19,0.14)*pow(daylight,18.0)*(1.0-layer);
+	float cover = optical_depth*min(cloud_cover*1.45,0.93)*smoothstep(-0.015,0.12,ray.y);
 	if (habitat == 6) {
 		// A static, folded emission curtain above the veilcap fields.
 		float az = atan(ray.z,ray.x);
@@ -59,15 +66,16 @@ void sky() {
 		float rise = ray.y-hem;
 		float ribbon = smoothstep(-.018,.018,rise)*exp(-max(0.0,rise)*14.0);
 		float rays = .55+.24*sin(az*61.0+ray.y*2.2)+.16*sin(az*95.0);
-		sky_color = sky_color*vec3(.61,.67,.86) + vec3(.15,.54,.43)*ribbon*rays;
+		sky_color = sky_color*vec3(.69,.73,.87) + vec3(.07,.23,.18)*ribbon*rays;
+		sky_color += night*0.055*smoothstep(0.18,0.65,altitude);
 		cover *= .28;
 	} else if (habitat == 7) {
 		// Suspended ash concentrates in a low bank, leaving the zenith clear.
 		float ash = exp(-abs(ray.y-.055)*7.0)*(.34+.41*vapor.r);
 		sky_color = mix(sky_color,vec3(.45,.38,.28),ash);
 	} else if (habitat == 0) {
-		sky_color += vec3(.23,.22,.18)*horizon;
-		cover *= .36;
+		sky_color = mix(sky_color,haze.rgb,horizon*0.12);
+		cover *= .65;
 	}
 	COLOR = mix(sky_color,cloud_light,cover);
 }

@@ -1,0 +1,262 @@
+extends RefCounted
+## Geometry is authored in metres. Large forms remain in the collision mask;
+## all walkable deposits are shallower than a boot sole.
+const Level = preload("res://scripts/scavenge/level.gd")
+const FieldPreparation = preload("res://scripts/scavenge/field_preparation.gd")
+const ALLOY = preload("res://assets/art/scavenge/crash-alloy.gdshader")
+const WEAR = preload("res://assets/art/scavenge/armor-wear-v1.png")
+const PLATING = preload("res://assets/art/scavenge/field/survey-plating.jpg")
+const CARDINAL := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
+
+
+static func populate(scene: Node3D, level: Level, seed_value: int, rock: Material, prep: FieldPreparation) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value + 94183
+	var sectors := {}
+	var fragments: Array[Vector4] = []
+	var candidates := 0
+	var lodged_slabs := 0
+	for y in range(1, level.size - 1):
+		if not await prep.checkpoint():
+			return
+		for x in range(1, level.size - 1):
+			var cell := Vector2i(x, y)
+			if not level.is_open(cell):
+				continue
+			var center := level.center_of(cell)
+			for side: Vector2i in CARDINAL:
+				if level.is_open(cell + side):
+					continue
+				var inward := Vector2(side)
+				var along := inward.orthogonal()
+				var edge := center + inward * level.cell_size * 0.5
+				var collect := 0.5 + 0.5 * sin(edge.dot(Vector2(0.23, -0.31)) + level.cliff_phase)
+				var st := _sector(sectors, edge)
+				# Slabs detached from the face still sit entirely behind its mask.
+				if collect > 0.42 and (x + y) % 3 == 0 and lodged_slabs < 140:
+					var p := edge + inward * 0.42
+					var basis := Basis(Vector3.UP, atan2(inward.x, inward.y))
+					_stone(st, Transform3D(basis, level.on_floor(p, -0.035)), Vector3(0.78, rng.randf_range(0.28, 0.84), 0.38), rng)
+					lodged_slabs += 1
+				for i in int(3 + collect * 8):
+					var reach := pow(rng.randf(), 2.0) * 1.35
+					var p := edge + along * rng.randf_range(-0.94, 0.94) - inward * reach
+					if p.distance_to(level.center_of(level.start)) < 1.5 or p.distance_to(level.center_of(level.exit)) < 1.5:
+						continue
+					var radius := rng.randf_range(0.035, 0.17) * (1.0 - reach * 0.35)
+					candidates += 1
+					var deposit := Vector4(p.x,p.y,radius,rng.randf_range(0.45,1.3))
+					if fragments.size() < 620:
+						fragments.append(deposit)
+					else:
+						# Reservoir sampling keeps the detail budget spread over the
+						# whole map instead of exhausting it before the spawn rows.
+						var replace := rng.randi_range(0,candidates-1)
+						if replace < fragments.size():
+							fragments[replace] = deposit
+	for i in fragments.size():
+		if i%80 == 0 and not await prep.checkpoint():
+			return
+		var deposit := fragments[i]
+		var p := Vector2(deposit.x,deposit.y)
+		var frame := Transform3D(level.floor_basis(p) * Basis(Vector3.UP,rng.randf_range(0.0,TAU)),level.on_floor(p,-0.014))
+		_stone(_sector(sectors,p),frame,Vector3(deposit.z,minf(deposit.z*0.27,0.035),deposit.z*deposit.w),rng)
+	for st: SurfaceTool in sectors.values():
+		if not await prep.checkpoint():
+			return
+		_commit(scene, st, rock, prep, "TalusAndGravel")
+	var metal := ShaderMaterial.new()
+	metal.shader = ALLOY
+	metal.set_shader_parameter("wear", WEAR)
+	metal.set_shader_parameter("plates", PLATING)
+	var wreck := _surface()
+	_wreck(wreck, level)
+	var lander := Node3D.new()
+	lander.name = "GroundedLander"
+	lander.position = level.on_floor(level.lander_at,-0.015)
+	lander.basis = level.floor_basis(level.lander_at) * Basis.from_euler(Vector3(-0.025,atan2(-level.lander_bow.x,-level.lander_bow.y),-0.025))
+	scene.add_child(lander)
+	# RidgeView attaches the home relay in the lander's original local frame.
+	# Screen preparation traces these children once after that attachment.
+	var hull := _commit(lander, wreck, metal, prep, "KestrelDescentWreck", false)
+	hull.transform = lander.transform.affine_inverse()
+
+
+static func _surface() -> SurfaceTool:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	return st
+
+
+static func _sector(sectors: Dictionary, at: Vector2) -> SurfaceTool:
+	var key := Vector2i((at / 16.0).floor())
+	if not sectors.has(key):
+		sectors[key] = _surface()
+	return sectors[key]
+
+
+static func _commit(scene: Node3D, st: SurfaceTool, material: Material, prep: FieldPreparation, label: String, collision := true) -> MeshInstance3D:
+	var arrays := st.commit_to_arrays()
+	if arrays.is_empty() or arrays[Mesh.ARRAY_VERTEX] == null or arrays[Mesh.ARRAY_VERTEX].is_empty():
+		return null
+	if collision:
+		prep.add_terrain_faces(arrays[Mesh.ARRAY_VERTEX])
+	st.index()
+	st.set_material(material)
+	var mesh := MeshInstance3D.new()
+	mesh.name = label
+	mesh.set_meta("authored_environment", true)
+	mesh.mesh = st.commit()
+	scene.add_child(mesh)
+	return mesh
+
+
+static func _tri(st: SurfaceTool, frame: Transform3D, a: Vector3, b: Vector3, c: Vector3, color: Color) -> void:
+	var va := frame * a
+	var vb := frame * b
+	var vc := frame * c
+	st.set_color(color)
+	st.set_uv(Vector2.ZERO)
+	st.set_normal((vc - va).cross(vb - va).normalized())
+	st.add_vertex(va)
+	st.add_vertex(vb)
+	st.add_vertex(vc)
+
+
+static func _quad(st: SurfaceTool, frame: Transform3D, a: Vector3, b: Vector3, c: Vector3, d: Vector3, color: Color) -> void:
+	_tri(st, frame, a, b, c, color)
+	_tri(st, frame, a, c, d, color)
+
+
+static func _box(st: SurfaceTool, frame: Transform3D, at: Vector3, size: Vector3, color: Color) -> void:
+	var p := size * 0.5
+	var corners := [Vector3(-p.x,-p.y,-p.z), Vector3(p.x,-p.y,-p.z), Vector3(p.x,p.y,-p.z), Vector3(-p.x,p.y,-p.z),
+		Vector3(-p.x,-p.y,p.z), Vector3(p.x,-p.y,p.z), Vector3(p.x,p.y,p.z), Vector3(-p.x,p.y,p.z)]
+	for ids in [[0,1,2,3],[5,4,7,6],[4,0,3,7],[1,5,6,2],[3,2,6,7],[4,5,1,0]]:
+		_quad(st, frame, corners[ids[0]]+at, corners[ids[1]]+at, corners[ids[2]]+at, corners[ids[3]]+at, color)
+
+
+static func _beam(st: SurfaceTool, frame: Transform3D, a: Vector3, b: Vector3, width: float, color: Color) -> void:
+	var axis := b - a
+	var pose := frame * Transform3D(Basis(Quaternion(Vector3.UP, axis.normalized())), (a+b)*0.5)
+	_box(st, pose, Vector3.ZERO, Vector3(width, axis.length(), width), color)
+
+
+static func _plate(st: SurfaceTool, frame: Transform3D, size: Vector2, color: Color) -> void:
+	var w := size.x*0.5
+	var h := size.y*0.5
+	var cut := minf(w,h)*0.16
+	var outline := [Vector2(-w+cut,-h),Vector2(w-cut,-h),Vector2(w,-h+cut),Vector2(w,h-cut),Vector2(w-cut,h),Vector2(-w+cut,h),Vector2(-w,h-cut),Vector2(-w,-h+cut)]
+	for i in 8:
+		var a: Vector2 = outline[i]
+		var b: Vector2 = outline[(i+1)%8]
+		_quad(st,frame,Vector3(a.x,a.y,-0.012),Vector3(b.x,b.y,-0.012),Vector3(b.x,b.y,0.012),Vector3(a.x,a.y,0.012),color.darkened(0.18))
+	for i in range(1,7):
+		var a: Vector2 = outline[0]
+		var b: Vector2 = outline[i]
+		var c: Vector2 = outline[i+1]
+		_tri(st,frame,Vector3(a.x,a.y,-0.012),Vector3(b.x,b.y,-0.012),Vector3(c.x,c.y,-0.012),color)
+		_tri(st,frame,Vector3(a.x,a.y,0.012),Vector3(c.x,c.y,0.012),Vector3(b.x,b.y,0.012),color)
+
+
+static func _tube(st: SurfaceTool, frame: Transform3D, a: Vector3, b: Vector3, radius: float, color: Color) -> void:
+	var axis := (b - a).normalized()
+	var u := axis.cross(Vector3.UP if absf(axis.y) < 0.96 else Vector3.RIGHT).normalized()
+	var v := axis.cross(u)
+	for i in 8:
+		var angle := TAU * i / 8.0
+		var next := TAU * (i+1) / 8.0
+		var p := (u*cos(angle)+v*sin(angle))*radius
+		var q := (u*cos(next)+v*sin(next))*radius
+		_quad(st, frame, a+p, b+p, b+q, a+q, color)
+		_tri(st, frame, a, a+q, a+p, color.darkened(0.24))
+		_tri(st, frame, b, b+p, b+q, color)
+
+
+static func _stone(st: SurfaceTool, frame: Transform3D, size: Vector3, rng: RandomNumberGenerator) -> void:
+	var bottom := PackedVector3Array()
+	var top := PackedVector3Array()
+	var shift := rng.randf_range(-0.20,0.20)
+	for i in 5:
+		var angle := TAU * i / 5.0
+		var radius := rng.randf_range(0.76,1.0)
+		bottom.append(Vector3(cos(angle)*size.x, 0, sin(angle)*size.z)*radius)
+		top.append(Vector3(cos(angle)*size.x*0.74+size.x*shift, size.y*rng.randf_range(0.65,1.0), sin(angle)*size.z*0.71)*radius)
+	var color := Color.WHITE * rng.randf_range(0.72,0.96)
+	for i in 5:
+		_quad(st, frame, bottom[i], bottom[(i+1)%5], top[(i+1)%5], top[i], color)
+	for i in range(1,4):
+		_tri(st, frame, top[0], top[i], top[i+1], color)
+
+
+static func _wreck(st: SurfaceTool, level: Level) -> void:
+	var bow := level.lander_bow
+	var side := Vector2(bow.y,-bow.x)
+	var basis := Basis(Vector3(side.x,0,side.y),Vector3.UP,Vector3(bow.x,0,bow.y))
+	var frame := Transform3D(level.floor_basis(level.lander_at)*basis, level.on_floor(level.lander_at))
+	var skin := Color("#707269")
+	var edge := Color("#4a5351")
+	var burnt := Color("#303a3b")
+	var ceramic := Color("#9a9686")
+	# The crushed cabin follows the same narrowing footprint as lander_blocks.
+	var stations := [Vector3(-1.25,1.12,1.15),Vector3(-0.70,1.10,1.52),Vector3(0.42,0.69,1.25),Vector3(1.43,0.24,0.57)]
+	for j in range(stations.size()-1):
+		var a: Vector3 = stations[j]
+		var b: Vector3 = stations[j+1]
+		for i in 12:
+			if (j == 0 and i in [2,3,4,5,6,7]) or (j == 1 and i in [2,3,4,5,6,7,8]) or (j == 2 and i in [3,4,5]):
+				continue
+			var theta := PI * i / 12.0
+			var theta_next := PI * (i+1) / 12.0
+			var p := Vector3(cos(theta)*a.y,0.28+sin(theta)*a.z,a.x)
+			var q := Vector3(cos(theta_next)*a.y,0.28+sin(theta_next)*a.z,a.x)
+			var r := Vector3(cos(theta_next)*b.y,0.28+sin(theta_next)*b.z,b.x)
+			var s := Vector3(cos(theta)*b.y,0.28+sin(theta)*b.z,b.x)
+			_quad(st,frame,p,s,r,q,ceramic if i > 8 else skin)
+			if i % 2 == 0:
+				_beam(st,frame,p,s,0.025,edge)
+		for i in 16:
+			if j == 1 and i in [5,6,7]:
+				continue
+			var theta := PI*i/16.0
+			var next := PI*(i+1)/16.0
+			_beam(st,frame,Vector3(cos(theta)*a.y,0.28+sin(theta)*a.z,a.x),Vector3(cos(next)*a.y,0.28+sin(next)*a.z,a.x),0.043,edge)
+	_box(st,frame,Vector3(0,0.22,-0.05),Vector3(1.35,0.16,2.4),burnt)
+	# The torn pressure shell reveals a real seat, harness rails and rear bulkhead.
+	_box(st,frame,Vector3(0,0.82,-0.88),Vector3(0.54,0.92,0.16),burnt)
+	_box(st,frame,Vector3(0,0.40,-0.57),Vector3(0.58,0.15,0.56),burnt)
+	for x in [-0.23,0.23]:
+		_beam(st,frame,Vector3(x,1.23,-0.77),Vector3(x*0.8,0.47,-0.45),0.045,Color("#6f6251"))
+		_beam(st,frame,Vector3(x,0.36,-1.05),Vector3(x,1.3,-1.05),0.04,ceramic)
+	var bulkhead := frame * Transform3D(Basis.IDENTITY,Vector3(0,0.86,-1.23))
+	_plate(st,bulkhead,Vector2(0.82,1.12),skin.darkened(0.17))
+	_box(st,frame,Vector3(0.12,0.86,-1.26),Vector3(0.055,0.30,0.065),edge)
+	_box(st,frame,Vector3(0,0.68,1.43),Vector3(0.38,0.40,0.045),burnt)
+	for x in [-0.20,0.20]:
+		_beam(st,frame,Vector3(x,0.49,1.45),Vector3(x*0.7,0.86,1.45),0.025,ceramic)
+	for x in [-0.76,0.76]:
+		_beam(st,frame,Vector3(x,0.08,-1.2),Vector3(x*0.53,0.09,0.81),0.085,edge)
+		_beam(st,frame,Vector3(x,0.08,-0.9),Vector3(x*0.7,0.35,-0.65),0.09,ceramic)
+		_tube(st,frame,Vector3(x*0.89,0.32,-1.25),Vector3(x*0.89,0.32,-0.7),0.14,burnt)
+		for z in [-0.95,-0.72,-0.49,-0.26]:
+			_box(st,frame,Vector3(x*1.32,0.42,z),Vector3(0.025,0.11,0.13),edge)
+	# The torn hatch is folded inward, exposing its ribs without enlarging the collider.
+	var hatch := frame * Transform3D(Basis.from_euler(Vector3(-0.32,0.20,-0.45)),Vector3(-0.36,1.59,-0.77))
+	_box(st,hatch,Vector3.ZERO,Vector3(0.63,0.055,0.74),skin)
+	for z in [-0.25,0.0,0.25]:
+		_box(st,hatch,Vector3(0,-0.055,z),Vector3(0.52,0.07,0.027),edge)
+	for sign_value in [-1.0,1.0]:
+		for i in 6:
+			var z := -1.10+i*0.20
+			var width := lerpf(1.09,0.83,float(i)/6)
+			_tube(st,frame,Vector3(sign_value*(width-0.025),0.49,z),Vector3(sign_value*(width+0.005),0.49,z),0.018,ceramic)
+	# Low torn skin and two skid furrows explain how the wreck arrived here.
+	for i in 9:
+		var z := -1.5 - i*0.39
+		var at := level.lander_at + bow*z
+		if not level.is_open(level.cell_at(at)):
+			continue
+		for x in [-0.77,0.77]:
+			var p: Vector2 = at + side*x
+			var strip := Transform3D(level.floor_basis(p)*basis,level.on_floor(p,0.006))
+			_box(st,strip,Vector3.ZERO,Vector3(0.10,0.008,0.36),Color("#39352e"))

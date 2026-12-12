@@ -26,6 +26,9 @@ var exit := Vector2i.ZERO
 var packs: Array = []
 ## [{"kind": "cache" or "medkit", "cell": Vector2i}]
 var pickups: Array = []
+var mission_layout := ""
+var mission_solids: Array[Dictionary] = []
+var mission_revision := 0
 
 
 static func generate(cfg: Dictionary, seed_value: int, region_type := ""):
@@ -103,6 +106,8 @@ func _build(cfg: Dictionary, seed_value: int) -> void:
 	for n in int(cfg["medkits"]):
 		pickups.append({"kind": "medkit", "cell": _room_cells(rooms[others[rng.randi_range(0, others.size() - 1)]], 1, rng)[0]})
 	_clear_beacon_cell(rooms[far])
+	if cfg.get("mission_layout", "") == "listening_yard":
+		preload("res://scripts/scavenge/listening_yard.gd").build(self)
 
 
 static func _angle(r: Rect2i, mid: Vector2) -> float:
@@ -197,6 +202,9 @@ func cell_at(p: Vector2) -> Vector2i:
 
 ## The four corners of the movement footprint must stay on open cells.
 func footprint_open(p: Vector2, radius: float) -> bool:
+	for solid: Dictionary in mission_solids:
+		if solid.enabled and (solid.rect as Rect2).grow(radius).has_point(p):
+			return false
 	if p.distance_squared_to(ridge_pod) < (POD_RADIUS + radius) ** 2:
 		return false
 	# cell_at for both corners, written out: every moving body asks this several times a step.
@@ -218,6 +226,9 @@ func footprint_open(p: Vector2, radius: float) -> bool:
 ## An entirely open rectangle proves the straight sweep through it is clear.
 ## Near walls or the lander the caller still checks the individual footprints.
 func sweep_bounds_open(a: Vector2, b: Vector2, radius: float) -> bool:
+	for solid: Dictionary in mission_solids:
+		if solid.enabled and (solid.rect as Rect2).grow(radius).intersects(Rect2(a.min(b), (b-a).abs()).grow(0.001)):
+			return false
 	var padding := Vector2.ONE * (radius + 0.0001)
 	var low := a.min(b) - padding
 	var high := a.max(b) + padding
@@ -432,6 +443,8 @@ func lander_blocks(p: Vector2, radius: float) -> bool:
 
 ## Level alluvial shelves linked by two continuous ramps. Breaks land on cell edges.
 func floor_height(p: Vector2) -> float:
+	if mission_layout == "listening_yard":
+		return 0.25 + clampf((p.y - 57.0) / 12.0, 0.0, 1.0) * 0.65
 	var u := fposmod(p.dot(grade_axis) / cell_size + grade_offset, 24.0)
 	return 1.9 * clampf(minf((u - 4.0) / 6.0, (20.0 - u) / 5.0), 0.0, 1.0)
 
@@ -511,6 +524,14 @@ func distances(from: Vector2i) -> PackedInt32Array:
 	# Keep the flood in flat cell indices. It runs while walking, whenever the
 	# player's cell changes and a pursuing creature needs a way around cover.
 	var unvisited := grid.duplicate()
+	for solid: Dictionary in mission_solids:
+		if not solid.enabled:
+			continue
+		var rect: Rect2 = solid.rect
+		for y in range(floori(rect.position.y / cell_size), ceili(rect.end.y / cell_size)):
+			for x in range(floori(rect.position.x / cell_size), ceili(rect.end.x / cell_size)):
+				if x >= 0 and y >= 0 and x < size and y < size:
+					unvisited[y * size + x] = 0
 	if ridge_pod.is_finite():
 		unvisited[_index(cell_at(ridge_pod))] = 0
 	for cell: Vector2i in lander_cells:
@@ -648,6 +669,8 @@ func ray_to_wall(origin: Vector2, dir: Vector2, max_dist: float, eye_height := -
 
 
 func line_of_sight(a: Vector2, b: Vector2) -> bool:
+	if not mission_solids.is_empty() and mission_ray(on_floor(a, 1.0), on_floor(a, 1.0).direction_to(on_floor(b, 1.0)), a.distance_to(b)) < a.distance_to(b) - 0.01:
+		return false
 	var d := b - a
 	var length := d.length()
 	if length < 0.001:
@@ -681,3 +704,35 @@ func line_of_sight(a: Vector2, b: Vector2) -> bool:
 		if cell_x < 0 or cell_y < 0 or cell_x >= size or cell_y >= size or grid[cell_y * size + cell_x] != 1:
 			return t * cell_size >= length - 0.01
 	return true
+
+
+func set_mission_solid(id: String, enabled: bool) -> void:
+	for solid: Dictionary in mission_solids:
+		if solid.id == id and solid.enabled != enabled:
+			solid.enabled = enabled
+			mission_revision += 1
+
+
+func mission_ray(origin: Vector3, direction: Vector3, limit: float) -> float:
+	var nearest := limit
+	for solid: Dictionary in mission_solids:
+		if not solid.enabled:
+			continue
+		var rect: Rect2 = solid.rect
+		var low := Vector3(rect.position.x, floor_height(rect.get_center()) - 0.2, rect.position.y)
+		var high := Vector3(rect.end.x, low.y + float(solid.height) + 0.2, rect.end.y)
+		var entry := 0.0
+		var leave := nearest
+		for axis in 3:
+			if absf(direction[axis]) < 0.00001:
+				if origin[axis] < low[axis] or origin[axis] > high[axis]:
+					leave = -1.0
+					break
+			else:
+				var first := (low[axis] - origin[axis]) / direction[axis]
+				var second := (high[axis] - origin[axis]) / direction[axis]
+				entry = maxf(entry, minf(first, second))
+				leave = minf(leave, maxf(first, second))
+		if entry <= leave:
+			nearest = minf(nearest, entry)
+	return nearest

@@ -9,6 +9,7 @@ const Evolution = preload("res://scripts/evolution.gd")
 var main
 var out_dir := "/tmp/towers_presentation"
 var checked := 0
+var preparation_failures := 0
 
 
 func _ready() -> void:
@@ -32,12 +33,17 @@ func run() -> void:
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	Game.persist = false
 	Game.new_game(["Sparky", "Switchback", "Mosslight"])
-	main.goto("guide", {"class": "alkali"})
+	await preparation_lifecycle()
+	if "--preparation-only" in OS.get_cmdline_user_args():
+		print("PREPARATION complete failures=", preparation_failures)
+		get_tree().quit(1 if preparation_failures else 0)
+		return
+	await main.goto("guide", {"class": "alkali"})
 	await frames(3)
 	var form_count := 0
 	for cls in Game.type_order:
 		for id in Game.models_of_class(cls):
-			main.goto("guide", {"class": cls})
+			await main.goto("guide", {"class": cls})
 			await frames(2)
 			main.current._view_forms(String(id))
 			await frames(3)
@@ -52,7 +58,7 @@ func run() -> void:
 			m["level"] = 50
 			Game.save["machines"] = [m]
 			Game.save["bench"] = [m["id"]]
-			main.goto("stage", {"stage": Game.stage_by_id("nw1"), "seed": 4201})
+			await main.goto("stage", {"stage": Game.stage_by_id("nw1"), "seed": 4201})
 			await frames(3)
 			var st = main.current
 			st.paused = true
@@ -101,10 +107,55 @@ func run() -> void:
 				e.damage_by.clear()
 	# A sequence of actual frames for an animated preview, including the level-25 change.
 	Game.new_game(["A", "B", "C"])
-	main.goto("guide", {"class": "alkali"})
+	await main.goto("guide", {"class": "alkali"})
 	await frames(3)
 	main.current._view_forms("Na")
 	await frames(3)
 	await shot("evolution_preview")
 	print("PRESENTATION PASSED: %d forms and %d attack presentations (%d checks); captures: %s" % [form_count, Game.models.size(), checked, out_dir])
 	get_tree().quit()
+
+
+func preparation_check(ok: bool, message: String) -> void:
+	print("PREPARATION_CHECK ", "PASS " if ok else "FAIL ", message)
+	preparation_failures += int(not ok)
+
+
+func preparation_lifecycle() -> void:
+	await main.goto("title")
+	var owner = main.current
+	var prep = load("res://scripts/scavenge/field_preparation.gd").new()
+	owner.add_child(prep)
+	var work := [0]
+	var draws := [0]
+	prep.work_slice.connect(func(): work[0] += 1)
+	prep.view_drawn.connect(func(): draws[0] += 1)
+	owner.process_mode = Node.PROCESS_MODE_DISABLED
+	var before_work: int = work[0]
+	var before_draws: int = draws[0]
+	prep._on_view_drawn()
+	prep._on_idle([])
+	await frames(3)
+	preparation_check(work[0] == before_work and draws[0] == before_draws,
+		"disabled preparation does not wake CPU or render work")
+	owner.process_mode = Node.PROCESS_MODE_INHERIT
+	main.goto("hub")
+	await frames(1)
+	preparation_check(not prep.can_process(), "navigation suspends the old preparation")
+	main.cancel_navigation()
+	await frames(3)
+	prep._on_view_drawn()
+	preparation_check(main.current == owner and work[0] > before_work and draws[0] > before_draws,
+		"cancelling navigation resumes the old preparation")
+	prep.process_mode = Node.PROCESS_MODE_DISABLED
+	var released := [false]
+	_wait_for_preparation_teardown(prep, released)
+	var reference: WeakRef = weakref(prep)
+	prep.queue_free()
+	await frames(2)
+	preparation_check(released[0] and reference.get_ref() == null,
+		"teardown releases suspended work and the preparation node")
+
+
+func _wait_for_preparation_teardown(prep: Node, released: Array) -> void:
+	released[0] = not await prep.next_frame()

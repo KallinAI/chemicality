@@ -2,27 +2,16 @@ extends RefCounted
 ## Enemy poses are derived from distance along the route, so pausing, slowing and replaying
 ## the battle also pauses, slows and replays their gait.
 
-const BossRig = preload("res://scripts/battle/boss_rig.gd")
 const Icons = preload("res://scripts/icons.gd")
-const CHASSIS = preload("res://assets/art/expedition/hostile-chassis-v1.png")
-const TITAN = preload("res://assets/art/expedition/titan-overhead-v1.png")
-const SKITTER = preload("res://assets/art/expedition/skitter-v2.png")
-const BRUTE = preload("res://assets/art/expedition/brute-v2.png")
-const MESH_GRID := Vector2i(6, 10)
-const TEXTURES := {"brute": BRUTE, "skitter": SKITTER, "titan": TITAN}
+const ATLAS = preload("res://assets/art/expedition/td-mineral-hostiles-v1.png")
+const CELL := 96.0
+const BODY_PIXELS := 80.0
+const FRAMES := 16
+const ROWS := {"crawler": 0, "skitter": 1, "brute": 2, "titan": 3, "warden": 4, "behemoth": 5, "colossus": 6}
+const STRIDES := {"crawler": 10.0, "skitter": 15.0, "brute": 15.0, "titan": 18.0, "warden": 20.0, "behemoth": 14.0, "colossus": 19.0}
 const BODY_LENGTHS := {"warden": 20.0, "behemoth": 21.0, "colossus": 22.0}
-# Tight source rectangles keep all seven chassis at comparable scale and preserve their pivots.
-const REGIONS := {
-	"crawler": Rect2(101, 97, 432, 400),
-	"warden": Rect2(695, 56, 488, 490),
-	"colossus": Rect2(16, 667, 596, 517),
-	"behemoth": Rect2(753, 605, 378, 626),
-	"titan": Rect2(98, 25, 1118, 1141),
-}
-
-
-static var mesh_uvs := _mesh_uvs()
-static var mesh_indices := _mesh_indices()
+const ASPECTS := {"crawler": 432.0 / 400.0, "skitter": 291.0 / 360.0, "brute": 274.0 / 360.0,
+	"titan": 1118.0 / 1141.0, "warden": 488.0 / 490.0, "behemoth": 378.0 / 626.0, "colossus": 596.0 / 517.0}
 
 
 static func heading(b, e) -> Vector2:
@@ -35,29 +24,26 @@ static func heading(b, e) -> Vector2:
 
 
 static func draw(c: CanvasItem, b, e, hovered: bool) -> void:
-	var texture: Texture2D = TEXTURES.get(e.kind, CHASSIS)
-	var source: Rect2 = REGIONS.get(e.kind, Rect2(Vector2.ZERO, texture.get_size()))
 	var direction := heading(b, e)
 	var turn := direction.angle() - PI / 2.0
 	var p: Vector2 = e.pos
 	var r: float = e.radius
 	var heavy: bool = e.boss or e.elite
 	var length: float = BODY_LENGTHS.get(e.kind, maxf(14.0, r * 2.0))
-	var footprint := source.size * (length / maxf(source.size.x, source.size.y))
-	var body := Rect2(-footprint / 2.0, footprint)
+	var aspect: float = ASPECTS[e.kind]
+	var footprint := Vector2(minf(1.0, aspect), minf(1.0, 1.0 / aspect)) * length
+	# The atlas already contains each species' proportions; only its transparent gutter expands.
+	var body_size := Vector2.ONE * length * CELL / BODY_PIXELS
+	var body := Rect2(-body_size / 2.0, body_size)
 	var distance: float = e.dist
 	var phase_offset := float(e.uid % 13) * 0.47
 	var tint := Color.WHITE.lerp(Color("#fff4de"), clampf(e.flash * 3.5, 0.0, 0.6))
 
 	var drift := sin(distance * 0.27 + phase_offset) * 0.8 if e.kind == "skitter" else 0.0
 	c.draw_set_transform(p + direction.orthogonal() * drift, turn)
-	if e.kind == "brute":
-		c.draw_texture_rect_region(texture, body, source, tint)
-		_draw_treads(c, body, distance)
-	elif e.kind == "crawler" or e.kind == "skitter":
-		_draw_rig(c, e.kind, texture, source, body, tint, distance, phase_offset)
-	else:
-		BossRig.draw(c, e.kind, texture, source, body, tint, distance, phase_offset)
+	var frame := floori(fposmod(distance / float(STRIDES[e.kind]) + phase_offset / TAU, 1.0) * FRAMES)
+	var source := Rect2(Vector2(frame, int(ROWS[e.kind])) * CELL, Vector2.ONE * CELL)
+	c.draw_texture_rect_region(ATLAS, body, source, tint)
 
 	c.draw_set_transform(Vector2.ZERO)
 	if e.shield > 0.0 and e.max_shield > 0.0:
@@ -65,68 +51,8 @@ static func draw(c: CanvasItem, b, e, hovered: bool) -> void:
 		var charge := clampf(e.shield / e.max_shield, 0.0, 1.0)
 		c.draw_arc(p, radius, -PI / 2.0, TAU - PI / 2.0, 40, Color("#193b50"), 1.6, true)
 		c.draw_arc(p, radius, -PI / 2.0, TAU * charge - PI / 2.0, maxi(2, ceili(40 * charge)), Color("#83d9ff"), 1.25, true)
-	# Use a stable screen-space anchor so the readout stays clear of feet and armor as they turn.
+	# Use a stable screen-space anchor so the readout stays clear of feet and mineral shells as they turn.
 	_draw_readouts(c, e, p - Vector2(0, footprint.length() / 2.0 + 3.0), length, heavy, hovered)
-
-
-static func _mesh_uvs() -> PackedVector2Array:
-	var uvs := PackedVector2Array()
-	for y in MESH_GRID.y + 1:
-		for x in MESH_GRID.x + 1:
-			uvs.append(Vector2(x, y) / Vector2(MESH_GRID))
-	return uvs
-
-
-static func _mesh_indices() -> PackedInt32Array:
-	var indices := PackedInt32Array()
-	var row := MESH_GRID.x + 1
-	for y in MESH_GRID.y:
-		for x in MESH_GRID.x:
-			var i := y * row + x
-			indices.append_array(PackedInt32Array([i, i + 1, i + row, i + 1, i + row + 1, i + row]))
-	return indices
-
-
-static func _draw_rig(c: CanvasItem, kind: String, texture: Texture2D, source: Rect2, body: Rect2,
-		tint: Color, distance: float, phase_offset: float) -> void:
-	var vertices := PackedVector2Array()
-	var uvs := PackedVector2Array()
-	var texture_size := texture.get_size()
-	var step_length := 10.0 if kind == "crawler" else 15.0
-	var angle := distance * TAU / step_length + phase_offset
-	var stride := sin(angle)
-	var lift := cos(angle)
-	for uv in mesh_uvs:
-		vertices.append(body.position + _rig_position(kind, uv, stride, lift) * body.size)
-		uvs.append((source.position + uv * source.size) / texture_size)
-	RenderingServer.canvas_item_add_triangle_array(c.get_canvas_item(), mesh_indices, vertices,
-		PackedColorArray([tint]), uvs, PackedInt32Array(), PackedFloat32Array(), texture.get_rid())
-
-
-static func _rig_position(kind: String, uv: Vector2, stride: float, lift: float) -> Vector2:
-	var side := signf(uv.x - 0.5)
-	var hinge := smoothstep(0.15, 0.45, absf(uv.x - 0.5))
-	match kind:
-		"crawler":
-			# The middle foot on one side swings with the opposite front and rear feet.
-			var tripod := clampf(absf(uv.y - 0.55) * 7.4 - 1.0, -1.0, 1.0) * side
-			return uv + Vector2(-side * maxf(lift * tripod, 0.0) * 0.10,
-				stride * tripod * 0.10) * hinge
-		"skitter":
-			var foot := hinge * smoothstep(0.30, 0.8, uv.y)
-			return uv + Vector2(-side * (0.025 + maxf(lift * side, 0.0) * 0.13),
-				stride * side * 0.22) * foot
-	return uv
-
-
-static func _draw_treads(c: CanvasItem, body: Rect2, distance: float) -> void:
-	var tread := Color("#252832")
-	tread.a = 0.65
-	for side in [-1.0, 1.0]:
-		var x: float = body.size.x * 0.37 * side
-		for i in 6:
-			var y := body.size.y * (fposmod(i + distance * -0.43, 6.0) / 6.0 - 0.5) * 0.69
-			c.draw_line(Vector2(x - body.size.x * 0.072, y), Vector2(x + body.size.x * 0.072, y), tread, 0.75, true)
 
 
 static func _draw_readouts(c: CanvasItem, e, anchor: Vector2, length: float, heavy: bool, hovered: bool) -> void:

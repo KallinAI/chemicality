@@ -12,6 +12,7 @@ export function createRunLogClient({build, storage = null, enabled = true,
   let current = null;
   let pending = null;
   let timer = null;
+  let storageTimer = null;
   let retryDelay = 15000;
   let flushAgain = false;
   let disposed = false;
@@ -26,17 +27,31 @@ export function createRunLogClient({build, storage = null, enabled = true,
   } catch { queue = []; }
   if (!enabled) queue = [];
 
-  function persist() {
+  function trimQueue() {
     // Bound queued offline data separately from the game's save files.
     while (queue.length > 8 || queue.reduce((n, entry) => n + entry.bytes, 0) > MAX_QUEUE_BYTES) {
       const index = queue.findIndex(entry => entry !== current);
       if (index < 0) break;
       queue.splice(index, 1);
     }
+  }
+
+  function persist() {
+    if (storageTimer !== null) { clearTimer(storageTimer); storageTimer = null; }
+    trimQueue();
     try {
       if (queue.length) storage?.setItem(QUEUE_KEY, JSON.stringify(queue));
       else storage?.removeItem(QUEUE_KEY);
     } catch { /* Private browsing or a full quota still permits uploads from RAM. */ }
+  }
+
+  function schedulePersistence() {
+    trimQueue();
+    // Keep growing-queue serialization and synchronous storage off gameplay callbacks.
+    if (storageTimer === null) storageTimer = setTimer(() => {
+      storageTimer = null;
+      persist();
+    }, 1000);
   }
 
   function schedule(delay = 15000) {
@@ -69,7 +84,7 @@ export function createRunLogClient({build, storage = null, enabled = true,
       }
       current.revision++;
       current.dirty = true;
-      persist();
+      schedulePersistence();
       schedule(["start", "wave_end", "end"].includes(event.ev) || current.truncated ? 0 : 15000);
     } catch { /* A logging or storage error cannot escape into Godot. */ }
   }
@@ -114,6 +129,7 @@ export function createRunLogClient({build, storage = null, enabled = true,
 
   function flush({keepalive = false} = {}) {
     if (!enabled || disposed) return Promise.resolve();
+    persist();
     if (pending) { flushAgain = true; return pending; }
     if (timer !== null) { clearTimer(timer); timer = null; }
     pending = upload(keepalive).finally(() => {
@@ -142,6 +158,11 @@ export function createRunLogClient({build, storage = null, enabled = true,
   return {
     record, flush, setEnabled,
     get enabled() { return enabled; },
-    dispose() { disposed = true; if (timer !== null) clearTimer(timer); },
+    dispose() {
+      if (disposed) return;
+      persist();
+      disposed = true;
+      if (timer !== null) clearTimer(timer);
+    },
   };
 }

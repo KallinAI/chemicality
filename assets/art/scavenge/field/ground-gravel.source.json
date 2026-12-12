@@ -1,0 +1,34 @@
+{
+  "asset": "Gravelly Sand",
+  "author": "Dario Barresi",
+  "source": "https://polyhaven.com/a/gravelly_sand",
+  "metadata": "https://api.polyhaven.com/files/gravelly_sand",
+  "license": "CC0-1.0",
+  "license_url": "https://polyhaven.com/license",
+  "tile_width_meters": 2.5,
+  "resolution": "1k",
+  "modifications": "None. Original downloads preserved byte-for-byte; Godot handles runtime texture compression.",
+  "files": [
+    {
+      "path": "ground-gravel-diffuse.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/gravelly_sand/gravelly_sand_diff_1k.jpg",
+      "md5": "16b7593a26ce1bd43f1d95e61dc25f05",
+      "bytes": 1062525,
+      "interpretation": "sRGB albedo"
+    },
+    {
+      "path": "ground-gravel-normal.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/gravelly_sand/gravelly_sand_nor_gl_1k.jpg",
+      "md5": "92053a3e135c938def2dc974c76e3763",
+      "bytes": 1387739,
+      "interpretation": "linear OpenGL normal"
+    },
+    {
+      "path": "ground-gravel-roughness.jpg",
+      "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/gravelly_sand/gravelly_sand_rough_1k.jpg",
+      "md5": "1152ab34b85ec42a5d4d6c8ed2c1100b",
+      "bytes": 419895,
+      "interpretation": "linear roughness"
+    }
+  ]
+}

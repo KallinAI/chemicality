@@ -13,18 +13,27 @@ var indicators: Array[StandardMaterial3D] = []
 var displayed_site := -2
 var displayed_step := -1
 var displayed_live := false
+var equipment: Array[Node3D] = []
+var operation_views := {}
+var authored_view: Node3D
 
 func _init(sim) -> void:
 	var route = sim.fieldwork
+	if not route.authored.is_empty():
+		authored_view = preload("res://scripts/scavenge/listening_yard_view.gd").new(sim)
+		add_child(authored_view)
+		return
 	for i in route.steps.size():
 		var action: String = route.steps[i]["action"]
 		var base := Node3D.new()
 		add_child(base)
+		equipment.append(base)
+		base.visible = not route.steps[i].get("reuse_site", false)
 		var site: Vector2 = route.sites[i]
 		base.position = sim.level.on_floor(site)
 		var unit: Node3D
-		if action not in ["intercept", "sequence", "boost"]:
-			unit = Terrain.instrument(Terrain.CACHE if action in ["salvage","decode","recover"] else Terrain.RELAY)
+		if action not in ["intercept", "sequence", "boost", "escort"]:
+			unit = Terrain.instrument(Terrain.CACHE if action in ["salvage","decode","recover","assault"] else Terrain.RELAY)
 		else:
 			unit = Node3D.new()
 		base.add_child(unit)
@@ -36,6 +45,8 @@ func _init(sim) -> void:
 		var sockets := Node3D.new()
 		base.add_child(sockets)
 		strips.append(sockets)
+		if route.operations.has(i):
+			_build_operation(sim, i, base)
 		match action:
 			"intercept":
 				sockets.add_child(_courier())
@@ -111,8 +122,78 @@ func _init(sim) -> void:
 		base.add_child(lamp)
 		lamps.append(lamp)
 		indicators.append(material)
-		if action not in ["intercept", "boost"]:
-			add_child(Terrain.ground_light(site, 3.0 if sim.rule_is("irradiated") else 1.65, Color(BLUE,0.5), true, sim.level))
+		if action not in ["intercept", "boost", "escort"]:
+			var radius := 6.0 if action in ["assault", "defend"] else (3.0 if sim.rule_is("irradiated") else 1.65)
+			var boundary := Terrain.ground_light(route.sites[i], radius, Color(BLUE,0.5), true, sim.level)
+			boundary.position -= base.position
+			base.add_child(boundary)
+
+
+func _label(parent: Node3D, words: String, at: Vector3) -> Label3D:
+	var label := Label3D.new()
+	label.text = words
+	label.position = at
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.pixel_size = 0.005
+	label.font_size = 32
+	label.outline_size = 7
+	parent.add_child(label)
+	return label
+
+
+func _build_operation(sim, index: int, base: Node3D) -> void:
+	var operation = sim.fieldwork.operations[index]
+	if operation.action == "escort":
+		var sled := _courier()
+		sled.position.y = 0.8
+		base.add_child(sled)
+		for point in range(0, operation.path.size(), 3):
+			add_child(Terrain.ground_light(operation.path[point], 0.24, Color(BLUE, 0.6), true, sim.level))
+		var dock: Vector2 = operation.path[-1]
+		add_child(Terrain.ground_light(dock, 2.0, Color(GREEN, 0.65), true, sim.level))
+		_label(self, "SURVEY DOCK", sim.level.on_floor(dock, 2.4))
+	var core := _part(base, globe_mesh(), BLUE, Vector3(0, 1.35, 0), true)
+	var label := _label(base, "", Vector3(0, 2.3, 0))
+	var relay_labels: Array[Label3D] = []
+	var relay_lights: Array[MeshInstance3D] = []
+	for i in operation.switches.size():
+		var relay := Node3D.new()
+		base.add_child(relay)
+		relay.position = sim.level.on_floor(operation.switches[i]) - base.position
+		_box(relay, Vector3(0.2, 1.3, 0.2), STEEL, Vector3(0, 0.65, 0))
+		var light := _part(relay, globe_mesh(), BLUE if i == 0 else AMBER, Vector3(0, 1.25, 0), true)
+		relay_lights.append(light)
+		relay_labels.append(_label(relay, "", Vector3(0, 2.0, 0)))
+		var boundary := Terrain.ground_light(operation.switches[i], 3.5, Color(BLUE if i == 0 else AMBER, 0.45), true, sim.level)
+		boundary.position -= base.position
+		base.add_child(boundary)
+	operation_views[index] = {"core":core, "label":label, "relay_labels":relay_labels, "relay_lights":relay_lights}
+
+
+func _sync_operation(sim, index: int) -> void:
+	var operation = sim.fieldwork.operations[index]
+	var view: Dictionary = operation_views[index]
+	if operation.action == "escort":
+		equipment[index].position = sim.level.on_floor(operation.at)
+	var color := Color("#ff6957") if operation.disabled else (AMBER if operation.brake_locked else GREEN.lerp(BLUE, operation.integrity / 100.0))
+	view.core.material_override.albedo_color = color
+	view.core.material_override.emission = color
+	view.core.scale = Vector3.ONE * (1.0 + 0.12 * sin(sim.time * (8.0 if operation.disabled else 3.0)))
+	var text := "%s · %d%%" % ["SLED" if operation.action == "escort" else "CORE", roundi(operation.integrity)]
+	if operation.disabled:
+		text += "\nFACE CORE · CEASE FIRE TO REPAIR"
+	elif operation.brake_locked:
+		text += "\nSHOOT GOLD LATCH"
+	elif operation.integrity < 100.0:
+		text += "\nFACE CLOSE · CEASE FIRE TO REPAIR"
+	if view.label.text != text:
+		view.label.text = text
+	for i in view.relay_labels.size():
+		var words := "SHIELD · slow / protected" if i == 0 else "DRIVE · fast / exposed"
+		words += "\nROUTED" if operation.power_mode == i else "\nSHOOT LIGHT WITHIN RING"
+		if view.relay_labels[i].text != words:
+			view.relay_labels[i].text = words
+		view.relay_lights[i].scale = Vector3.ONE * (1.3 if operation.power_mode == i else 0.8)
 
 func _part(parent: Node3D, mesh: Mesh, color: Color, at: Vector3, lit := false) -> MeshInstance3D:
 	var part := MeshInstance3D.new()
@@ -193,6 +274,9 @@ func globe_mesh() -> SphereMesh:
 
 
 func sync(sim) -> void:
+	if authored_view != null:
+		authored_view.sync(sim)
+		return
 	var route = sim.fieldwork
 	var live: bool = sim.working_route()
 	var cursor := floori(route.work / route.STRIP_SECONDS)
@@ -210,7 +294,9 @@ func sync(sim) -> void:
 			var done: bool = i < route.index
 			var selected: bool = live and i == route.index
 			var action: String = route.steps[i].action
-			payloads[i].visible = (action == "salvage" and not done) or (action == "install" and done)
+			var replaced: bool = i + 1 < route.steps.size() and route.steps[i + 1].get("reuse_site", false) and route.index > i
+			equipment[i].visible = not replaced and (not route.steps[i].get("reuse_site", false) or route.index >= i)
+			payloads[i].visible = (action in ["salvage", "assault"] and not done) or (action in ["install", "defend"] and done)
 			indicators[i].albedo_color = GREEN if done else (AMBER if selected else BLUE.darkened(0.65))
 			if not selected:
 				lamps[i].scale = Vector3.ONE * 0.8
@@ -229,6 +315,10 @@ func sync(sim) -> void:
 	if not live:
 		return
 	var i: int = route.index
+	if operation_views.has(i):
+		_sync_operation(sim, i)
+	if route.steps[i].action in ["assault", "defend"]:
+		indicators[i].albedo_color = Color("#ff6957") if route.jammed else AMBER.lerp(GREEN, route.work / route.duration())
 	lamps[i].scale = Vector3.ONE * (1.3 + 0.3*sin(sim.time*4.5))
 	if dishes[i] != null:
 		dishes[i].rotation.y = sim.time * (0.7 if route.work == 0 else 0.16)

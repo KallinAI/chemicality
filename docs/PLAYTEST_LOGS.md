@@ -22,6 +22,9 @@ upload runs. Only normal browser gameplay uses the uploader.
 - Failed uploads retry with backoff. A bounded browser queue survives reloads:
   at most 8 runs / 1 MiB of raw log data. Acknowledged complete runs leave the
   queue. If browser storage is unavailable, retries work only in the current tab.
+  Queue writes are batched for up to one second instead of serializing the entire
+  queue on every gameplay action. Upload checkpoints and tab lifecycle flushes
+  persist pending events immediately; a crash can lose the latest unflushed second.
 - A run is limited to 512 KiB. Oversized runs are marked truncated, never presented
   as complete replays. Duplicate or older checkpoints cannot replace a finished
   run. Different tabs and repeated local `R-0001` IDs have different upload UUIDs.

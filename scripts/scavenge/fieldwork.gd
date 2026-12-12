@@ -26,6 +26,14 @@ var locked := false
 var code_step := 0
 var last_panel := -1
 var code_prompt := ""
+var waves_sent := 0
+var wave_delay := 0.0
+var hostiles_left := 0
+var inside_zone := false
+const EscapeOperation = preload("res://scripts/scavenge/escape_operation.gd")
+var operations := {}
+const ListeningOperation = preload("res://scripts/scavenge/listening_operation.gd")
+var authored := {}
 
 func _init(level, orders: Array, weapon_pads := PackedVector2Array()) -> void:
 	steps = orders
@@ -44,20 +52,26 @@ func _init(level, orders: Array, weapon_pads := PackedVector2Array()) -> void:
 				break
 	var candidates := unused.duplicate()
 	for order in steps:
+		if order.action == "listening":
+			sites.append(ListeningOperation.FEED)
+			readers.append(PackedVector2Array())
+			link_windows.append(0.0)
+			authored[sites.size() - 1] = ListeningOperation.new()
+			continue
 		if unused.is_empty():
 			unused = candidates.duplicate()
 		var distances: PackedInt32Array = level.distances(previous)
-		var chosen := _choose_site(level, unused, distances, 55.0, level.exit)
+		var chosen := previous if order.get("reuse_site", false) else _choose_site(level, unused, distances, 32.0, level.exit)
 		var center: Vector2 = level.center_of(chosen)
 		sites.append(center)
 		unused.erase(chosen)
 		var distance := float(distances[chosen.y * level.size + chosen.x]) * float(level.cell_size)
 		link_windows.append(distance / 4.6 * 1.7 + 18.0)
 		var points := PackedVector2Array()
-		if order.action == "intercept":
+		if order.action in ["intercept", "escort"]:
 			var path := PackedVector2Array([center])
 			var cell := chosen
-			for segment in 8:
+			for segment in (14 if order.action == "escort" else 8):
 				var next: Vector2 = level.downhill(cell, distances)
 				if next == path[-1] or not level.footprint_open(next, 0.35) or level.cell_at(next) in [level.start, level.exit]:
 					break
@@ -79,7 +93,7 @@ func _init(level, orders: Array, weapon_pads := PackedVector2Array()) -> void:
 			if points.is_empty():
 				points.append(center)
 		elif order.action == "recover":
-			var other := _choose_site(level, unused, level.distances(chosen), 32.0, level.start)
+			var other := _choose_site(level, unused, level.distances(chosen), 20.0, level.start)
 			points.append(center)
 			points.append(level.center_of(other))
 			unused.erase(other)
@@ -89,6 +103,12 @@ func _init(level, orders: Array, weapon_pads := PackedVector2Array()) -> void:
 				points.append(reader if level.footprint_open(reader, 0.35) else center)
 		readers.append(points)
 		previous = chosen
+	var excluded: Array[Vector2] = sites.duplicate()
+	for pad: Vector2 in weapon_pads:
+		excluded.append(pad)
+	for i in steps.size():
+		if steps[i].action in EscapeOperation.ACTIONS:
+			operations[i] = EscapeOperation.new(level, steps[i], sites[i], patrols.get(i, PackedVector2Array()), excluded)
 	_start_step()
 
 
@@ -100,6 +120,10 @@ func _away_from_pads(at: Vector2, pads: PackedVector2Array) -> bool:
 
 
 func _start_step() -> void:
+	waves_sent = 0
+	wave_delay = 0.0
+	hostiles_left = 0
+	inside_zone = false
 	if patrols.has(index):
 		courier_at = patrols[index][0]
 		patrol_step = 1
@@ -131,14 +155,24 @@ func _choose_site(level, candidates: Array, distances: PackedInt32Array, target_
 func active() -> bool:
 	return index < steps.size()
 
+func operation():
+	return operations.get(index)
+
+func authored_operation():
+	return authored.get(index)
+
 func searching() -> bool:
 	return active() and steps[index].action == "recover"
 
 func station() -> Vector2:
 	if not active():
 		return Vector2.INF
+	if authored.has(index):
+		return authored[index].station()
 	if needs_restart:
 		return sites[index-1]
+	if operations.has(index):
+		return operations[index].at
 	if steps[index]["action"] == "decode":
 		return readers[index][mini(2, floori(work / STRIP_SECONDS))]
 	if searching():
@@ -157,6 +191,10 @@ func panel_position(level, step_index: int, panel: int) -> Vector3:
 
 ## The target used by the rendered instrument and the player's sight ray.
 func aim_point(level) -> Vector3:
+	if authored.has(index):
+		return authored[index].target(level)
+	if operations.has(index):
+		return operations[index].target(level)
 	match steps[index].action:
 		"track":
 			var side := Vector2(cos(sweep) * 1.45, sin(sweep) * 1.2)
@@ -185,6 +223,10 @@ func shoot_equipment(sim, origin: Vector3, ray: Vector3) -> Vector3:
 	if not active() or needs_restart or link_left > 0.0:
 		return Vector3.INF
 	var action: String = steps[index].action
+	if authored.has(index):
+		return authored[index].shoot_equipment(self, sim, origin, ray)
+	if operations.has(index):
+		return operations[index].shoot_equipment(self, sim, origin, ray)
 	if action == "sequence":
 		var nearest := INF
 		var hit := -1
@@ -225,6 +267,8 @@ func shoot_equipment(sim, origin: Vector3, ray: Vector3) -> Vector3:
 
 
 func duration() -> float:
+	if steps[index].has("seconds"):
+		return float(steps[index].seconds)
 	match steps[index]["action"]:
 		"track": return 2.4
 		"transmit": return 6.0
@@ -234,10 +278,23 @@ func duration() -> float:
 	return 0.8
 
 func instruction() -> String:
+	if authored.has(index):
+		return authored[index].instruction()
 	if needs_restart:
 		return "Link lost · return to " + String(steps[index-1]["site"])
 	var name := String(steps[index]["site"])
+	if operations.has(index):
+		return operations[index].instruction(entered)
 	match steps[index]["action"]:
+		"assault", "defend":
+			if not entered:
+				return ("Secure " if steps[index].action == "assault" else "Activate and defend ") + name
+			if not inside_zone:
+				return "Return to " + name + " · inside the marked perimeter"
+			var status := "Clear %d hostiles" % hostiles_left if hostiles_left > 0 else "Hold position"
+			if jammed and hostiles_left == 0:
+				status = "Clear nearby hostiles"
+			return "%s · %s · wave %d/%d" % [name, status, waves_sent, steps[index].waves.size()]
 		"intercept": return ("Collect dropped " + name) if dropped else ("Shoot the courier’s gold latch · " + name)
 		"track": return "Track the moving light with your crosshair"
 		"boost": return "Dash through %s · Space" % name
@@ -252,6 +309,9 @@ func instruction() -> String:
 
 func advance(sim, dt: float) -> void:
 	if not active():
+		return
+	if authored.has(index):
+		authored[index].advance(self, sim, dt)
 		return
 	# Equipment is worked from where it stands. For a decode, station() only marks the strip
 	# being read, so the waypoint can point at it.
@@ -273,6 +333,12 @@ func advance(sim, dt: float) -> void:
 				sim.events.append({"type":"link_lost"})
 			return
 	var action := String(steps[index]["action"])
+	if operations.has(index):
+		operations[index].advance(self, sim, dt)
+		return
+	if action in ["assault", "defend"]:
+		_encounter(sim, dt, site, distance)
+		return
 	if action in ["isolate", "sequence"]:
 		return
 	if action == "intercept":
@@ -335,16 +401,47 @@ func advance(sim, dt: float) -> void:
 		return
 	complete(sim)
 
+func _encounter(sim, dt: float, site: Vector2, distance: float) -> void:
+	var order: Dictionary = steps[index]
+	inside_zone = distance <= 6.0 and sim.level.line_of_sight(sim.pos, site)
+	if not entered:
+		if not inside_zone:
+			return
+		entered = true
+		sim.events.append({"type":"station_start", "action":order.action})
+		for enemy: Dictionary in sim.enemies:
+			if not enemy.guardian and enemy.pos.distance_to(site) < 12.0:
+				enemy.awake = true
+	hostiles_left = 0
+	for enemy: Dictionary in sim.enemies:
+		if enemy.get("field_station", -1) == index:
+			hostiles_left += 1
+	if hostiles_left == 0 and waves_sent < order.waves.size():
+		wave_delay = maxf(0.0, wave_delay - dt)
+		if inside_zone and wave_delay <= 0.0:
+			var spawned: int = sim.send_field_wave(order.waves[waves_sent], site, index, waves_sent)
+			wave_delay = 2.0
+			if spawned > 0:
+				waves_sent += 1
+				hostiles_left = spawned
+				sim.events.append({"type":"field_wave", "wave":waves_sent, "count":order.waves.size(), "site":order.site})
+	jammed = sim._hostiles_at(site)
+	if order.action == "defend" and inside_zone and not jammed:
+		work = minf(duration(), work + dt)
+	if hostiles_left == 0 and waves_sent == order.waves.size() and inside_zone and not jammed:
+		if order.action == "assault" or work >= duration():
+			complete(sim)
+
 
 func complete(sim) -> void:
 	var action := String(steps[index]["action"])
-	if action in ["salvage", "recover", "intercept"]:
+	if action in ["salvage", "recover", "intercept", "assault", "escort"]:
 		cargo = steps[index]["site"]
 	elif action == "install":
 		cargo = ""
-	sim.events.append({"type":"station_done", "site":sites[index], "signal":steps[index]["signal"]})
+	sim.events.append({"type":"station_done", "site":station(), "signal":steps[index]["signal"]})
 	# Working field equipment includes emergency medical supplies for the next leg.
-	sim.hp = minf(sim.max_hp, sim.hp + 20.0)
+	sim.hp = minf(sim.max_hp, sim.hp + float(sim.cfg["station_heal"]))
 	index += 1
 	_start_step()
 	fuse_hits = 0

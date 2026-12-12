@@ -27,6 +27,7 @@ var gun_name: Label
 var details: Label
 var plate: Control
 var chosen: Dictionary
+var mission_brief: Control
 
 
 func _ready() -> void:
@@ -38,6 +39,8 @@ func _ready() -> void:
 	var province := UI.label(String(reg.get("name", "The wilds")).to_upper(), 9, Game.type_color(reg.get("type", "")).lightened(0.35))
 	province.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(UI.place(province, 306, 39, 190, 17))
+	if not mission.is_empty():
+		add_child(UI.place(UI.button("Brief", _show_mission_brief, 9), 504, 37, 59, 18))
 	var choices := Game.scavenge_regions()
 	if choices.size() > 1 and not rescue_mission and mission.is_empty():
 		var at := choices.find(region)
@@ -92,6 +95,43 @@ func _ready() -> void:
 	wheel.settled.connect(func():
 		_set_state(true)
 		sound.emit("armory_latch", 0.78))
+
+
+func _show_mission_brief() -> void:
+	if mission_brief != null:
+		return
+	mission_brief = Control.new()
+	mission_brief.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(UI.place(mission_brief, 0, 0, 640, 360))
+	mission_brief.add_child(UI.place(UI.rect(Color("#050b11ee")), 0, 0, 640, 360))
+	mission_brief.add_child(UI.place(UI.panel(), 66, 48, 508, 264))
+	mission_brief.add_child(UI.place(UI.label("MISSION BRIEF · ESCAPE ROUTE", 8, UI.ACCENT), 88, 62, 464, 16))
+	mission_brief.add_child(UI.place(UI.label(mission["name"], 16, UI.TEXT), 88, 83, 464, 24))
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	mission_brief.add_child(UI.place(scroll, 88, 116, 464, 142))
+	var copy := VBoxContainer.new()
+	copy.add_theme_constant_override("separation", 10)
+	scroll.add_child(copy)
+	copy.add_child(UI.wrap_label(mission["brief"], 444, 11, UI.TEXT))
+	copy.add_child(UI.label("FIELD OBJECTIVES", 8, UI.ACCENT))
+	copy.add_child(UI.wrap_label(mission["order"], 444, 10, UI.TEXT))
+	if not rule.is_empty():
+		copy.add_child(UI.wrap_label("%s · %s" % [rule["name"], rule["tip"]], 444, 9, UI.WARN))
+	mission_brief.add_child(UI.place(UI.label("Recover the ship. Reach orbit. Get home.", 8, UI.DIM), 88, 278, 300, 20))
+	mission_brief.add_child(UI.place(UI.button("Back to armory", _close_mission_brief, 9), 434, 275, 118, 23))
+
+
+func _close_mission_brief() -> void:
+	if mission_brief != null:
+		mission_brief.queue_free()
+		mission_brief = null
+
+
+func _input(event: InputEvent) -> void:
+	if mission_brief != null and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		_close_mission_brief()
+		get_viewport().set_input_as_handled()
 
 
 func finish_preparation() -> void:

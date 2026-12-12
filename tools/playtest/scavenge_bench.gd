@@ -101,7 +101,7 @@ func measure(id: String, rid: String, chapter: int, seed_value: int) -> bool:
 	marks.clear()
 	var launch := Time.get_ticks_usec()
 	var first_frame := Engine.get_process_frames()
-	main.goto("scavenge", {"region": rid, "seed": seed_value, "field_mission": id})
+	await main.goto("scavenge", {"region": rid, "seed": seed_value, "field_mission": id})
 	var field = main.current
 	if field.preparation != null:
 		field.preparation.progress.connect(note)

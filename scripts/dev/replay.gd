@@ -93,7 +93,7 @@ static func run_headless(data: Dictionary) -> Dictionary:
 
 
 func _watch(data: Dictionary) -> void:
-	main.goto("stage", {"stage": data["stage"], "replay": {"seed": data["seed"], "tier": data.get("tier", -1), "bench": data["bench"], "actions": data["actions"], "run": data["run"]}})
+	await main.goto("stage", {"stage": data["stage"], "replay": {"seed": data["seed"], "tier": data.get("tier", -1), "bench": data["bench"], "actions": data["actions"], "run": data["run"]}})
 	await get_tree().process_frame
 	var screen = main.current
 	if shots_dir != "":

@@ -1,17 +1,17 @@
 extends RefCounted
-## Exposed banks consist of dipping beds cut by joints. The face and its cap
-## share their broken skyline; adjacent faces meet at the same rock column.
+## Cleaved mineral beds share a continuous strike around every bank.
+## Fractured shoulders remain inside the same solid cells as the route mask.
 const Level = preload("res://scripts/scavenge/level.gd")
 
 # Thickness in metres, dip along X and Z, depth of the softer bed beneath a lip.
 const BEDS := [
-	Vector4(1.27, 0.04, -0.06, 0.34), # Sandstone
-	Vector4(1.82, -0.08, 0.03, 0.17), # Limestone
-	Vector4(1.12, 0.29, -0.21, 0.26), # Schist
-	Vector4(1.73, -0.07, -0.04, 0.12), # Basalt
+	Vector4(0.92, 0.74, -0.49, 0.20),
+	Vector4(1.34, -0.48, 0.67, 0.22),
+	Vector4(0.86, 0.86, -0.62, 0.27),
+	Vector4(1.19, -0.63, -0.40, 0.21),
 ]
-const BED_ROWS := [0.0, 0.16, 0.68, 0.91]
-const RECESS := [0.54, 1.0, 0.08, -0.56]
+const BED_ROWS := [0.0, 0.12, 0.82, 0.95]
+const RECESS := [0.66, 1.0, 0.03, -0.44]
 const COLUMNS := 7
 # Baked shade where a course ends at the foot or under the shoulder, and on the chipped bevel.
 const FOOT_SHADE := Color(0.93, 0.93, 0.93)
@@ -110,12 +110,12 @@ func survey_row(y: int) -> void:
 		if not level.is_open(cell):
 			solid[index] = 1
 			if y >= 0:
-				var rim := level.rim_height(cell)
+				var rim := _eroded_rim(cell)
 				rims[index] = rim
 				reliefs[index] = rim - level.floor_height(level.center_of(cell))
 		elif solid[index - 1] + solid[index - row_length] + solid[index - row_length - 1] > 0:
 			# An open cell's corner still carries the rim of the rock beside it.
-			rims[index] = level.rim_height(cell)
+			rims[index] = _eroded_rim(cell)
 		index += 1
 	if y < 0 or y > size:
 		return
@@ -156,7 +156,16 @@ func _solid_side(vertex: Vector2i, owner: Vector2i) -> Vector2:
 
 
 static func _rim_inset(at: Vector2, phase: float) -> float:
-	return 0.60 + 0.14 * sin(at.dot(Vector2(0.37, 0.23)) + phase)
+	# Broad gullies cross cell boundaries; corners sample the same weathering field.
+	var gully := pow(0.5 + 0.5 * sin(at.dot(Vector2(0.47, 0.32)) + phase), 2.0)
+	return 0.20 + gully * 0.77 + 0.09 * sin(at.dot(Vector2(1.31, -0.83)))
+
+
+func _eroded_rim(cell: Vector2i) -> float:
+	var at := Vector2(cell) * level.cell_size
+	var joint := absf(sin(at.dot(Vector2(0.48, -0.31)) + level.cliff_phase))
+	var wear := 0.30 + 0.70 * sin(at.dot(Vector2(0.17, 0.23)) + level.cliff_phase)
+	return level.rim_height(cell) + joint * joint * wear
 
 
 func crest(vertex: Vector2i, owner: Vector2i) -> Vector3:
@@ -179,10 +188,10 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 	rng.seed = hash(Vector3i(start.x + end.x, start.y + end.y, roundi(phase * 1000)))
 	var split := rng.randf_range(0.26, 0.72)
 	var width := rng.randf_range(0.048, 0.115)
-	var gap := 0.04 + 0.37 * pow(rng.randf(), 1.4)
+	var gap := 0.15 + 0.72 * pow(rng.randf(), 1.4)
 	var lean := rng.randf_range(-0.35, 0.35)
 	var slip := rng.randf_range(-0.21, 0.21)
-	var debris := rng.randf() < 0.34
+	var debris := rng.randf() < 0.58
 	var columns := _columns
 	columns[1] = split * 0.46
 	columns[2] = split - width
@@ -217,11 +226,11 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 			bank = normal_b
 		var envelope := 4.0 * u * (1.0 - u)
 		var cleft := gap if j == 3 else 0.0
-		var tilt := bank * (_rim_inset(p, phase) + envelope * (cleft * 0.52 - 0.10))
+		var tilt := bank * (_rim_inset(p, phase) + envelope * (cleft * 0.52 + 0.12))
 		var flank := 0.0 if u <= split else slip
 		var rim := p + tilt + direction * (envelope * lean * 0.36)
-		var y := lerpf(crest_a, crest_b, u) + envelope * (flank * 0.64 - cleft * 0.51)
-		var foot := p + bank * (0.14 + (0.47 if debris else 0.15) * envelope + cleft * 0.4)
+		var y := lerpf(crest_a, crest_b, u) + envelope * (flank * 0.64 - cleft * 1.15)
+		var foot := p + bank * (0.035 + 0.08 * envelope + cleft * 0.11)
 		var base := level.on_floor(foot, -0.08)
 		toe[j] = base
 		if j == 0 or j == COLUMNS - 1:
@@ -233,7 +242,7 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 		normals[j] = bank
 		var weights := (bank * bank) * (bank * bank)
 		projection[j] = 1.0 + weights.x / maxf(0.001, weights.x+weights.y)
-		var dip := p.x*bedding.y + p.y*bedding.z + 0.29*sin(p.dot(Vector2(0.18,-0.14)) + phase)
+		var dip := p.x*bedding.y + p.y*bedding.z + 0.72*sin(p.dot(Vector2(0.18,-0.14)) + phase)
 		dip += 0.12 * sin(p.dot(Vector2(0.52,0.37)) + phase) + envelope * flank * 0.84
 		datum[j] = dip
 		fold[j] = p.dot(Vector2(0.48, 0.34)) + phase
@@ -314,12 +323,20 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 					var joint := 0.0
 					if j == 3:
 						joint = gap * (0.64 + 0.36 * sin(y*1.61 + crease))
-					var face_plane := planes[j] + 0.10 * cos(crease + y*0.36)
+					# A fractured course has a planar setback, rather than a soft
+					# continuous wave that rounds the rock into stacked cushions.
+					var face_plane := planes[j] + 0.11 * sin(beat + crease)
 					var exposed := smoothstep(0.0, 0.38, y-low) * smoothstep(0.0, 0.18, high-y)
 					var p := foot.lerp(ridge, t)
-					var displacement := bank * (recess + joint + face_plane)
+					var scour := 0.17 * pow(0.5 + 0.5 * sin(crease * 1.7 + y * 0.37), 2.0)
+					var displacement := bank * (recess + joint + face_plane + scour)
 					displacement += direction * (envelope * (0.12*sin(y*1.12 + crease) + lean*(t-0.5)))
 					p += Vector3(displacement.x, 0.0, displacement.y) * exposed
+					# Do not let a resistant lip protrude into the walkable cell.
+					var edge_point := at + direction * (cell_size * columns[j])
+					var setback := (Vector2(p.x, p.z) - edge_point).dot(bank)
+					if setback < 0.025:
+						p += Vector3(bank.x, 0.0, bank.y) * (0.025 - setback)
 					p.y = y
 					points[slot] = p
 					var shade := 0.93 + 0.037*t - (0.13*bed_strength*maxf(RECESS[k],0.0) + joint*0.51)*exposed
@@ -404,10 +421,10 @@ func _spalls(st: SurfaceTool, at: Vector2, along: Vector2, split: float, geology
 	var inward := Vector2(along.y, -along.x)
 	# Talus is unaligned: a zero projection axis for every vertex of the pile.
 	st.set_uv(Vector2.ZERO)
-	for i in rng.randi_range(2, 5):
-		var radius := rng.randf_range(0.19, 0.46) * (1.0 if i == 0 else 0.61)
+	for i in rng.randi_range(3, 6):
+		var radius := rng.randf_range(0.19, 0.43) * (1.0 if i == 0 else 0.48)
 		var depth := radius * rng.randf_range(0.56, 0.86)
-		var length := clampf(split*cell_size+rng.randf_range(-0.60,0.60), radius+0.04, cell_size-radius-0.04)
+		var length := clampf(split*cell_size+rng.randf_range(-0.85,0.85), radius+0.04, cell_size-radius-0.04)
 		var center := at + along*length + inward*(depth+rng.randf_range(0.024,0.17))
 		var height := radius * rng.randf_range(0.59, 1.38) * (0.69 if geology == 2 else 1.0)
 		var grade := level.floor_height(center)

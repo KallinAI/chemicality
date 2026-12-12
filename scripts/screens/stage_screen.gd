@@ -109,6 +109,17 @@ func _ready() -> void:
 			_on_toast("{%s} %s: %s" % [String(m.get("icon", "wave")), m["name"], m["desc"]], UI.WARN)
 
 
+func _exit_tree() -> void:
+	if battle == null:
+		return
+	# Supporters reference one another; beams can reference a foe that owns a field.
+	# Break those RefCounted cycles when leaving a live battle.
+	for unit in battle.units:
+		unit.supporters.clear()
+		unit.beam_targets.clear()
+		unit.beam_target = null
+
+
 func _build() -> void:
 	add_child(UI.place(UI.rect(UI.BG), 0, 0, 640, 360))
 

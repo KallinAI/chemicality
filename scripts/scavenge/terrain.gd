@@ -7,6 +7,7 @@ const Visuals = preload("res://scripts/visuals.gd")
 const Banks = preload("res://scripts/scavenge/banks.gd")
 const CliffFace = preload("res://scripts/scavenge/cliff_face.gd")
 const Escarpment = preload("res://scripts/scavenge/escarpment.gd")
+const EnvironmentDetail = preload("res://scripts/scavenge/environment_detail.gd")
 const BEDROCK := [preload("res://assets/art/scavenge/field/copper-sandstone.jpg"),
 		preload("res://assets/art/scavenge/field/fossil-limestone.jpg"),
 		preload("res://assets/art/scavenge/field/folded-schist.jpg"),
@@ -19,36 +20,22 @@ const CLIFF_RELIEF := [preload("res://assets/art/scavenge/field/copper-sandstone
 		preload("res://assets/art/scavenge/field/fossil-limestone-relief.jpg"),
 		preload("res://assets/art/scavenge/field/folded-schist-relief.jpg"),
 		preload("res://assets/art/scavenge/field/marsh-basalt-relief.jpg")]
-const GEOLOGY := [1, 1, 0, 2, 2, 3, 2, 0]
-const SOIL := [preload("res://assets/art/scavenge/field/copper-wash.jpg"),
-		preload("res://assets/art/scavenge/field/chalk-silt.jpg"),
-		preload("res://assets/art/scavenge/field/schist-drift.jpg"),
-		preload("res://assets/art/scavenge/field/brine-silt.jpg")]
-const WASH_RELIEF = preload("res://assets/art/scavenge/field/wash-relief.jpg")
-const LANDER = preload("res://assets/art/scavenge/field/survey-lander.glb")
+const GEOLOGY := [2, 3, 2, 2, 3, 3, 2, 3]
+const GROUND_SCAN = preload("res://assets/art/scavenge/field/ground-gravel-diffuse.jpg")
+const GROUND_NORMAL = preload("res://assets/art/scavenge/field/ground-gravel-normal.jpg")
+const GROUND_ROUGHNESS = preload("res://assets/art/scavenge/field/ground-gravel-roughness.jpg")
 const RELAY = preload("res://assets/art/scavenge/field/field-relay.glb")
 const CACHE = preload("res://assets/art/scavenge/field/cell-cache.glb")
 const MEDICAL = preload("res://assets/art/scavenge/field/medical-case.glb")
-const OUTCROPS := [preload("res://assets/art/scavenge/field/outcrop-windstone.glb"),
-		preload("res://assets/art/scavenge/field/outcrop-schist.glb"),preload("res://assets/art/scavenge/field/outcrop-pillow.glb")]
-# Authored specimens replace the shared outcrop budget in their native habitat.
-const SPECIMENS := {
-	0: [preload("res://assets/art/scavenge/field/region-halite-0.glb"), preload("res://assets/art/scavenge/field/region-halite-1.glb")],
-	3: [preload("res://assets/art/scavenge/field/region-prism-0.glb"), preload("res://assets/art/scavenge/field/region-prism-1.glb")],
-	4: [preload("res://assets/art/scavenge/field/region-graphite-0.glb"), preload("res://assets/art/scavenge/field/region-graphite-1.glb")],
-	5: [preload("res://assets/art/scavenge/field/region-mangrove-0.glb"), preload("res://assets/art/scavenge/field/region-mangrove-1.glb")],
-	6: [preload("res://assets/art/scavenge/field/region-veilcap-0.glb"), preload("res://assets/art/scavenge/field/region-veilcap-1.glb")],
-	7: [preload("res://assets/art/scavenge/field/region-fumarole-0.glb"), preload("res://assets/art/scavenge/field/region-fumarole-1.glb")],
-}
-
 const CANYON = preload("res://assets/art/scavenge/canyon.gdshader")
+const SEDIMENT = preload("res://assets/art/scavenge/sediment.gdshader")
 const GROUND_LIGHT = preload("res://assets/art/scavenge/ground-light.gdshader")
 
 const CARDINAL := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
 const CAP_SIDES := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 const ROCK_COLORS := [
-	Color("#baa088"), Color("#aaa797"), Color("#a65f43"), Color("#645877"),
-	Color("#485160"), Color("#566b61"), Color("#645587"), Color("#677653"),
+	Color("#767979"), Color("#818786"), Color("#69737a"), Color("#78747e"),
+	Color("#606b73"), Color("#6e7c75"), Color("#7d7886"), Color("#7f7d71"),
 ]
 const HABITAT_FOG := [
 	Color("#311b24"), Color("#24373d"), Color("#172a35"), Color("#272641"),
@@ -85,9 +72,6 @@ func populate(scene: Node3D, level: Level, tid: String, seed: int, prep: FieldPr
 	var rock := _canyon_material(slot, accent, wreck_at, exit_at)
 	if not await prep.checkpoint():
 		return
-	_outcrops(outcrops,level,slot,seed,rock)
-	if not await prep.checkpoint():
-		return
 	await Banks.populate(scene, level, slot, seed, prep)
 	if prep.cancelled:
 		return
@@ -99,14 +83,7 @@ func populate(scene: Node3D, level: Level, tid: String, seed: int, prep: FieldPr
 	if prep.cancelled:
 		return
 
-	var wreck := instrument(LANDER)
-	wreck.name = "GroundedLander"
-	var bow := level.lander_bow
-	wreck.basis = level.floor_basis(wreck_at) * Basis.from_euler(Vector3(-0.025, atan2(-bow.x,-bow.y), -0.025))
-	wreck.position = level.on_floor(wreck_at,-0.015)
-	scene.add_child(ground_light(wreck_at,1.85,Color(0.05,0.035,0.05,0.90),false,level))
-	scene.add_child(wreck)
-	scene.add_child(ground_light(wreck_at, 1.45, Color(1.0, 0.52, 0.21, 0.45), false,level))
+	await EnvironmentDetail.populate(scene, level, seed, rock, prep)
 
 
 func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
@@ -142,7 +119,8 @@ func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 				if solid[cast] == 1:
 					occlusion = maxf(occlusion, clampf((reliefs[cast] - step * 0.85) * 0.16,0.0,0.46))
 			var value := (0.69 + openings * 0.074) * (1.0 - occlusion)
-			floor_shades.append(Color(value,value,value))
+			# Red retains baked shade; green locates deposited scree at the bank.
+			floor_shades.append(Color(value, 1.0 - openings * 0.25, 0.0))
 			at += 1
 	var quad := PackedVector3Array()
 	quad.resize(4)
@@ -167,9 +145,11 @@ func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 			quad_shades[1] = floor_shades[corner + 1]
 			quad_shades[2] = floor_shades[corner + stride + 1]
 			quad_shades[3] = floor_shades[corner + stride]
-			ground.set_normal(_facing(quad[0], quad[1], quad[2]))
-			ground.add_triangle_fan(quad, no_uvs, quad_shades)
 			var at := cliffs.origin + y * span + x
+			var exposed := solid[at - span] + solid[at + 1] + solid[at + span] + solid[at - 1] < 4
+			if solid[at] == 0 or exposed:
+				ground.set_normal(_facing(quad[0], quad[1], quad[2]))
+				ground.add_triangle_fan(quad, no_uvs, quad_shades)
 			if solid[at] == 0:
 				continue
 			var cell := Vector2i(x, y)
@@ -181,7 +161,7 @@ func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 				surface.set_normal(Vector3.UP)
 				wall_sectors[sector] = surface
 			var walls := wall_sectors[sector]
-			if solid[at - span] + solid[at + 1] + solid[at + span] + solid[at - 1] == 4:
+			if not exposed:
 				# Rock on every side: one flat plateau, and none of its corners can be forked.
 				cap[0] = crests[at]
 				cap[1] = crests[at + 1]
@@ -253,94 +233,22 @@ static func _facing(a: Vector3, b: Vector3, c: Vector3) -> Vector3:
 
 static func _canyon_material(slot: int, accent: Color, wreck_at: Vector2, exit_at: Vector2, floor_surface := false) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
-	mat.shader = CANYON
+	mat.shader = SEDIMENT if floor_surface else CANYON
 	var base: Color = ROCK_COLORS[slot]
 	mat.set_shader_parameter("facies",slot)
-	mat.set_shader_parameter("deposits",preload("res://assets/art/scavenge/field/province-deposits.jpg"))
-	mat.set_shader_parameter("relief_art", WASH_RELIEF if floor_surface else CLIFF_RELIEF[GEOLOGY[slot]])
-	mat.set_shader_parameter("surface_art", SOIL[2 if slot == 7 else GEOLOGY[slot]] if floor_surface else CLIFF_ART[GEOLOGY[slot]])
-	mat.set_shader_parameter("parent_rock", BEDROCK[GEOLOGY[slot]])
+	mat.set_shader_parameter("relief_art", GROUND_NORMAL if floor_surface else CLIFF_RELIEF[GEOLOGY[slot]])
+	mat.set_shader_parameter("surface_art", GROUND_SCAN if floor_surface else CLIFF_ART[GEOLOGY[slot]])
+	if floor_surface:
+		mat.set_shader_parameter("roughness_art", GROUND_ROUGHNESS)
+		mat.set_shader_parameter("scree", BEDROCK[GEOLOGY[slot]])
+		mat.set_shader_parameter("deposits", preload("res://assets/art/scavenge/field/province-deposits.jpg"))
+		mat.set_shader_parameter("mineral_light", accent)
+		mat.set_shader_parameter("wreck_at", Vector3(wreck_at.x, 0.55, wreck_at.y))
+		mat.set_shader_parameter("beacon_at", Vector3(exit_at.x, 1.1, exit_at.y))
+	else:
+		mat.set_shader_parameter("parent_rock", BEDROCK[GEOLOGY[slot]])
 	mat.set_shader_parameter("stone", base)
-	mat.set_shader_parameter("floor_surface", floor_surface)
-
-	mat.set_shader_parameter("mineral_light", accent)
-	mat.set_shader_parameter("wreck_at", Vector3(wreck_at.x, 0.55, wreck_at.y))
-	mat.set_shader_parameter("beacon_at", Vector3(exit_at.x, 1.1, exit_at.y))
 	return mat
-
-
-## Weathering exposes different bedrock at each ridge. Keep the overhanging
-## lips above solid cells; the scene uses the same meshes for bullet traces.
-static func _outcrops(scene: Node3D, level: Level, slot: int, seed_value: int, material: Material) -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_value+6399
-	var occupied: Array[Vector2] = []
-	var vents: Array[Transform3D] = []
-	for attempt in 1900:
-		var cell := Vector2i(rng.randi_range(2,level.size-3),rng.randi_range(2,level.size-3))
-		if not level.is_open(cell):
-			continue
-		var d: Vector2i = CARDINAL[rng.randi_range(0,3)]
-		var wall := cell+d
-		var side := Vector2i(-d.y,d.x)
-		if level.is_open(wall) or level.is_open(wall+side) or level.is_open(wall-side) or level.is_open(wall+d):
-			continue
-		var anchor := level.center_of(cell)+Vector2(d)*(level.cell_size*0.5+1.0)
-		if occupied.any(func(p: Vector2): return p.distance_squared_to(anchor)<32.0):
-			continue
-		occupied.append(anchor)
-		var bedrock_exposure := slot in [3,4,5] and occupied.size()%5 == 0
-		var native := SPECIMENS.has(slot) and not bedrock_exposure
-		var choices: Array = SPECIMENS[slot] if native else OUTCROPS
-		var family := 0 if slot == 1 else (2 if slot == 5 else 1)
-		if native:
-			family = rng.randi_range(0,1)
-		var rock := (choices[family] as PackedScene).instantiate() as Node3D
-		var inclination := clampf((level.rim_height(wall+side)-level.rim_height(wall-side))/(2.0*level.cell_size),-0.26,0.26)
-		var size := rng.randf_range(0.71,1.29)
-		var vertical := Vector3(-side.x*inclination,1.0,-side.y*inclination).normalized()
-		rock.basis = Basis(Quaternion(Vector3.UP,vertical))*Basis(Vector3.UP,atan2(d.x,d.y)+rng.randf_range(-0.19,0.19))
-		if slot == 4:
-			rock.basis = Basis(Quaternion(Vector3.UP,vertical))*Basis(Vector3.UP,0.57+0.18*sin(anchor.x))
-			size *= 1.18
-		rock.scale = Vector3(size,size*rng.randf_range(0.85,1.17),size)
-		rock.position = Vector3(anchor.x,(level.rim_height(wall)+level.rim_height(wall+Vector2i.ONE))*0.5-0.36,anchor.y)
-		var body := rock.find_children("*","MeshInstance3D",true,false)[0] as MeshInstance3D
-		if native:
-			Banks.finish_specimen(body.mesh,slot)
-		else:
-			body.material_override = material
-		scene.add_child(rock)
-		if slot == 7 and occupied.size()%2 == 1:
-			var mouth := rock.transform*Vector3(.12,2.70,0)
-			vents.append(Transform3D(Basis.from_scale(Vector3.ONE*size*2.2),mouth))
-		if occupied.size() >= 20:
-			break
-
-	if not vents.is_empty():
-		_vent_vapor(scene,vents)
-
-
-static func _vent_vapor(scene: Node3D, vents: Array[Transform3D]) -> void:
-	var batch := MultiMesh.new()
-	batch.transform_format = MultiMesh.TRANSFORM_3D
-	var sheet := QuadMesh.new()
-	sheet.size = Vector2.ONE
-	batch.mesh = sheet
-	batch.instance_count = vents.size()
-	var bounds := AABB(vents[0].origin,Vector3.ZERO)
-	for i in vents.size():
-		batch.set_instance_transform(i,vents[i])
-		bounds = bounds.expand(vents[i].origin)
-	batch.custom_aabb = bounds.grow(4.5)
-	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://assets/art/scavenge/vent-vapor.gdshader")
-	mat.set_shader_parameter("vapor",preload("res://assets/art/scavenge/field/high-clouds.jpg"))
-	var node := MultiMeshInstance3D.new()
-	node.multimesh = batch
-	node.material_override = mat
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	scene.add_child(node)
 
 
 static func instrument(scene: PackedScene) -> Node3D:

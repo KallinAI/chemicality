@@ -77,7 +77,7 @@ func play(id: String, rid: String, chapter: int, seed_value: int) -> bool:
 	var params := {"region": rid, "seed": seed_value}
 	if chapter != 1 or not alternate:
 		params["field_mission"] = id
-	main.goto("scavenge", params)
+	await main.goto("scavenge", params)
 	await process_frame
 	var field = main.current
 	while field.overlay.deploy.disabled:

@@ -9,6 +9,11 @@ var params := {}
 var cls := ""
 var viewing_model := ""
 var selected_builds := {}
+var catalog_scroll: ScrollContainer
+var catalog_list: Control
+var catalog_ids: Array = []
+var catalog_rows := {}
+var catalog_generation := 0
 
 
 func _ready() -> void:
@@ -19,6 +24,10 @@ func _ready() -> void:
 
 
 func _rebuild() -> void:
+	catalog_generation += 1
+	catalog_rows.clear()
+	catalog_scroll = null
+	catalog_list = null
 	for c in get_children():
 		remove_child(c)
 		c.queue_free()
@@ -74,11 +83,40 @@ func _rebuild() -> void:
 		var list := Control.new()
 		list.custom_minimum_size = Vector2(418, ceili(ids.size() / 2.0) * 138)
 		scroll.add_child(list)
-		for i in ids.size():
-			_species(list, String(ids[i]), (i % 2) * 212, (i / 2) * 138)
+		catalog_scroll = scroll
+		catalog_list = list
+		catalog_ids = ids
+		scroll.get_v_scroll_bar().value_changed.connect(func(_value: float): _visible_rows())
+		_visible_rows()
 
 	if viewing_model != "":
 		_field_guide()
+
+
+func _visible_rows() -> void:
+	catalog_generation += 1
+	var generation := catalog_generation
+	if not is_instance_valid(catalog_scroll):
+		return
+	var first := maxi(0, floori(catalog_scroll.scroll_vertical / 138.0) - 1)
+	var last := mini(ceili(catalog_ids.size() / 2.0), first + 5)
+	for index in catalog_rows.keys():
+		if index < first or index >= last:
+			catalog_rows[index].queue_free()
+			catalog_rows.erase(index)
+	for row in range(first, last):
+		if catalog_rows.has(row):
+			continue
+		await get_tree().process_frame
+		if not is_inside_tree() or generation != catalog_generation:
+			return
+		var holder := Control.new()
+		catalog_list.add_child(UI.place(holder, 0, row * 138, 418, 138))
+		catalog_rows[row] = holder
+		for column in 2:
+			var index := row * 2 + column
+			if index < catalog_ids.size():
+				_species(holder, String(catalog_ids[index]), column * 212, 0)
 
 
 func _species(parent: Control, primary: String, x: float, y: float) -> void:

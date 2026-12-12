@@ -3,6 +3,7 @@ extends Node
 ## and campaign rules that live outside a single stage (XP, salvage, discoveries, results).
 
 const VERSION := "0.5.0"
+const Perf = preload("res://scripts/performance.gd")
 const Schema = preload("res://scripts/creature_schema.gd")
 const Evolution = preload("res://scripts/evolution.gd")
 const CREATURE_DIR := "res://data/creatures"
@@ -60,10 +61,15 @@ func _ready() -> void:
 	rng.randomize()
 	# Dev modes must never migrate or overwrite the real save, so decide before loading it.
 	for a in OS.get_cmdline_user_args():
-		if a in ["--autotest", "--demo", "--scavenge-performance"] or a.begins_with("--playtest") or a.begins_with("--screen=") or a.begins_with("--replay=") or a.begins_with("--presentation-test"):
+		if a in ["--autotest", "--demo", "--scavenge-performance", "--navigation-performance"] or a.begins_with("--playtest") or a.begins_with("--screen=") or a.begins_with("--replay=") or a.begins_with("--presentation-test"):
 			persist = false
+	var started := Time.get_ticks_usec()
+	Perf.mark("boot.data")
 	_load_data()
+	Perf.elapsed("boot.data_ready", started)
+	started = Time.get_ticks_usec()
 	load_game()
+	Perf.elapsed("boot.save_ready", started)
 
 
 # --- Data -------------------------------------------------------------------

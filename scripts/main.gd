@@ -10,16 +10,33 @@ extends Control
 ##                       it reproduces; add --shots=<dir> to screenshot the replay at each wave.
 
 const UI = preload("res://scripts/ui.gd")
+const Visuals = preload("res://scripts/visuals.gd")
+const Perf = preload("res://scripts/performance.gd")
+const SCREEN_RESOURCES = preload("res://data/screen_resources.json")
 const SCREENS := {
-	"title": preload("res://scripts/screens/title.gd"),
-	"hub": preload("res://scripts/screens/hub.gd"),
-	"bench": preload("res://scripts/screens/bench.gd"),
-	"stage": preload("res://scripts/screens/stage_screen.gd"),
-	"results": preload("res://scripts/screens/results.gd"),
-	"guide": preload("res://scripts/screens/field_guide.gd"),
-	"journal": preload("res://scripts/screens/journal.gd"),
-	"scavenge": preload("res://scripts/screens/scavenge.gd"),
+	"title": "res://scripts/screens/title.gd",
+	"hub": "res://scripts/screens/hub.gd",
+	"bench": "res://scripts/screens/bench.gd",
+	"stage": "res://scripts/screens/stage_screen.gd",
+	"results": "res://scripts/screens/results.gd",
+	"guide": "res://scripts/screens/field_guide.gd",
+	"journal": "res://scripts/screens/journal.gd",
+	"scavenge": "res://scripts/screens/scavenge.gd",
 }
+
+signal navigation_finished(screen: String)
+var navigating := false
+var navigation_id := 0
+var resource_cache := {}
+var resource_requests := {}
+var loading_layer: CanvasLayer
+var loading_label: Label
+var loading_progress: ProgressBar
+var previous_process_mode := Node.PROCESS_MODE_INHERIT
+var draw_finished := 0
+var draw_started := 0
+var update_started := 0
+
 
 var current: Control = null
 var settings_layer: CanvasLayer
@@ -42,6 +59,10 @@ var paste_callback: JavaScriptObject
 
 
 func _ready() -> void:
+	Perf.mark("boot.root")
+	get_tree().process_frame.connect(func(): update_started = Time.get_ticks_usec())
+	RenderingServer.frame_pre_draw.connect(func(): draw_started = Time.get_ticks_usec())
+	RenderingServer.frame_post_draw.connect(_frame_drawn)
 	theme = UI.make_theme()
 	_fit_window()
 	cloud = preload("res://scripts/cloud.gd").new()
@@ -52,37 +73,41 @@ func _ready() -> void:
 	cloud.needs_username.connect(func(): open_username(true))
 	_listen_for_paste()
 	var args := OS.get_cmdline_user_args()
+	if "--navigation-performance" in args:
+		Game.persist = false
+		add_child(load("res://scripts/dev/navigation_performance.gd").new())
+		return
 	if "--scavenge-performance" in args:
 		Game.persist = false
-		add_child(preload("res://scripts/dev/scavenge_performance.gd").new())
+		add_child(load("res://scripts/dev/scavenge_performance.gd").new())
 		return
 	if "--autotest" in args:
 		Game.persist = false
-		add_child(preload("res://scripts/dev/autotest.gd").new())
+		add_child(load("res://scripts/dev/autotest.gd").new())
 		return
 	for a in args:
 		if a.begins_with("--drawn-review="):
 			Game.persist = false
-			var drawn_review = preload("res://scripts/dev/drawn_review.gd").new()
+			var drawn_review = load("res://scripts/dev/drawn_review.gd").new()
 			drawn_review.out_dir = a.get_slice("=", 1)
 			add_child(drawn_review)
 			return
 		if a.begins_with("--creature-showcase="):
 			Game.persist = false
-			var showcase = preload("res://scripts/dev/creature_showcase.gd").new()
+			var showcase = load("res://scripts/dev/creature_showcase.gd").new()
 			showcase.out_dir = a.get_slice("=", 1)
 			add_child(showcase)
 			return
 		if a.begins_with("--presentation-test"):
 			Game.persist = false
-			var presentation = preload("res://scripts/dev/presentation_test.gd").new()
+			var presentation = load("res://scripts/dev/presentation_test.gd").new()
 			if a.contains("="):
 				presentation.out_dir = a.get_slice("=", 1)
 			add_child(presentation)
 			return
 		if a.begins_with("--replay="):
 			Game.persist = false
-			var rp = preload("res://scripts/dev/replay.gd").new()
+			var rp = load("res://scripts/dev/replay.gd").new()
 			rp.run_id = a.trim_prefix("--replay=")
 			rp.headless = "--verify" in args or DisplayServer.get_name() == "headless"
 			for b in args:
@@ -94,7 +119,7 @@ func _ready() -> void:
 			Game.persist = false
 			Game.save = {}
 			goto("title")
-			var pt = preload("res://scripts/dev/playtest.gd").new()
+			var pt = load("res://scripts/dev/playtest.gd").new()
 			if a.contains("="):
 				pt.out_dir = a.get_slice("=", 1)
 			add_child(pt)
@@ -134,16 +159,216 @@ func _fit_window() -> void:
 	DisplayServer.window_set_position(usable.position + (usable.size - win) / 2)
 
 
-func goto(screen: String, params: Dictionary = {}) -> void:
+## Await this when the caller needs the new screen. A newer request cancels the old one.
+func goto(screen: String, params: Dictionary = {}) -> bool:
+	if not SCREENS.has(screen):
+		push_error("Unknown screen: " + screen)
+		return false
 	close_settings()
-	if current != null:
+	navigation_id += 1
+	var request := navigation_id
+	var began := Time.get_ticks_usec()
+	if not navigating and is_instance_valid(current):
+		previous_process_mode = current.process_mode
+		current.process_mode = Node.PROCESS_MODE_DISABLED
+	navigating = true
+	_show_loading(screen)
+	Perf.mark("navigation.request", {"screen": screen, "request": request})
+	# Two process ticks guarantee input feedback has drawn before any resource work,
+	# including the headless path used to check superseded requests.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if request != navigation_id:
+		return false
+	Perf.elapsed("navigation.feedback", began, {"screen": screen, "request": request})
+	var path: String = SCREENS[screen]
+	var assets: Array = SCREEN_RESOURCES.data[path.get_file().get_basename()].duplicate()
+	for file: String in _screen_artwork(screen, params):
+		var asset := Visuals.ROOT + file
+		if not assets.has(asset):
+			assets.append(asset)
+	for index in assets.size():
+		var asset: String = assets[index]
+		loading_progress.value = float(index) / maxf(1, assets.size()) * 100.0
+		if resource_cache.has(asset):
+			continue
+		if ResourceLoader.has_cached(asset):
+			resource_cache[asset] = load(asset)
+			continue
+		var started := Time.get_ticks_usec()
+		Perf.mark("navigation.resource", {"path": asset, "screen": screen})
+		if not resource_requests.has(asset):
+			if ResourceLoader.load_threaded_request(asset, "", false) != OK:
+				_navigation_failed(request, asset)
+				return false
+			resource_requests[asset] = true
+		while ResourceLoader.load_threaded_get_status(asset) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+			await get_tree().process_frame
+		if resource_cache.has(asset):
+			if request != navigation_id:
+				return false
+			continue
+		if ResourceLoader.load_threaded_get_status(asset) != ResourceLoader.THREAD_LOAD_LOADED:
+			_navigation_failed(request, asset)
+			return false
+		resource_cache[asset] = ResourceLoader.load_threaded_get(asset)
+		resource_requests.erase(asset)
+		if request != navigation_id:
+			return false
+		if asset.begins_with(Visuals.ROOT) and resource_cache[asset] is Texture2D:
+			Visuals.textures[asset.trim_prefix(Visuals.ROOT)] = resource_cache[asset]
+		Perf.elapsed("navigation.resource_ready", started, {"path": asset, "screen": screen})
+		if resource_cache[asset] is Shader:
+			await get_tree().process_frame
+			if request != navigation_id:
+				return false
+			var shader_started := Time.get_ticks_usec()
+			resource_cache[asset].get_shader_uniform_list()
+			Perf.elapsed("navigation.shader_ready", shader_started, {"path": asset, "screen": screen})
+		await get_tree().process_frame
+		if request != navigation_id:
+			return false
+	Perf.mark("navigation.script", {"screen": screen})
+	var script_start := Time.get_ticks_usec()
+	if not resource_cache.has(path):
+		resource_cache[path] = load(path)
+	Perf.elapsed("navigation.script_ready", script_start, {"screen": screen})
+	if resource_cache[path] == null or not resource_cache[path].can_instantiate():
+		_navigation_failed(request, path)
+		return false
+	await get_tree().process_frame
+	if request != navigation_id:
+		return false
+	if screen == "stage" and params.has("launch_bench"):
+		if not Game.pay_stage(params["stage"]):
+			cancel_navigation()
+			return false
+		Game.save["bench"] = params["launch_bench"]
+		Game.save_game()
+	Perf.mark("navigation.construct", {"screen": screen})
+	var build_start := Time.get_ticks_usec()
+	var next: Control = resource_cache[path].new()
+	next.set_anchors_preset(Control.PRESET_FULL_RECT)
+	next.set("main", self)
+	next.set("params", params)
+	if is_instance_valid(current):
+		current.hide()
 		current.queue_free()
-	var s: Control = SCREENS[screen].new()
-	s.set_anchors_preset(Control.PRESET_FULL_RECT)
-	s.set("main", self)
-	s.set("params", params)
-	current = s
-	add_child(s)
+	current = next
+	current.process_mode = Node.PROCESS_MODE_DISABLED
+	add_child(current)
+	Perf.elapsed("navigation.constructed", build_start, {"screen": screen})
+	loading_progress.value = 100
+	if DisplayServer.get_name() == "headless":
+		await get_tree().process_frame
+	else:
+		await RenderingServer.frame_post_draw
+	if request != navigation_id:
+		return false
+	current.process_mode = Node.PROCESS_MODE_INHERIT
+	navigating = false
+	loading_layer.queue_free()
+	loading_layer = null
+	Perf.elapsed("navigation.interactive", began, {"screen": screen, "request": request})
+	navigation_finished.emit(screen)
+	return true
+
+
+func _screen_artwork(screen: String, params: Dictionary) -> Array[String]:
+	var files: Array[String] = []
+	if screen != "scavenge":
+		files.append("title-creatures-v1.png")
+	var portraits: Array = []
+	if screen == "stage" and params.has("launch_bench"):
+		for id in params["launch_bench"]:
+			portraits.append(Game.machine_by_id(int(id)))
+	elif screen in ["hub", "bench", "stage", "scavenge"]:
+		portraits.append_array(Game.bench_machines())
+	if screen == "hub":
+		var residents := Game.region_residents(Game.scavenge_region())
+		var unmet := residents.filter(func(id): return not Game.has_met(String(id)))
+		if not residents.is_empty():
+			portraits.append({"model": unmet[0] if not unmet.is_empty() else residents[0], "level": 1})
+		for companion: Dictionary in [params.get("joined", {}), Game.pending_find()]:
+			if not companion.is_empty():
+				portraits.append(companion)
+		if Game.cores() > 0:
+			files.append("expedition/elemental-cores-v1.png")
+	if screen == "title":
+		for id: String in params.get("starter_picks", []):
+			portraits.append({"model": id, "level": 1})
+	for machine: Dictionary in portraits:
+		var cd := Game.model(machine["model"])
+		var look := UI.Art.Evolution.appearance(cd, int(machine.get("level", 1)))
+		var atlas: String = cd.get("animation", {}).get("atlas", look.get("atlas", ""))
+		if atlas != "" and not files.has(atlas):
+			files.append(atlas)
+	if screen in ["hub", "stage"]:
+		files.append("biomes-v3.png")
+	if screen == "stage":
+		var variant: String = Visuals.ORDER[Visuals.slot(Game.stage_type(params["stage"]))]
+		files.append("expedition/trail-%s-v1.png" % variant)
+	if screen == "guide":
+		for tid: String in Game.type_order:
+			var cd := Game.model(Game.default_model(tid))
+			var atlas: String = cd.get("animation", {}).get("atlas", cd.get("look", {}).get("atlas", ""))
+			if atlas != "" and not files.has(atlas):
+				files.append(atlas)
+	return files
+
+
+func _show_loading(screen: String) -> void:
+	if not is_instance_valid(loading_layer):
+		loading_layer = CanvasLayer.new()
+		loading_layer.layer = 19
+		add_child(loading_layer)
+		var box := Control.new()
+		box.mouse_filter = Control.MOUSE_FILTER_STOP
+		loading_layer.add_child(UI.place(box, 0, 0, 640, 360))
+		box.add_child(UI.place(UI.rect(Color(0.02, 0.04, 0.06, 0.88)), 0, 0, 640, 360))
+		loading_label = UI.label("", 12, UI.TEXT)
+		loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		box.add_child(UI.place(loading_label, 100, 150, 440, 24))
+		loading_progress = ProgressBar.new()
+		loading_progress.show_percentage = false
+		box.add_child(UI.place(loading_progress, 220, 185, 200, 8))
+		box.add_child(UI.place(UI.button("Cancel", cancel_navigation, 9), 280, 212, 80, 22))
+	loading_label.text = {"scavenge": "Preparing Scavenge…", "stage": "Preparing tower defense…"}.get(screen, "Opening " + screen.capitalize() + "…")
+	loading_progress.value = 0
+
+
+func cancel_navigation() -> void:
+	if not navigating:
+		return
+	navigation_id += 1
+	navigating = false
+	if is_instance_valid(current):
+		current.process_mode = previous_process_mode
+	if is_instance_valid(loading_layer):
+		loading_layer.queue_free()
+		loading_layer = null
+	Perf.mark("navigation.cancelled")
+	if current == null:
+		goto("title")
+
+
+func _navigation_failed(request: int, path: String) -> void:
+	if request != navigation_id:
+		return
+	push_error("Could not prepare " + path)
+	loading_label.text = "Couldn't open this area. Cancel and try again."
+	Perf.mark("navigation.failed", {"path": path})
+
+
+func _frame_drawn() -> void:
+	var now := Time.get_ticks_usec()
+	if Perf.enabled and draw_finished > 0 and now - draw_finished >= 50000:
+		var prior_phase := Perf.phase
+		Perf.mark("frame.long", {"during": prior_phase, "duration_ms": (now - draw_finished) / 1000.0,
+			"update_ms": (draw_started - maxi(draw_finished, update_started)) / 1000.0,
+			"draw_ms": (now - draw_started) / 1000.0})
+		Perf.phase = prior_phase
+	draw_finished = now
 
 
 ## On the web, Cmd/Ctrl+V into a text box goes through the page (web/game-shell.html), which
@@ -170,7 +395,7 @@ func settings_open() -> bool:
 
 
 func open_settings() -> void:
-	if settings_open():
+	if navigating or settings_open():
 		return
 	if current.get("paused") != null:
 		settings_was_paused = bool(current.get("paused"))
@@ -512,6 +737,13 @@ func close_settings() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if navigating:
+		if event.is_action_pressed("ui_cancel"):
+			cancel_navigation()
+		# GUI input still reaches the transition's Cancel button.
+		if event is InputEventKey:
+			get_viewport().set_input_as_handled()
+		return
 	if is_instance_valid(name_layer) and event.is_action_pressed("ui_cancel"):
 		if not name_required:
 			close_username()

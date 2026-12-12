@@ -13,15 +13,48 @@ function setup(t, overrides = {}) {
   const calls = [];
   let nextTimer = 0;
   const timers = new Map();
+  const timerDelays = new Map();
   const client = createRunLogClient({build: "0123456789abcdef", storage,
     uuid: () => "55555555-5555-4555-8555-555555555555",
     fetch: async (url, options) => {calls.push({url, options, payload: JSON.parse(options.body)});return {ok: true};},
-    setTimer: callback => {timers.set(++nextTimer, callback);return nextTimer;},
+    setTimer: (callback, delay) => {timers.set(++nextTimer, callback);timerDelays.set(nextTimer, delay);return nextTimer;},
     clearTimer: timer => timers.delete(timer), ...overrides});
   t.after(() => client.dispose());
   const record = event => client.record(JSON.stringify(event));
-  return {client, calls, values, storage, record, timers};
+  return {client, calls, values, storage, record, timers, timerDelays};
 }
+
+test("a burst of gameplay events persists once without writing storage in record", t => {
+  const values = new Map();
+  let writes = 0;
+  const {record, timers, timerDelays} = setup(t, {storage: {
+    getItem: key => values.get(key),
+    setItem: (key, value) => { values.set(key, value); writes++; },
+    removeItem: key => values.delete(key),
+  }});
+  record(start);
+  for (let tick = 1; tick <= 200; tick++) record({...action, tick});
+  assert.equal(writes, 0);
+  const storageTimers = [...timers].filter(([id]) => timerDelays.get(id) === 1000);
+  assert.equal(storageTimers.length, 1);
+  const [id, callback] = storageTimers[0];
+  timers.delete(id);
+  callback();
+  assert.equal(writes, 1);
+  const entries = JSON.parse(values.get(queueKey));
+  const events = entries[0].log.trim().split("\n").map(JSON.parse);
+  assert.equal(events.length, 201);
+  assert.equal(events.at(-1).tick, 200);
+});
+
+test("closing before the storage timer fires preserves the latest queued events", t => {
+  const {client, record, values, timers} = setup(t);
+  record(start);
+  record(action);
+  client.dispose();
+  assert.equal(timers.size, 0);
+  assert.equal(JSON.parse(values.get(queueKey))[0].log.trim().split("\n").length, 2);
+});
 
 test("uploads periodic snapshots and a finished run with one stable anonymous run ID", async t => {
   const {client, record, calls, values} = setup(t);

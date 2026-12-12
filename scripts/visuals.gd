@@ -1,6 +1,7 @@
 extends RefCounted
 ## Shared atlas access. Assets stay intact; regions are selected by the renderer.
 
+const Perf = preload("res://scripts/performance.gd")
 const ROOT := "res://assets/art/"
 const ORDER := ["alkali", "alkaline", "transition", "metalloid", "carbon", "halogen", "noble", "radioactive"]
 static var textures: Dictionary = {}
@@ -9,7 +10,10 @@ static var textures: Dictionary = {}
 static func texture(file: String) -> Texture2D:
 	if not textures.has(file):
 		var path := ROOT + file
+		var started := Time.get_ticks_usec()
 		textures[file] = load(path) if ResourceLoader.exists(path) else null
+		if Perf.enabled and Time.get_ticks_usec() - started > 4000:
+			Perf.elapsed("texture.first_use", started, {"file": file})
 	return textures[file]
 
 

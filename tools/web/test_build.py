@@ -1,0 +1,43 @@
+import json
+import re
+import unittest
+
+from build import FIELD_MODELS, ROOT, creature_artwork
+
+
+class CreatureArtworkTests(unittest.TestCase):
+    def test_fixed_field_models_cover_runtime_references(self):
+        references = set()
+        for path in (ROOT / "scripts").rglob("*.gd"):
+            references.update(re.findall(r'assets/art/scavenge/field/([\w-]+\.glb)', path.read_text()))
+        self.assertEqual(FIELD_MODELS, references)
+
+    def test_animated_creatures_only_ship_their_active_atlas(self):
+        creature = {
+            "animation": {"atlas": "attacks/creature.png"},
+            "look": {"atlas": "unused-base.png"},
+            "evolutions": [{"look": {"atlas": "unused-evolution.png"}}],
+        }
+        self.assertEqual(creature_artwork(creature), {"attacks/creature.png"})
+
+    def test_nonanimated_creatures_keep_all_painted_forms(self):
+        creature = {
+            "look": {"atlas": "base.png"},
+            "evolutions": [{"look": {"atlas": "evolution.png"}}, {"look": {"atlas": "base.png"}}],
+        }
+        self.assertEqual(creature_artwork(creature), {"base.png", "evolution.png"})
+        self.assertEqual(creature_artwork({"look": {"body": "orb"}}), set())
+
+    def test_shipped_creatures_include_every_rendered_animation(self):
+        for path in (ROOT / "data/creatures").glob("*.json"):
+            if path.name.startswith("_"):
+                continue
+            creature = json.loads(path.read_text())
+            with self.subTest(creature=path.stem):
+                self.assertTrue(creature_artwork(creature))
+                if creature.get("animation"):
+                    self.assertEqual(creature_artwork(creature), {creature["animation"]["atlas"]})
+
+
+if __name__ == "__main__":
+    unittest.main()

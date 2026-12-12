@@ -1,13 +1,13 @@
 extends Node3D
-## Rigid links and fitted armor from the Crawler's Blender scene.
+## Overlapping sediment shell and fibrous limbs on the original six-contact rig.
 
 const ArmorFinish = preload("res://scripts/scavenge/armor_finish.gd")
-const MODEL := preload("res://assets/art/scavenge/crawler-v2.glb")
+const MODEL := preload("res://assets/art/scavenge/fps-crawler-v1.glb")
 const SpitView = preload("res://scripts/scavenge/spit_view.gd")
 const UPPER_LENGTH := 0.258
 const LOWER_LENGTH := 0.326
 const STRIDE := 0.48
-const STANCE := 0.56
+const STANCE := 0.64
 const HIPS := [Vector3(0.237, -0.078, -0.281), Vector3(0.301, -0.076, 0.024), Vector3(0.248, -0.090, 0.285)]
 const FEET := [Vector3(0.350, 0.042, -0.554), Vector3(0.590, 0.042, 0.024), Vector3(0.522, 0.042, 0.504)]
 const BEND := [-1.02, 0.0, 0.67]
@@ -94,8 +94,9 @@ func pose(enemy: Dictionary, dt: float, tension: float, recoil: float) -> void:
 	var brace := maxf(tension, smoothstep(0.0, 1.0, spit))
 	var rock := sin(_phase * TAU) * gait
 	var pitch := 0.11 * brace - 0.16 * recoil + 0.10 * float(enemy["stagger"] > 0.0)
-	var height := _ride_height + 0.013 * absf(rock) - 0.041 * brace - 0.028 * recoil
-	_pose_body(Vector3(pitch, 0.0, 0.033 * rock), height)
+	var support_load := pow(absf(rock), 4.0) * gait
+	var height := _ride_height - 0.012 * support_load - 0.041 * brace - 0.028 * recoil
+	_pose_body(Vector3(pitch, 0.0, 0.017 * rock), height)
 	var to_local_floor := floor_pose.affine_inverse()
 	for i in _legs.size():
 		var leg := _legs[i]
@@ -118,7 +119,7 @@ func pose(enemy: Dictionary, dt: float, tension: float, recoil: float) -> void:
 			var step := ((floor_home - _floor_pose * home) / maxf(pace, 0.001)).limit_length()
 			var landing := floor_home + step * STRIDE * STANCE * 0.47 * gait
 			contact = leg.lift_off.lerp(landing, smoothstep(0.0, 1.0, lift))
-			contact.y += sin(lift * PI) * (0.041 + 0.043 * gait)
+			contact.y += sin(lift * PI) * (0.028 + 0.037 * gait)
 		elif leg.swinging:
 			leg.swinging = false
 			contact.y = floor_home.y

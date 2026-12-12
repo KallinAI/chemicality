@@ -1,10 +1,10 @@
 {
   "campaign_field": {
-    "map_size": 47, "rooms": 12, "reinforce_every": 70,
-    "room_packs": [["crawler"], ["skitter"], ["crawler", "skitter"], ["brute"]],
+    "map_size": 41, "rooms": 10, "reinforce_every": 55,
+    "room_packs": [["crawler", "skitter"], ["skitter", "skitter"], ["crawler", "crawler"], ["brute", "skitter"]],
     "reinforce_pack": ["crawler", "skitter"], "extract_seconds": 20.0,
-    "tier_hp_step": 0.055, "tier_damage_step": 0.015,
-    "medkits": 6, "medkit_hp": 45,
+    "tier_hp_step": 0.055, "tier_damage_step": 0.035,
+    "medkits": 5, "medkit_hp": 35,
     "extraction": {
       "hold_radius": 7, "spawn_band": [5, 11],
       "waves": [
@@ -21,49 +21,40 @@
       "target": 1,
       "order": "Escort the surveyor home",
       "brief": "The first core wakes the radio. Someone on the ridge is answering our test call.",
-      "report": "The survivor draws a network of survey stations in the dust. One of them heard a ship.",
+      "report": "The survivor sketches mineral colonies in the dust. One of them is repeating a ship's call. The scattered instruments are salvage from our crash.",
       "fieldwork": []
     },
     {
-      "name": "The Listening Post",
-      "keepsake": "Kestrel recording",
+      "name": "The Echo Bed",
+      "mission_layout": "listening_yard",
+      "keepsake": "Kestrel echo shard",
       "pickup_exit": true,
       "goal": "relays",
       "target": 1,
-      "order": "Intercept the repair drone for its coil, then recover both recording spools",
-      "brief": "The surveyor recognizes a station that kept listening after the crash. Bring back its last recording.",
-      "report": "Under the static, a pilot repeats a call sign. There really is someone up there.",
+      "order": "Silence the ringing growth, enter the colony and carry its echo shard to the north analyser",
+      "brief": "This mineral colony holds a voice in its layers. Predators follow the ringing filament: shoot it to silence the lure. Face the western resonator nearby without firing to tune it with your scanner; the colony closes its outer plates and opens a sheltered fissure. Or shoot the front seam for a faster, exposed breach. Bring the echo shard to the portable analyser beyond the colony.",
+      "report": "The shard repeats a pilot called Kestrel offering evacuation. Stone preserves the voice, but not its date. Salvaged flight logs may tell us whether the ship is still overhead.",
       "fieldwork": [
         {
-          "action": "intercept",
-          "site": "Receiver coil",
-          "signal": "Coil recovered. Fit it to the listening post."
-        },
-        {
-          "action": "install",
-          "site": "Listening post",
-          "signal": "Two tape caches answer the receiver. Both are marked on your map."
-        },
-        {
-          "action": "recover",
-          "site": "Recording spools",
-          "signal": "ORBIT: …Kestrel… Kestrel calling surface…"
+          "action": "listening",
+          "site": "Resonant mineral colony",
+          "signal": "SURVEYOR: Kestrel offered evacuation. But when? Check the flight logs in the scattered wreckage."
         }
       ]
     },
     {
-      "name": "Dead Letter Office",
+      "name": "Buried Dates",
       "keepsake": "Dated flight strips",
       "pickup_exit": true,
       "goal": "caches",
       "target": 2,
       "order": "Find both dated flight strips and enter their dispatch code",
-      "brief": "The recording carries no date. Find the surface records that match the pilot’s call sign.",
+      "brief": "The echo carries no date. Two recorder capsules scattered in the crash hold flight strips. Match their call signs using the surveyor's portable reader.",
       "report": "The last two records are a day apart. The ship is still making regular passes.",
       "fieldwork": [
         {
           "action": "decode",
-          "site": "Dispatch ledger",
+          "site": "Salvaged flight log",
           "signal": "The same call sign appears twice."
         },
         {
@@ -88,8 +79,8 @@
       "keepsake": "Bearing dial",
       "goal": "relays",
       "target": 2,
-      "order": "Track the moving signal from both direction finders",
-      "brief": "One receiver gives us a direction. Synchronize a second before its clock drifts.",
+      "order": "Track both direction finders, then defend the pass predictor",
+      "brief": "The surveyor has placed two salvaged direction finders among the mineral ridges. Synchronize them before their clocks drift, then keep predators off the portable predictor.",
       "report": "The bearings cross above the crash site. Our next chance to answer is overhead.",
       "fieldwork": [
         {
@@ -104,8 +95,10 @@
           "timed_link": true
         },
         {
-          "action": "transmit",
+          "action": "defend",
           "site": "Pass predictor",
+          "seconds": 16,
+          "waves": [["crawler", "skitter"], ["brute", "skitter"]],
           "signal": "Camp: We have their next pass. Prepare to answer."
         }
       ]
@@ -116,13 +109,14 @@
       "pickup_exit": true,
       "goal": "cells",
       "target": 18,
-      "order": "Fit the starter cell and fire the power contacts in order",
-      "brief": "The ship can listen on its reserve battery. Answering takes a separate bank of cells.",
+      "order": "Secure the starter cell, bridge the bus, then repair and protect the transmitter",
+      "brief": "Kestrel can hear us only if the wreck's transmitter survives its first charge. Install the cell and shoot the bus code. Then face the damaged core within 2.6m without firing to repair it. Saboteurs attack equipment; intercept them or shoot before their warning strike. A disabled core keeps its progress and can always be repaired.",
       "report": "Our transmitter finally keys up. Its own feedback drowns out the pilot.",
       "fieldwork": [
         {
-          "action": "salvage",
+          "action": "assault",
           "site": "Starter cell",
+          "waves": [["brute", "crawler", "skitter"]],
           "signal": "The transmitter needs a separate power supply."
         },
         {
@@ -133,12 +127,20 @@
         {
           "action": "sequence",
           "site": "Main power bus",
-          "signal": "The transmitter lights for the first time.",
+          "signal": "Bus connected, but the transmitter core is damaged. Face its core light nearby and release fire to repair it.",
           "code": [
             1,
             3,
             2
           ]
+        },
+        {
+          "action": "restore",
+          "site": "Wreck transmitter",
+          "reuse_site": true,
+          "seconds": 14,
+          "waves": [["skitter", "crawler"]],
+          "signal": "The transmitter lights for the first time. Kestrel should hear us — but our own echo is drowning them out."
         }
       ]
     },
@@ -149,8 +151,8 @@
       "goal": "guardian",
       "target": 1,
       "order": "Trip the feedback fuses, intercept the service key and clear the guardian",
-      "brief": "A damaged surface beacon is stuck on transmit. Reach its guarded service port and extract its fault log.",
-      "report": "The log identifies the feedback as our own distress call, looping through the old network.",
+      "brief": "One of our fallen emergency beacons is stuck on transmit. Its vibration has drawn a mineral guardian. Recover the damaged beacon's diagnostic key.",
+      "report": "The beacon is amplifying our distress call through the resonant ground. The living mineral beds send it back louder.",
       "fieldwork": [
         {
           "action": "isolate",
@@ -170,13 +172,14 @@
       "pickup_exit": true,
       "goal": "relays",
       "target": 2,
-      "order": "Bridge the broken circuit, then shoot the live coupler fuses",
+      "order": "Seize the guarded isolation plug, bridge the circuit and shoot the live fuses",
       "brief": "Take the isolation plug to the return circuit before the link fades. Then cut the outgoing fuses to stop the echo.",
       "report": "For the first time the channel goes quiet. Then three short clicks arrive from orbit.",
       "fieldwork": [
         {
-          "action": "salvage",
+          "action": "assault",
           "site": "Isolation plug",
+          "waves": [["crawler", "crawler", "skitter"], ["brute", "skitter"]],
           "signal": "First isolator recovered."
         },
         {
@@ -199,8 +202,8 @@
       "pickup_exit": true,
       "goal": "caches",
       "target": 2,
-      "order": "Recover both halves of the codebook and send their three-part reply",
-      "brief": "The clicks are in the old survey code. The surveyor remembers where crews stowed their keys.",
+      "order": "Recover the codebook, enter its reply, repair the receiver and protect the decode",
+      "brief": "The clicks use our ship's emergency code. Recover both codebook fragments from the wreckage and enter the reply. Repair the portable receiver by facing its core within 2.6m without firing. Keep mineral predators off it while it decodes Kestrel's answer; you can leave its perimeter to intercept them.",
       "report": "The pilot’s message reads: SEND YOUR POSITION.",
       "fieldwork": [
         {
@@ -210,13 +213,21 @@
         },
         {
           "action": "sequence",
-          "site": "Code desk",
-          "signal": "ORBIT: SEND YOUR POSITION.",
+          "site": "Portable code reader",
+          "signal": "Code accepted. Repair the receiver core, then cover it while the reply decodes.",
           "code": [
             3,
             1,
             2
           ]
+        },
+        {
+          "action": "restore",
+          "site": "Reply receiver",
+          "reuse_site": true,
+          "seconds": 16,
+          "waves": [["crawler", "skitter"], ["brute", "crawler"]],
+          "signal": "ORBIT: SEND YOUR POSITION."
         }
       ]
     },
@@ -226,8 +237,8 @@
       "pickup_exit": true,
       "goal": "relays",
       "target": 2,
-      "order": "Intercept the timing cartridge and track the missing navigation fix",
-      "brief": "The crash erased the ship’s navigation fix. Two surface clocks can reconstruct our position.",
+      "order": "Intercept the timing cartridge, defend the clock and track the navigation fix",
+      "brief": "The crash erased the ship's navigation fix. Clocks recovered from two separated wreck sections can reconstruct our position.",
       "report": "We have coordinates, but they describe where we were when we crashed.",
       "fieldwork": [
         {
@@ -236,8 +247,10 @@
           "signal": "A time reference, still running. Feed it into the reference clock."
         },
         {
-          "action": "install",
+          "action": "defend",
           "site": "Surface reference clock",
+          "seconds": 16,
+          "waves": [["skitter", "skitter"], ["brute", "crawler"]],
           "signal": "A pair of coordinates appears."
         },
         {
@@ -253,18 +266,20 @@
       "pickup_exit": true,
       "goal": "caches",
       "target": 3,
-      "order": "Track the drifting reference and recover the calibration drone’s records",
-      "brief": "The clocks have drifted since impact. Retrieve their calibration histories before sending a position.",
+      "order": "Track the reference, then escort the calibration sled to its survey dock",
+      "brief": "The clocks have drifted since impact. A salvaged calibration sled holds the only live comparison; escort it to our portable receiver. Follow the blue trail within 6m. It waits when you leave and stops for hostiles within 3m. Repair damage by facing its core nearby without firing. Clear a route through the mineral beds and bring the corrected fix home.",
       "report": "The corrected fix places the wreck in the pilot’s next search corridor.",
       "fieldwork": [
         {
           "action": "track",
           "site": "Timing receiver",
-          "signal": "The drift points to a survey drone. Its stored readings should match."
+          "signal": "Found the live calibration sled. Escort it along the blue trail; Kestrel needs the corrected coordinates, not another old recording."
         },
         {
-          "action": "intercept",
-          "site": "Drift tables",
+          "action": "escort",
+          "site": "Calibration sled",
+          "seconds": 20,
+          "waves": [["skitter", "crawler"], ["crawler", "skitter"]],
           "signal": "Camp: Coordinates sent. Listening for a readback."
         }
       ]
@@ -275,13 +290,14 @@
       "pickup_exit": true,
       "goal": "cells",
       "target": 24,
-      "order": "Fit the amplifier valve and send the pilot a voice-check code",
+      "order": "Clear the amplifier guards, fit the valve and send the voice-check code",
       "brief": "A coded ping fits through the noise. A spoken message needs more power.",
       "report": "The pilot reads back our position and asks for a sustained homing signal.",
       "fieldwork": [
         {
-          "action": "salvage",
+          "action": "assault",
           "site": "Amplifier valve",
+          "waves": [["brute", "crawler", "skitter"]],
           "signal": "Voice transmission needs the high-power valve."
         },
         {
@@ -309,7 +325,7 @@
       "goal": "guardian",
       "target": 1,
       "order": "Isolate the service panel, track the open carrier and defeat the guardian",
-      "brief": "The surveyor needs an uninterrupted test from a live beacon. Clear its guardian before the uplink.",
+      "brief": "Our repaired emergency beacon needs an uninterrupted test. A mineral guardian has nested against its vibrating casing. Clear it before the uplink.",
       "report": "The pilot hears our tone, then loses it as the planet turns.",
       "fieldwork": [
         {
@@ -329,9 +345,9 @@
       "keepsake": "Phase bridge",
       "goal": "relays",
       "target": 2,
-      "order": "Lock the first bearing and dash through the live handoff gate",
-      "brief": "A single station drops below the horizon. Link the next station before the first loses contact.",
-      "report": "The pilot follows the tone across the hand-off. The network can guide a descent.",
+      "order": "Link both tracking masts, then route shield or drive power through the handoff",
+      "brief": "One portable beacon drops below the mineral ridges. Link our second salvaged mast, then charge its guidance buffer. The two marked relays share one supply: SHIELD charges slowly and cuts equipment damage by 75%; DRIVE charges three times faster but leaves the core exposed. Approach a relay within its ring and shoot its light to choose. You can switch back and repair the core nearby without firing.",
+      "report": "The pilot follows our improvised chain of beacons. It can guide a descent through the mineral spires.",
       "fieldwork": [
         {
           "action": "track",
@@ -347,6 +363,14 @@
         {
           "action": "track",
           "site": "Second tracking mast",
+          "signal": "Signal locked. Shield power is routed by default. Shoot the DRIVE relay up close for faster guidance, or keep the shield and intercept saboteurs."
+        },
+        {
+          "action": "reroute",
+          "site": "Handoff transmitter",
+          "reuse_site": true,
+          "seconds": 18,
+          "waves": [["crawler", "crawler", "skitter"], ["brute", "skitter"]],
           "signal": "ORBIT: Still with you. I can follow that down."
         }
       ]
@@ -357,8 +381,8 @@
       "pickup_exit": true,
       "goal": "caches",
       "target": 2,
-      "order": "Collect both wind records and dash through the approach gate to mark the landing lane",
-      "brief": "The pilot has fuel for one approach. Use the wind records to mark a safe landing lane.",
+      "order": "Collect wind records, dash the approach gate and escort the landing survey sled",
+      "brief": "Kestrel has fuel for one approach. The wind records identify a lane, but a live survey sled must map its hazards before the pilot descends. Escort it along the blue trail within 6m, clear its path and repair its core when needed. At the survey boundary its brake locks: shoot the gold latch to release it. The sled and its progress wait safely if you need to retreat.",
       "report": "Camp receives a time and an approach heading. Everyone starts packing.",
       "fieldwork": [
         {
@@ -369,7 +393,15 @@
         {
           "action": "boost",
           "site": "Approach gate",
-          "signal": "Approach marked. The ship can follow your trail."
+          "signal": "Approach marked. Bring the live survey sled to the dock so Kestrel can see the landing hazards."
+        },
+        {
+          "action": "escort",
+          "site": "Landing survey sled",
+          "seconds": 20,
+          "brake": true,
+          "waves": [["brute", "crawler"], ["crawler", "skitter", "skitter"]],
+          "signal": "Landing corridor secured. The ship can follow your trail."
         }
       ]
     },
@@ -379,9 +411,9 @@
       "pickup_exit": true,
       "goal": "cells",
       "target": 30,
-      "order": "Switch to reserve power, dash the bypass gate and trip the primary feeder",
-      "brief": "A full transmission will drain the ship. Bring home enough reserve power for a second attempt.",
-      "report": "The reserve is charged. One station still stands between the pilot and the ship.",
+      "order": "Switch power, dash the bypass, cut the feeder and route power to the reserve bank",
+      "brief": "The descent signal will drain the ship; a charged reserve buys the crew a second attempt. Isolate the primary, then use the two relays to choose protected SHIELD charging or three-times-faster DRIVE charging with no shield. Shoot a relay's light from inside its marked ring. Saboteurs attack the bank while other creatures hunt you. Face the core nearby without firing to repair; stored charge is never lost.",
+      "report": "The reserve is charged. Only the final guidance link remains between us and escape.",
       "fieldwork": [
         {
           "action": "sequence",
@@ -402,6 +434,14 @@
         {
           "action": "isolate",
           "site": "Primary feeder",
+          "signal": "Primary isolated. The reserve starts in shield mode. Choose protection or drive speed at the two relays."
+        },
+        {
+          "action": "reroute",
+          "site": "Reserve charger",
+          "reuse_site": true,
+          "seconds": 18,
+          "waves": [["brute", "skitter"], ["crawler", "crawler", "skitter"]],
           "signal": "Camp: Backup power holds. Bring everyone to the ship."
         }
       ]
@@ -411,8 +451,8 @@
       "keepsake": "Handshake key",
       "goal": "relays",
       "target": 2,
-      "order": "Track Kestrel, carry the handshake key through the uplink gate and answer the pilot",
-      "brief": "The pilot is on approach. Carry the handshake key through the uplink gate and send the guidance code.",
+      "order": "Track Kestrel, seize the key, send the guidance code and keep the damaged uplink alive",
+      "brief": "Kestrel is descending. Carry the handshake key through the uplink gate and enter the guidance code. The final uplink has taken damage: repair its core, intercept saboteurs and keep it transmitting while the crew prepares the Beacon. You can flank beyond the perimeter; the machine transmits on its own. If disabled, clear nearby hostiles and repair it to resume saved progress. This signal is everyone's way off the planet.",
       "report": "Orbit confirms lock. All eight cores are home. The pilot is waiting for the Beacon.",
       "fieldwork": [
         {
@@ -421,8 +461,9 @@
           "signal": "Kestrel acquired. The crew needs a guidance key."
         },
         {
-          "action": "salvage",
+          "action": "assault",
           "site": "Handshake key",
+          "waves": [["brute", "crawler", "skitter"]],
           "signal": "Final timing key secured."
         },
         {
@@ -434,13 +475,21 @@
         {
           "action": "sequence",
           "site": "Guidance channel",
-          "signal": "ORBIT: Locked. Send final guidance from the Beacon.",
+          "signal": "Guidance accepted. Uplink core damaged! Face it up close and release fire to repair. Keep its transmission alive through the counterattack.",
           "code": [
             3,
             2,
             1,
             3
           ]
+        },
+        {
+          "action": "restore",
+          "site": "Final uplink",
+          "reuse_site": true,
+          "seconds": 22,
+          "waves": [["crawler", "skitter"], ["brute", "crawler"], ["brute", "skitter", "skitter"]],
+          "signal": "ORBIT: Locked. Send final guidance from the Beacon."
         }
       ]
     }
@@ -452,6 +501,8 @@
   "rooms": 9,
   "room_min": 3,
   "room_max": 6,
+  "enemy_limit": 48,
+  "station_heal": 8,
   "player": {
     "hp": 100,
     "speed": 4.6,
@@ -571,7 +622,7 @@
   "kinds": {
     "crawler": {
       "hp": 30,
-      "speed": 2.4,
+      "speed": 2.7,
       "damage": 8,
       "attack_every": 0.9,
       "reach": 0.9,
@@ -583,14 +634,14 @@
           3,
           10
         ],
-        "every": 2.4,
-        "speed": 7.0,
+        "every": 1.9,
+        "speed": 9.0,
         "damage": 7
       }
     },
     "skitter": {
       "hp": 16,
-      "speed": 4.2,
+      "speed": 4.9,
       "damage": 5,
       "attack_every": 0.6,
       "reach": 0.8,

@@ -4,6 +4,7 @@ extends Control
 ## crosshair use the same sight ray as the simulation. Cells and rescued creatures are banked
 ## when the run ends.
 
+const Perf = preload("res://scripts/performance.gd")
 const UI = preload("res://scripts/ui.gd")
 const Visuals = preload("res://scripts/visuals.gd")
 const Sim = preload("res://scripts/scavenge/sim.gd")
@@ -15,7 +16,7 @@ const CreatureView = preload("res://scripts/scavenge/creature_view.gd")
 const SpitView = preload("res://scripts/scavenge/spit_view.gd")
 const CompanionReveal = preload("res://scripts/screens/companion_reveal.gd")
 
-const NIGHT_SKY = preload("res://assets/art/scavenge/night-sky-v1.png")
+const FieldLighting = preload("res://scripts/scavenge/field_lighting.gd")
 const REACTOR_CELL = preload("res://assets/art/scavenge/field/reactor-cell.glb")
 const WEAPON_PRESS = preload("res://assets/art/scavenge/field/weapon-press.glb")
 const RESCUE_COLOR := Color("#a8f6d1")
@@ -62,10 +63,16 @@ var camera: Camera3D
 var frame_window := 0.0
 var sampled_frames := 0
 var slow_frames := 0
+var fast_frames := 0
+var recovery_time := 0.0
+var resolution_limit := 1.0
+var field_environment: Environment
+var muzzle_light: OmniLight3D
 var world_view: SubViewport
 var world: Node3D
 var preparation: FieldPreparation
 var preparing_optics := false
+var prepare_web_draws := OS.has_feature("web") or "--perf-web-warmup" in OS.get_cmdline_user_args()
 var _rendering_world := true
 var sprites := {}
 var pickup_nodes := {}
@@ -83,6 +90,7 @@ var minimap_tiles: Control
 var minimap_cell := Vector2i(-1, -1)
 var route_field := PackedInt32Array()
 var route_end := Vector2i(-1, -1)
+var route_revision := -1
 var map_trail := PackedVector2Array()
 var pad_label: Label
 var upgrade_panel: Panel
@@ -93,6 +101,7 @@ var gun: Control
 var overlay: Control
 var field_radio: Label
 var radio_until := 0.0
+var operation_notice_until := 0.0
 var toast: Label
 var toast_time := 0.0
 var cells_label: Label
@@ -155,6 +164,7 @@ var beacon_signal: ShaderMaterial
 var solid_bounds: Dictionary[MeshInstance3D, AABB] = {}
 var solid_meshes: Dictionary[MeshInstance3D, TriangleMesh] = {}
 var terrain_faces: Array[TriangleMesh] = []
+var terrain_bounds: Array[AABB] = []
 var wild_ring: MeshInstance3D
 var wild_glow: Color
 var startled_until := 0.0
@@ -186,7 +196,10 @@ func _ready() -> void:
 	if discover_rescue:
 		order_id = region + "2"
 		order = Game.field_mission(order_id)
+	var sim_started := Time.get_ticks_usec()
+	Perf.mark("scavenge.simulation")
 	sim = Sim.new(Game.scavenge, run_seed, tid, Game.region_tier(region), wild, place_pod, order, discover_rescue)
+	Perf.elapsed("scavenge.simulation_ready", sim_started)
 	sim.mission_id = order_id if not order.is_empty() else ""
 	weapon_model = WeaponArt.MODELS[sim.weapon["id"]]
 	shot_color = Color(sim.weapon["color"])
@@ -200,6 +213,7 @@ func _ready() -> void:
 	armory.wheel.settled.connect(func(): preparation.prioritize_animation = false, CONNECT_ONE_SHOT)
 	add_child(preparation)
 	preparation.progress.connect(armory.field_status.set_text)
+	preparation.progress.connect(func(message: String): Perf.mark("scavenge.preparation", {"step": message}))
 	wild_packs = WildPacks.new()
 	add_child(wild_packs)
 	# The browser build fetches these two models. Asked for now, they arrive while the canyon is surveyed.
@@ -229,8 +243,13 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 	await sfx.prepare_samples(preparation)
 	if preparation.cancelled:
 		return
+	Perf.mark("scavenge.world_view")
 	var play_size := _build_world_view(tid)
 	preparation.viewport = world_view
+	if prepare_web_draws:
+		Perf.mark("scavenge.warm_atmosphere")
+		if not await preparation.draw_view():
+			return
 	for i in sim.enemies.size():
 		preparation.progress.emit("Locating hostiles  %d / %d" % [i + 1, sim.enemies.size()])
 		if not await preparation.checkpoint():
@@ -243,7 +262,7 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 		if preparation.cancelled:
 			return
 	# The field builder can work on the next terrain slice between shader draws.
-	if OS.has_feature("web"):
+	if prepare_web_draws:
 		_warm_web_combat()
 	if not await preparation.checkpoint():
 		return
@@ -254,6 +273,7 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 		return
 	preparation.progress.emit("Mapping cover…")
 	terrain_faces = preparation.terrain_faces
+	terrain_bounds = preparation.terrain_bounds
 	if Game.cores() > 0:
 		ridge = RidgeView.new()
 		world.add_child(ridge)
@@ -295,6 +315,7 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 	while not armory.companion_ready:
 		if not await preparation.next_frame():
 			return
+	Perf.mark("scavenge.hud")
 	_build_hud()
 	hud.hide()
 	if preparing_optics:
@@ -304,11 +325,16 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 				return
 	preparation.progress.emit("Opening the field…")
 	_sync_world(0.0)
+	if prepare_web_draws:
+		await _warm_web_field()
+		if preparation.cancelled:
+			return
 	world_view.size = play_size
 	world_view.get_parent().show()
 	_set_world_rendering(false)
-	if not await preparation.next_frame():
+	if not await preparation.draw_view():
 		return
+	Perf.mark("scavenge.deploy_ready")
 	armory.finish_preparation()
 	preparation.queue_free()
 	preparation = null
@@ -321,7 +347,8 @@ func _build_world_view(tid: String) -> Vector2i:
 	# Sample the 3D view finely enough to resolve shale edges and narrow foliage
 	# beside the full-resolution HUD. Gameplay coordinates stay in logical pixels.
 	var drawable := Vector2(get_window().size) / SCREEN_SIZE
-	var render_scale := clampf(minf(drawable.x,drawable.y), 1.0, 1.5)
+	resolution_limit = clampf(minf(drawable.x,drawable.y), 1.0, 3.0)
+	var render_scale := minf(resolution_limit, 2.0)
 	var render_size := Vector2i(SCREEN_SIZE * render_scale)
 	container.stretch = false
 	container.scale = SCREEN_SIZE / Vector2(render_size)
@@ -339,60 +366,20 @@ func _build_world_view(tid: String) -> Vector2i:
 	world_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	world = Node3D.new()
 	world_view.add_child(world)
-	var env := Environment.new()
-	var panorama := ShaderMaterial.new()
-	panorama.shader = preload("res://assets/art/scavenge/expedition-sky.gdshader")
-	panorama.set_shader_parameter("stars",NIGHT_SKY)
-	var haze := Terrain.fog(tid).lerp(Color("#9294a1"),0.44).lerp(region_col,0.14)
-	panorama.set_shader_parameter("haze",haze)
-	var climate := maxi(0,Visuals.ORDER.find(tid))
-	var elevations := [32.0,43.0,28.0,25.0,30.0,36.0,23.0,35.0]
-	var air_colors := ["#71919f","#799aad","#ac8b78","#746f92","#687c90","#6e9290","#837897","#7d907c"]
-	var sun_basis := Basis.from_euler(Vector3(deg_to_rad(-float(elevations[climate])),deg_to_rad(-37.0),0))
-	panorama.set_shader_parameter("sun_direction",sun_basis*Vector3.BACK)
-	panorama.set_shader_parameter("habitat",climate)
-	panorama.set_shader_parameter("atmosphere",Color(air_colors[climate]))
-	var cloud_cover := [0.58,0.69,0.40,0.53,0.64,0.91,0.52,0.73]
-	panorama.set_shader_parameter("cloud_cover",cloud_cover[climate])
-	panorama.set_shader_parameter("clouds",preload("res://assets/art/scavenge/field/high-clouds.jpg"))
-	var horizon := sim.forward().rotated([1.19,-0.72,0.29,1.82,-1.08,2.13,-0.81,1.57][climate])
-	panorama.set_shader_parameter("moon_dir",Vector3(horizon.x,0.39,horizon.y).normalized())
-	var sky := Sky.new()
-	if OS.has_feature("web"):
-		sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
-	sky.sky_material = panorama
-	env.background_mode = Environment.BG_SKY
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("#a7c1d3")
-	env.ambient_light_energy = 0.43
-	env.fog_enabled = true
-	env.fog_light_color = Terrain.fog(tid).lerp(haze,0.43)
-	env.fog_density = 0.020
-	env.fog_sky_affect = 0.11
-	var we := WorldEnvironment.new()
-	we.environment = env
-	world.add_child(we)
-	var key := DirectionalLight3D.new()
-	key.basis = sun_basis
-	key.light_color = Color("#ffe6c8")
-	key.light_energy = 0.96
-	key.light_specular = 0.46
-	key.shadow_enabled = true
-	key.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	key.directional_shadow_max_distance = 17.0
-	key.shadow_opacity = 0.79
-	world.add_child(key)
-	var fill := DirectionalLight3D.new()
-	fill.rotation_degrees = Vector3(-23, 132, 0)
-	fill.light_color = Color("#99b9f2")
-	fill.light_energy = 0.23
-	world.add_child(fill)
+	field_environment = FieldLighting.build(world, maxi(0, Visuals.ORDER.find(tid)), sim.forward())
+	field_environment.ssao_enabled = render_scale >= 1.5
 	camera = Camera3D.new()
 	camera.fov = BASE_FOV
 	camera.near = 0.05
 	camera.far = 134.0
 	world.add_child(camera)
+	muzzle_light = OmniLight3D.new()
+	muzzle_light.light_color = shot_color
+	muzzle_light.omni_range = 4.5
+	muzzle_light.light_energy = 0.0
+	muzzle_light.shadow_enabled = false
+	muzzle_light.position = Vector3(0.25, -0.2, -0.65)
+	camera.add_child(muzzle_light)
 	_aim_camera()
 	return render_size
 
@@ -409,8 +396,10 @@ func _trace_mesh(piece: MeshInstance3D) -> void:
 func _trace_static(origin: Vector3, direction: Vector3, limit: float) -> float:
 	var nearest := limit
 	var end := origin + direction * nearest
-	for faces in terrain_faces:
-		var hit := faces.intersect_segment(origin, end)
+	for sector_index in terrain_faces.size():
+		if not terrain_bounds[sector_index].intersects_segment(origin, end):
+			continue
+		var hit := terrain_faces[sector_index].intersect_segment(origin, end)
 		if not hit.is_empty():
 			end = hit["position"]
 			nearest = origin.distance_to(end)
@@ -441,6 +430,7 @@ func _warm_web_combat() -> void:
 	if _web_combat_warmed and not warm_shield and not warm_wild:
 		return
 	preparing_optics = true
+	muzzle_light.light_energy = 1.8
 	var samples := Node3D.new()
 	samples.position.y = 256.0
 	world.add_child(samples)
@@ -461,9 +451,16 @@ func _warm_web_combat() -> void:
 		actor.global_position = samples.position
 		if kind == "crawler" and warm_shield:
 			actor.flash_shield(actor.global_position + Vector3.UP * 0.4, 0.0)
-		preparation.refresh_view()
-		if not await preparation.next_frame():
-			return
+		var pieces: Array[GeometryInstance3D] = []
+		for node in actor.find_children("*", "GeometryInstance3D", true, false):
+			if node.is_visible_in_tree():
+				pieces.append(node)
+				node.hide()
+		for piece: GeometryInstance3D in pieces:
+			piece.show()
+			Perf.mark("scavenge.warm_hostile", {"kind": kind, "part": String(piece.name)})
+			if not await preparation.draw_view():
+				return
 		if kind == "crawler" and warm_shield:
 			actor.clear_shield()
 			_web_shield_warmed = true
@@ -471,32 +468,89 @@ func _warm_web_combat() -> void:
 		if not roster.has(kind):
 			actor.queue_free()
 	if not _web_combat_warmed:
-		_add_web_effect_samples(samples)
+		await _add_web_effect_samples(samples)
+		if preparation.cancelled:
+			return
 	if warm_wild:
 		var origin := wild_actor.position
 		wild_actor.position = samples.position
-		preparation.refresh_view()
-		if not await preparation.next_frame():
+		if not await preparation.draw_view():
 			return
 		wild_actor.position = origin
 		_web_wild_warmed = true
 	elif not _web_combat_warmed:
-		preparation.refresh_view()
-		if not await preparation.next_frame():
+		if not await preparation.draw_view():
 			return
 	_web_combat_warmed = true
+	muzzle_light.light_energy = 0.0
 	samples.queue_free()
 	_aim_camera()
 	preparing_optics = false
 
 
+## The combat rehearsal precedes terrain and mission construction. Draw the
+## completed field too, including surfaces hidden by the spawn corridor.
+func _warm_web_field() -> void:
+	await _warm_field_materials()
+	if preparation.cancelled:
+		return
+	preparation.progress.emit("Preparing terrain optics…")
+	var far_plane := camera.far
+	var span := sim.level.size * sim.level.cell_size
+	var center := Vector3(span * 0.5, 0.0, span * 0.5)
+	camera.far = maxf(far_plane, span * 3.0)
+	camera.position = center + Vector3.UP * span
+	camera.look_at(center, Vector3.FORWARD)
+	if not await preparation.draw_view():
+		return
+	camera.far = far_plane
+	_aim_camera()
+	var spawn_basis := camera.basis
+	var eye_height := sim.eye_position().y - sim.level.floor_height(sim.pos)
+	# The exit has surfaces and light combinations occluded from the arrival corridor.
+	for at: Vector3 in [camera.position, sim.level.on_floor(sim.exit_pos(), eye_height)]:
+		camera.position = at
+		for side in 4:
+			camera.basis = Basis(Vector3.UP, side * PI * 0.5) * spawn_basis
+			muzzle_light.light_energy = 1.8
+			if not await preparation.draw_view():
+				return
+	muzzle_light.light_energy = 0.0
+	_aim_camera()
+	# A MultiMesh with zero visible instances never submits its instanced shader.
+	# Use the issued rounds' real buffers, then leave the simulation's pool empty.
+	for i in round_views.size():
+		var view := round_views[i]
+		var at := Vector3((i - 1) * 0.5, 0.0, -2.0)
+		view.multimesh.set_instance_transform(0, camera.transform * Transform3D(Basis.IDENTITY, at))
+		view.multimesh.visible_instance_count = 1
+	if not round_views.is_empty():
+		if not await preparation.draw_view():
+			return
+		for view in round_views:
+			view.multimesh.visible_instance_count = 0
+			view.multimesh.set_instance_transform(0, Transform3D.IDENTITY)
+
+
 func _add_web_effect_samples(samples: Node3D) -> void:
+	Perf.mark("scavenge.warm_effect", {"effect": "projectile"})
 	samples.add_child(SpitView.new({"id": 0, "kind": "crawler", "pos": Vector2(-0.6, 1.5), "vel": Vector2.RIGHT}))
+	if not await preparation.draw_view():
+		return
+	Perf.mark("scavenge.warm_effect", {"effect": "reactor_cell"})
 	var cell := Terrain.instrument(REACTOR_CELL)
 	cell.position = Vector3(0.0, 0.7, 1.5)
 	samples.add_child(cell)
+	if not await preparation.draw_view():
+		return
+	Perf.mark("scavenge.warm_effect", {"effect": "particles"})
 	samples.add_child(_spark_burst(Vector3(0.6, 0.7, 1.5), SHOT_COLOR, 3, 0.06, 1.0))
+	if not await preparation.draw_view():
+		return
+	Perf.mark("scavenge.warm_effect", {"effect": "charge_lane"})
 	samples.add_child(_charge_lane())
+	if not await preparation.draw_view():
+		return
 	# A corridor can hide these shaders until the first turn. Give each a
 	# visible surface in the prewarm even on a run without a field companion.
 	var skin := ShaderMaterial.new()
@@ -505,11 +559,106 @@ func _add_web_effect_samples(samples: Node3D) -> void:
 	sculpt_skin.shader = preload("res://assets/art/scavenge/field-creature.gdshader")
 	var materials := [skin, sculpt_skin, beacon_signal]
 	for i in materials.size():
+		Perf.mark("scavenge.warm_effect", {"effect": ["wild_skin", "sculpt_skin", "beacon"][i]})
 		var sample := MeshInstance3D.new()
 		sample.mesh = BoxMesh.new()
 		sample.material_override = materials[i]
 		sample.position = Vector3((i - 1) * 1.1, 1.3, 1.0)
 		samples.add_child(sample)
+		if not await preparation.draw_view():
+			return
+
+
+## Submit each material family before the full-field draw, so unrelated first-use
+## shader variants cannot all compile in that one rendering frame.
+func _warm_field_materials() -> void:
+	preparation.progress.emit("Preparing field surfaces…")
+	var samples := Node3D.new()
+	samples.position.y = 256.0
+	world.add_child(samples)
+	camera.position = samples.position + Vector3(0.0, 1.2, 4.2)
+	camera.look_at(samples.position + Vector3.UP * 0.92)
+	muzzle_light.light_energy = 1.8
+	var warmed := {}
+	var material_keys := {}
+	var surfaces: Array[Dictionary] = []
+	for node in world.find_children("*", "GeometryInstance3D", true, false):
+		if not await preparation.checkpoint():
+			return
+		if not is_instance_valid(node) or node.is_queued_for_deletion():
+			continue
+		var piece := node as GeometryInstance3D
+		var mesh: Mesh
+		var instanced := piece is MultiMeshInstance3D
+		if piece is MeshInstance3D:
+			mesh = piece.mesh
+		elif instanced and piece.multimesh != null:
+			mesh = piece.multimesh.mesh
+		if mesh == null:
+			continue
+		for index in mesh.get_surface_count():
+			var material: Material = piece.material_override
+			if material == null:
+				material = piece.get_active_material(index) if piece is MeshInstance3D else mesh.surface_get_material(index)
+			if material == null:
+				continue
+			var rid := material.get_rid().get_id()
+			if not material_keys.has(rid):
+				material_keys[rid] = _material_variant(material)
+			var key := "%s/%d" % [material_keys[rid], int(instanced)]
+			if not warmed.has(key):
+				warmed[key] = true
+				surfaces.append({"mesh": mesh, "material": material, "instanced": instanced})
+	# Keep resource references, not scene nodes: temporary combat samples can be
+	# freed while this coroutine waits for a completed draw.
+	for surface: Dictionary in surfaces:
+		var mesh: Mesh = surface.mesh
+		var material: Material = surface.material
+		var label: String = material.shader.resource_path.get_file() if material is ShaderMaterial else "standard"
+		var sample: GeometryInstance3D
+		if surface.instanced:
+			var group := MultiMeshInstance3D.new()
+			group.multimesh = MultiMesh.new()
+			group.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+			group.multimesh.mesh = mesh
+			group.multimesh.instance_count = 1
+			group.multimesh.set_instance_transform(0, Transform3D.IDENTITY)
+			sample = group
+		else:
+			var single := MeshInstance3D.new()
+			single.mesh = mesh
+			sample = single
+		var bounds := mesh.get_aabb()
+		var zoom := 1.5 / maxf(0.01, bounds.size.length())
+		sample.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * zoom), Vector3.UP - bounds.get_center() * zoom)
+		sample.material_override = material
+		samples.add_child(sample)
+		for energy: float in [0.0, 1.8]:
+			muzzle_light.light_energy = energy
+			Perf.mark("scavenge.warm_surface", {"material": label, "name": material.resource_name,
+				"variant": _material_variant(material).hash(), "instanced": surface.instanced, "muzzle": energy > 0.0})
+			if not await preparation.draw_view():
+				return
+		sample.hide()
+	samples.queue_free()
+	muzzle_light.light_energy = 0.0
+	_aim_camera()
+
+
+func _material_variant(material: Material) -> String:
+	if material is ShaderMaterial:
+		return str(material.shader.get_rid().get_id())
+	# Built-in shader features use booleans, enum modes and texture presence.
+	# Pigment, emission strength and other uniform values share that shader.
+	var features := []
+	for property in material.get_property_list():
+		if not int(property.usage) & PROPERTY_USAGE_STORAGE:
+			continue
+		if property.type in [TYPE_BOOL, TYPE_INT]:
+			features.append(material.get(property.name))
+		elif property.type == TYPE_OBJECT:
+			features.append(material.get(property.name) != null)
+	return JSON.stringify(features)
 
 
 func _enemy_sprite(e: Dictionary) -> void:
@@ -770,17 +919,18 @@ func _build_hud() -> void:
 	gun.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	gun.draw.connect(_draw_gun)
 	hud.add_child(UI.place(gun, 0, 0, 640, 360))
-	_hud_panel(Rect2(10, 8, 318, 38), region_col)
+	_hud_panel(Rect2(10, 8, 318, 52), region_col)
 	hud.add_child(UI.place(UI.label(String(Game.region(region).get("name", "Wilds")).to_upper(), 7, region_col.lightened(0.25)), 20, 11, 210, 10))
-	objective = UI.label("", 9, UI.TEXT)
-	hud.add_child(UI.place(objective, 20, 24, 300, 16))
+	objective = UI.wrap_label("", 296, 9, UI.TEXT)
+	objective.max_lines_visible = 2
+	hud.add_child(UI.place(objective, 20, 24, 296, 26))
 	uplink_bar = Control.new()
 	uplink_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	uplink_bar.draw.connect(_draw_uplink)
-	hud.add_child(UI.place(uplink_bar, 20, 38, 296, 4))
+	hud.add_child(UI.place(uplink_bar, 20, 52, 296, 4))
 	uplink_pct = UI.label("", 9, UI.CHARGE)
 	uplink_pct.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	hud.add_child(UI.place(uplink_pct, 236, 22, 80, 14))
+	hud.add_child(UI.place(uplink_pct, 236, 11, 80, 14))
 	_hud_panel(Rect2(522, 8, 108, 124), UI.ACCENT)
 	pad_label = UI.label("", 7, UI.WARN)
 	pad_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -788,7 +938,7 @@ func _build_hud() -> void:
 	upgrade_panel = Panel.new()
 	upgrade_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	upgrade_panel.add_theme_stylebox_override("panel", UI.sb(Color("#282319"), UI.WARN))
-	hud.add_child(UI.place(upgrade_panel, 10, 51, 287, 37))
+	hud.add_child(UI.place(upgrade_panel, 10, 99, 287, 37))
 	upgrade_title = UI.label("", 10, UI.WARN)
 	upgrade_detail = UI.label("", 8, UI.TEXT)
 	upgrade_panel.add_child(UI.place(upgrade_title, 9, 2, 270, 17))
@@ -1127,6 +1277,13 @@ func _draw_minimap_tiles() -> void:
 			while x < lv.size and seen[y * lv.size + x] == 1:
 				x += 1
 			minimap_tiles.draw_rect(Rect2(start * px, y * px, (x - start) * px, px), ink)
+	for solid: Dictionary in lv.mission_solids:
+		if not solid.enabled:
+			continue
+		var bounds: Rect2 = solid.rect
+		var center: Vector2i = lv.cell_at(bounds.get_center())
+		if seen[center.y * lv.size + center.x] != 0:
+			minimap_tiles.draw_rect(Rect2(bounds.position / lv.cell_size * px, bounds.size / lv.cell_size * px), Color("#56616a"))
 
 
 func _draw_minimap() -> void:
@@ -1207,8 +1364,9 @@ func _map_route(here: Vector2i) -> void:
 		# Lead to the open ground below the roof.
 		at += at.direction_to(sim.start_pos()) * 2.3
 	var end := sim.level.cell_at(at)
-	if route_end != end:
+	if route_end != end or route_revision != sim.level.mission_revision:
 		route_end = end
+		route_revision = sim.level.mission_revision
 		route_field = sim.level.distances(end)
 	var cell := here
 	var px := 84.0 / sim.level.size
@@ -1225,6 +1383,9 @@ func _draw_waypoint() -> void:
 	var height := 2.4
 	if sim.working_route():
 		nameplate = sim.fieldwork.steps[sim.fieldwork.index - int(sim.fieldwork.needs_restart)]["site"]
+		var operation = sim.fieldwork.authored_operation()
+		if operation != null:
+			nameplate = ["RINGING FILAMENT", "WESTERN RESONATOR", "ECHO SHARD", "PORTABLE ANALYSER"][operation.beat]
 	elif at == sim.exit_pos():
 		nameplate = "EXTRACTION"
 	elif at.is_finite():
@@ -1342,7 +1503,9 @@ func _update_hud() -> void:
 		if sim.working_route():
 			var work = sim.fieldwork
 			goal = work.instruction()
-			if work.link_left > 0:
+			if work.authored_operation() != null:
+				goal += "  ·  " + _bearing(work.station())
+			elif work.link_left > 0:
 				goal += " · link %ds · %s" % [ceili(work.link_left), _bearing(work.station())]
 			elif work.work > 0.0:
 				goal += "  ·  %d%%" % floori(100 * work.work / work.duration())
@@ -1408,6 +1571,11 @@ func _say(text: String, col := UI.CHARGE) -> void:
 	toast_time = 1.6
 
 
+func _radio(text: String) -> void:
+	UI.set_text(field_radio, text)
+	radio_until = sim.time + clampf(2.0 + text.length() * 0.045, 5.0, 12.0)
+
+
 # --- Frames and input -----------------------------------------------------------
 
 func _process(dt: float) -> void:
@@ -1452,26 +1620,32 @@ func _process(dt: float) -> void:
 	effects_layer.queue_redraw()
 
 
-## Reduce only the 3D render target when sustained frame times exceed 20 ms.
-## Keep the chosen size for this expedition so brief quiet periods cannot cause oscillation.
 func _track_frame_pacing(dt: float) -> void:
-	if world_view.size.x <= SCREEN_SIZE.x:
-		return
 	frame_window += minf(dt, 0.1)
 	sampled_frames += 1
 	slow_frames += int(dt > 0.020)
+	fast_frames += int(dt < 0.018)
 	if frame_window < 2.0:
 		return
-	if slow_frames * 3 >= sampled_frames * 2:
-		var scale_factor := maxf(1.0, world_view.size.x / SCREEN_SIZE.x - 0.25)
+	var current_scale := world_view.size.x / SCREEN_SIZE.x
+	var overloaded := slow_frames * 3 >= sampled_frames * 2
+	recovery_time = recovery_time + frame_window if fast_frames >= sampled_frames * 0.9 else 0.0
+	var recovered := recovery_time >= 8.0
+	if overloaded or recovered:
+		var scale_factor := clampf(current_scale + (-0.25 if overloaded else 0.25), 1.0, resolution_limit)
 		var target := Vector2i(SCREEN_SIZE * scale_factor)
-		world_view.size = target
-		var container := world_view.get_parent() as SubViewportContainer
-		container.size = target
-		container.scale = SCREEN_SIZE / Vector2(target)
+		if target != world_view.size:
+			world_view.size = target
+			if field_environment != null:
+				field_environment.ssao_enabled = scale_factor >= 1.5
+			var container := world_view.get_parent() as SubViewportContainer
+			container.size = target
+			container.scale = SCREEN_SIZE / Vector2(target)
+		recovery_time = 0.0
 	frame_window = 0.0
 	sampled_frames = 0
 	slow_frames = 0
+	fast_frames = 0
 
 
 func _set_world_rendering(running: bool) -> void:
@@ -1511,7 +1685,7 @@ func _play(dt: float) -> void:
 				sfx.play("spawn")
 				break
 	var here: Vector2i = sim.level.cell_at(sim.pos)
-	var moved_target: bool = sim.working_route() and sim.fieldwork.steps[sim.fieldwork.index].action == "intercept" and route_end != sim.level.cell_at(sim.fieldwork.station())
+	var moved_target: bool = sim.working_route() and route_end != sim.level.cell_at(sim.fieldwork.station())
 	if here != minimap_cell or moved_target:
 		minimap_cell = here
 		_map_route(here)
@@ -1547,6 +1721,33 @@ func _walk_feedback(dt: float) -> void:
 ## Sounds and effects for what just happened in the run.
 func _react(ev: Dictionary) -> void:
 	match ev["type"]:
+		"mission_beat", "mission_choice":
+			_radio(ev.text)
+			minimap_cell = Vector2i(-1, -1)
+			route_end = Vector2i(-1, -1)
+			minimap_tiles.queue_redraw()
+			sfx.play("armory_latch", 0.65)
+		"field_operation", "field_power", "field_brake", "field_disabled", "field_repaired":
+			_radio(ev.text)
+			minimap_cell = Vector2i(-1, -1)
+			var warning: bool = ev.type == "field_disabled" or (ev.type == "field_brake" and ev.locked)
+			sfx.play("shield_break" if warning else "armory_latch", 0.75)
+			if ev.type != "field_operation":
+				_burst(ev.at, UI.WARN if warning else UI.GOOD, 8, 0.045, 1.3)
+		"field_threat":
+			if sim.time >= operation_notice_until:
+				_say("Saboteur attacking the core!", UI.BAD)
+				sfx.play("armory_tick", 0.65)
+				operation_notice_until = sim.time + 2.0
+		"field_damage":
+			if sim.time >= operation_notice_until:
+				_say(ev.text, UI.WARN)
+				operation_notice_until = sim.time + 2.0
+		"field_switch_range":
+			_say("Approach inside the relay ring, then shoot its light", UI.WARN)
+		"field_wave":
+			_say("%s · incoming wave %d/%d" % [ev.site, ev.wave, ev.count], UI.WARN)
+			sfx.play("armory_latch", 0.8)
 		"fuse_trip":
 			sfx.play("shield_break", 0.7)
 			_burst(ev["at"], UI.CHARGE, 14, 0.055, 2.2)
@@ -1573,8 +1774,7 @@ func _react(ev: Dictionary) -> void:
 			_say("%s · 1/2 recovered" % ev.site, UI.WARN)
 			sfx.play("armory_latch", 0.7)
 		"station_done":
-			field_radio.text = ev["signal"]
-			radio_until = sim.time + 7.0
+			_radio(ev["signal"])
 			if String(ev["signal"]).begins_with("Three short clicks"):
 				var reply := create_tween()
 				for click in 3:
@@ -1837,6 +2037,7 @@ func _aim_camera() -> void:
 
 
 func _sync_world(dt: float) -> void:
+	muzzle_light.light_energy = 1.8 * clampf(flash / 0.08, 0.0, 1.0)
 	if sim.fieldwork != null:
 		if station_view == null:
 			station_view = FieldworkView.new(sim)
@@ -1879,6 +2080,7 @@ func _sync_world(dt: float) -> void:
 	var observer := sim.pos
 	var windup := float(sim.cfg["windup"])
 	var warned := not warnings.is_empty()
+	var operation = sim.fieldwork.operation() if sim.working_route() else null
 	for e in sim.enemies:
 		var id: int = e["id"]
 		var actor: CreatureView = sprites.get(id)
@@ -1893,7 +2095,9 @@ func _sync_world(dt: float) -> void:
 		else:
 			if frustum.is_empty():
 				frustum = camera.get_frustum()
-			actor.update_pose(e, time, observer, windup, frustum)
+			var sabotaging: bool = operation != null and e.get("field_station", -1) == sim.fieldwork.index and e.get("sabotage_windup", 0.0) > 0.0
+			var target: Vector2 = operation.at if sabotaging else observer
+			actor.update_pose(e, time, target, 1.1 if sabotaging else windup, frustum)
 		# Only a hostile that has stirred winds up a slam or a charge.
 		if (awake and (e["slamming"] or e["charge_state"] == "aim")) or (warned and warnings.has(id)):
 			_sync_warning(e)
@@ -2066,11 +2270,11 @@ func _prepare_companion(armory: Armory) -> void:
 	sim.companion = Game.machine_by_id(armory.companions.get_selected_id())
 	companion_choice += 1
 	if not sim.companion.is_empty():
+		armory.set_companion_ready(false)
 		var choice := companion_choice
 		var family := WildView.family_of(Game.model(sim.companion["model"]))
 		wild_packs.fetch(family)
 		if wild_packs.fetching(family):
-			armory.set_companion_ready(false)
 			while wild_packs.fetching(family):
 				await wild_packs.settled
 			if choice != companion_choice:
@@ -2085,11 +2289,15 @@ func _prepare_companion(armory: Armory) -> void:
 			# in a viewport that is never shown, so the first frame of the expedition does not wait.
 			var rehearsal := SubViewport.new()
 			rehearsal.size = Vector2i(26, 26)
-			rehearsal.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			rehearsal.render_target_update_mode = SubViewport.UPDATE_ONCE
 			var portrait := UI.portrait(sim.companion["model"], 26, int(sim.companion["level"]))
-			portrait.draw.connect(rehearsal.queue_free, CONNECT_ONE_SHOT)
 			rehearsal.add_child(portrait)
 			add_child(rehearsal)
+			if DisplayServer.get_name() != "headless":
+				await RenderingServer.frame_post_draw
+			rehearsal.queue_free()
+			if choice != companion_choice:
+				return
 		else:
 			sim.companion = {}
 	armory.set_companion_ready(true)

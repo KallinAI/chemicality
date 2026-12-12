@@ -16,7 +16,10 @@ var on_menu := false
 func _ready() -> void:
 	if main != null and main.cloud != null:
 		main.cloud.changed.connect(func(): if on_menu: _menu())
-	_menu()
+	if params.has("starter_picks"):
+		_intro(params["starter_picks"])
+	else:
+		_menu()
 
 
 func _clear() -> void:
@@ -61,7 +64,7 @@ func _menu() -> void:
 			y += 22
 			add_child(UI.place(UI.button("New game", _confirm_new_game, 8), 270, y, 100, 18))
 		else:
-			add_child(UI.place(UI.button("Play as guest", _intro, 8), 270, y, 100, 18))
+			add_child(UI.place(UI.button("Play as guest", _open_intro, 8), 270, y, 100, 18))
 		y += 22
 		add_child(UI.place(UI.button("Settings", func(): main.open_settings(), 8), 270, y, 100, 18))
 		add_child(UI.place(UI.button("Leaderboard", func(): main.open_leaderboard(), 8), 270, y + 22, 100, 18))
@@ -71,7 +74,7 @@ func _menu() -> void:
 		y += 30
 		add_child(UI.place(UI.button("New game", _confirm_new_game, 9), 260, y, 120, 20))
 	else:
-		add_child(UI.place(UI.primary(UI.button("NEW GAME", _intro, 10)), 260, y, 120, 24))
+		add_child(UI.place(UI.primary(UI.button("NEW GAME", _open_intro, 10)), 260, y, 120, 24))
 		y += 30
 	if y >= 0:
 		add_child(UI.place(UI.button("Settings", func(): main.open_settings(), 9), 260, y + 24, 120, 20))
@@ -102,10 +105,14 @@ func _confirm_new_game() -> void:
 		text += " Your cloud save for %s is replaced too, on every browser." % account
 	box.add_child(UI.place(UI.wrap_label(text, 296, 8, UI.TEXT), 172, 150, 296, 50))
 	box.add_child(UI.place(UI.button("Cancel", box.queue_free, 9), 172, 222, 120, 22))
-	box.add_child(UI.place(UI.primary(UI.button("Erase and start over", _intro, 9), UI.BAD), 318, 222, 150, 22))
+	box.add_child(UI.place(UI.primary(UI.button("Erase and start over", _open_intro, 9), UI.BAD), 318, 222, 150, 22))
 
 
-func _intro() -> void:
+func _open_intro() -> void:
+	main.goto("title", {"starter_picks": Game.roll_starters()})
+
+
+func _intro(picks: Array) -> void:
 	_clear()
 	on_menu = false
 	edits.clear()
@@ -114,7 +121,7 @@ func _intro() -> void:
 	add_child(UI.place(UI.label("01 / RECOVERY PROTOCOL", 8, UI.ACCENT), 80, 34, 480, 12))
 	add_child(UI.place(UI.wrap_label(story, 480, 9, UI.TEXT), 80, 52, 480, 100))
 	# Who followed you is random each new game (Game.roll_starters).
-	starter_picks = Game.roll_starters()
+	starter_picks = picks
 	var names := Game.random_names(starter_picks.size())
 	for i in starter_picks.size():
 		var mid: String = starter_picks[i]

@@ -184,8 +184,6 @@ func _toggle(id: int) -> void:
 
 
 func _launch() -> void:
-	if bench.is_empty() or not Game.pay_stage(stage):
+	if bench.is_empty() or not Game.can_afford(stage):
 		return
-	Game.save["bench"] = bench
-	Game.save_game()
-	main.goto("stage", {"stage": stage, "seed": seed_value})
+	main.goto("stage", {"stage": stage, "seed": seed_value, "launch_bench": bench.duplicate()})

@@ -42,24 +42,31 @@ void fragment() {
 	bool luminous = UV.x > 0.7;
 	vec3 dyed = OUTPUT_IS_SRGB ? pow(COLOR.rgb, vec3(1.0 / 2.2)) : COLOR.rgb;
 	ALBEDO = dyed;
+	if (matte) {
+		// Ventral folds keep their volume under the canyon's ambient fill;
+		// lenses and luminous markings retain the authored signal colors.
+		float dorsal = smoothstep(-0.65,0.72,local_normal.y);
+		float value = dot(dyed,vec3(0.30,0.56,0.14));
+		ALBEDO = mix(vec3(value),dyed,0.88)*mix(vec3(0.62,0.64,0.67),vec3(1.0),dorsal);
+	}
 	if (fur && matte) {
 		vec2 uv = vec2(local.z + abs(local.x) * 0.8, local.y - abs(local.x) * 0.34);
-		ALBEDO *= 0.67 + texture(coat, uv * 1.15).r * 0.78;
+		ALBEDO *= 0.86 + texture(coat, uv * 4.6).r * 0.28;
 	}
 	ROUGHNESS = matte ? hide_roughness : (luminous ? 0.68 : 0.24);
 	METALLIC = alloy ? 0.47 : (matte ? hide_metallic : 0.0);
 	if (alloy) { ROUGHNESS = 0.39; }
-	SPECULAR = matte ? 0.22 : 0.39;
+	SPECULAR = matte ? (amphibian ? 0.38 : 0.22) : 0.48;
 	RIM = (fur && matte) ? 0.07 : 0.0;
 	if (alloy || (amphibian && matte) || (hide_metallic > 0.0 && !luminous)) {
 		vec2 grain_uv = vec2(local.x + local.z * 0.72, local.y - local.z * 0.46);
-		float grain = texture(surface_detail, grain_uv * 1.8).r;
+		float grain = texture(surface_detail, grain_uv * 5.4).r;
 		// Slate feathers carry fine scuffs. The toad has darker mottling on
 		// exposed upper skin and a smoother, lighter underside.
 		float top = smoothstep(-0.4, 0.8, local_normal.y);
-		float contrast = amphibian ? 0.65 * top : 0.72;
+		float contrast = amphibian ? 0.36 * top : 0.25;
 		ALBEDO *= 1.0 + (grain - 0.47) * contrast;
-		ROUGHNESS = clamp(ROUGHNESS + (grain - 0.45) * 0.35, 0.18, 0.94);
+		ROUGHNESS = clamp(ROUGHNESS + (grain - 0.45) * 0.27 - (amphibian ? top*0.12 : 0.0), 0.24, 0.94);
 	}
 	if (pearl && matte) {
 		float edge = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 2.4);

@@ -1,36 +1,43 @@
 shader_type spatial;
 render_mode cull_disabled;
 
-uniform sampler2D grain : filter_linear_mipmap, repeat_enable;
-uniform bool gravel;
-uniform bool foliage = true;
-uniform vec4 region_tint : source_color = vec4(1.0);
-varying vec3 local;
+uniform sampler2D grain : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D relief : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec4 region_tint : source_color = vec4(0.4, 0.44, 0.46, 1.0);
 varying vec3 world;
+varying vec3 face_ws;
 
 void vertex() {
-	local = VERTEX;
-	world = (MODEL_MATRIX*vec4(VERTEX,1.0)).xyz;
-	// Shrink very distant patches into their roots before their batch is culled.
-	float retreat = smoothstep(25.0,38.0,distance(MODEL_MATRIX[3].xyz,CAMERA_POSITION_WORLD));
-	VERTEX *= 1.0-retreat;
-	if (foliage) {
-		float gust = sin(world.x*0.41+world.z*0.29+TIME*1.32)*(1.0-retreat);
-		VERTEX.x += gust*max(0.0,local.y)*max(0.0,local.y)*0.034;
-	}
+	world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	face_ws = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+	// Accretion mouths slowly tension against their rigid outer mineral casing.
+	// Excursion is under a centimetre, within the surveyed solid-cell margin.
+	float breath = sin(TIME * 0.38 + dot(world.xz, vec2(0.23, 0.19)));
+	VERTEX += NORMAL * breath * COLOR.a * 0.008;
 }
 
 void fragment() {
-	vec3 paint = COLOR.rgb;
-	if (OUTPUT_IS_SRGB) { paint = 1.055*pow(max(paint,vec3(0.0005)),vec3(1.0/2.4))-0.055; }
-	vec2 uv = vec2(world.x+world.z*0.63,world.y*0.83+world.z*0.44);
-	float mottling = texture(grain,uv*1.34).r;
-	float contact = smoothstep(-0.025,foliage ? 0.38 : 0.085,local.y);
-	if (gravel) {
-		paint = mix(paint,region_tint.rgb*(0.53+dot(paint,vec3(0.30,0.54,0.16))*0.77),0.78);
-	}
-	ALBEDO = paint*mix(vec3(1.0),region_tint.rgb,0.23)*(0.59+contact*0.34+mottling*0.28);
-	ROUGHNESS = foliage ? 0.54+mottling*0.19 : 0.80;
-	SPECULAR = foliage ? 0.33 : 0.23;
-	BACKLIGHT = foliage ? paint*0.12 : vec3(0.0);
+	vec3 n = normalize(face_ws);
+	vec3 weight = pow(abs(n), vec3(4.0));
+	weight /= max(0.001, weight.x + weight.y + weight.z);
+	vec3 scan = texture(grain, world.zy * 0.87).rgb * weight.x;
+	scan += texture(grain, world.xz * 0.87).rgb * weight.y;
+	scan += texture(grain, world.xy * 0.87).rgb * weight.z;
+	float fine = dot(scan, vec3(0.3, 0.56, 0.14));
+	float seams = sin(world.y * 12.0 - dot(world.xz, vec2(6.1, -4.3)) + fine * 4.7);
+	float split = smoothstep(0.81, 0.98, seams);
+	float oxidized = smoothstep(0.61, 0.83, fine) * smoothstep(0.20, 0.80, sin(world.x * 0.23 + world.z * 0.31));
+	vec3 stone = region_tint.rgb * (0.54 + fine * 0.73);
+	stone = mix(stone, vec3(0.29, 0.25, 0.21), oxidized * 0.19);
+	stone *= 1.0 - split * 0.15;
+	vec3 quartz = vec3(0.64, 0.67, 0.63) * (0.80 + fine * 0.30);
+	float inclusion = COLOR.g * 0.74;
+	ALBEDO = mix(stone, quartz, inclusion) * COLOR.r;
+	vec2 slope = texture(relief, vec2(world.x + world.z * 0.61, world.y) * 1.18).rg * 2.0 - 1.0;
+	vec3 offset = vec3(slope.x, -slope.y, slope.x * 0.61);
+	offset -= n * dot(n, offset);
+	NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * offset * 0.23);
+	float mica = smoothstep(0.74, 0.85, fine) * (1.0 - split);
+	ROUGHNESS = mix(0.87 - fine * 0.17, 0.36, max(inclusion * 0.72, mica * 0.47));
+	SPECULAR = 0.30 + inclusion * 0.12;
 }

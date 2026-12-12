@@ -16,9 +16,14 @@ void fragment() {
 	if (OUTPUT_IS_SRGB) { enamel = 1.055 * pow(max(enamel,vec3(0.0005)),vec3(1.0/2.4)) - 0.055; }
 	vec2 pan = side.y > max(side.x,side.z) ? local.zx : (side.x > side.z ? local.zy : local.xy);
 	float plate = texture(plates,pan*0.89+vec2(0.15,0.34)).r;
-	float chips = smoothstep(0.53,0.72,patina);
-	ALBEDO = mix(enamel*clamp(plate*1.82+0.09,0.23,1.27)*(0.71+patina*0.64),vec3(0.62,0.61,0.54),chips*0.44);
-	ROUGHNESS = 0.61-patina*0.23;
-	METALLIC = 0.22+chips*0.17;
-	SPECULAR = 0.46;
+	float chips = smoothstep(0.62,0.79,patina);
+	float dust = (1.0-smoothstep(0.04,0.46,local.y))*(0.17+patina*0.24);
+	float recess = 1.0-smoothstep(0.16,0.38,plate);
+	vec3 paint = enamel*clamp(plate*1.45+0.23,0.40,1.13)*(0.90+patina*0.17);
+	paint = mix(paint,vec3(0.39,0.38,0.34),chips*0.30);
+	paint *= 1.0-recess*0.19;
+	ALBEDO = mix(paint,vec3(0.23,0.19,0.14),dust);
+	ROUGHNESS = clamp(0.68+recess*0.18+dust*0.24-chips*0.31,0.32,0.94);
+	METALLIC = (0.12+chips*0.60)*(1.0-dust);
+	SPECULAR = 0.40;
 }

@@ -1,21 +1,18 @@
 extends Node3D
-## Poses the three rigid Blender chassis. Bone lengths and neutral poses come from the model.
+## Mineral anatomy shares the original contact rigs, attack pivots, and collapse contracts.
 
 const ArmorFinish = preload("res://scripts/scavenge/armor_finish.gd")
 
 const MODELS := {
-	"skitter": "res://assets/art/scavenge/skitter-v3.glb",
-	"brute": "res://assets/art/scavenge/brute-v3.glb",
-	"titan": "res://assets/art/scavenge/titan-v3.glb",
+	"skitter": "res://assets/art/scavenge/fps-skitter-v1.glb",
+	"brute": "res://assets/art/scavenge/fps-brute-v1.glb",
+	"titan": "res://assets/art/scavenge/fps-titan-v1.glb",
 }
-const SPAN := 0.474
-const ROLLER := 0.266
-const TREAD_CENTER := 0.323
-const TREAD_SPREAD := 0.485
-const TREAD_COUNT := 26
-# Advancing one link pitch produces the same belt. Cache poses at sub-millimetre intervals.
-const BELT_PHASES := 128
-static var _belt_buffers: Dictionary[int, PackedFloat32Array] = {}
+const LOBE_SPAN := 0.474
+const LOBE_SPREAD := 0.485
+const LOBE_COUNT := 6
+const LOBE_PHASES := 128
+static var _lobe_buffers: Dictionary[int, PackedFloat32Array] = {}
 static var _models: Dictionary[String, PackedScene] = {}
 
 
@@ -48,8 +45,8 @@ var _appendages: Array[int] = []
 var _mounts: Array[Transform3D] = []
 var _emitter: Array[StandardMaterial3D] = []
 var _emission: Array[float] = []
-var _treads: Array[MultiMesh] = []
-var _tread_travel := Vector2.ZERO
+var _lobes: Array[MultiMesh] = []
+var _lobe_travel := Vector2.ZERO
 var _last_pulse := -1.0
 var _brute_load := 0.0
 var _skitter_bank := 0.0
@@ -57,7 +54,7 @@ var _floor_pose := Transform3D.IDENTITY
 var _has_floor_pose := false
 var _phase := 0.0
 var _lamp_paint: Array[Color] = []
-var _loose_links: Array[Transform3D] = []
+var _loose_lobes: Array[Transform3D] = []
 var _collapse_start: Transform3D
 var _collapsing := false
 
@@ -96,11 +93,11 @@ func _ready() -> void:
 		"brute":
 			_use_appendage("PlowL")
 			_use_appendage("PlowR")
-			var tread := model.find_child("Tread", true, false) as MeshInstance3D
-			ArmorFinish.apply(tread.mesh)
-			tread.visible = false
-			_add_belt(tread.mesh, -TREAD_SPREAD)
-			_add_belt(tread.mesh, TREAD_SPREAD)
+			var lobe := model.find_child("Tread", true, false) as MeshInstance3D
+			ArmorFinish.apply(lobe.mesh)
+			lobe.visible = false
+			_add_lobes(lobe.mesh, -LOBE_SPREAD)
+			_add_lobes(lobe.mesh, LOBE_SPREAD)
 		"titan":
 			_use_appendage("Exhaust")
 			_use_legs([0, 1, 1, 0])
@@ -150,7 +147,7 @@ func pose(enemy: Dictionary, dt: float, tension: float, recoil: float) -> void:
 			var load_amount := smoothstep(0.0, 1.0, tension)
 			var spring_side := signf(float(enemy["flank"]))
 			# Load the leg on the flanking side while the claws hold their contacts.
-			var roll := _skitter_bank + step * 0.071 - spring_side * 0.34 * load_amount
+			var roll := _skitter_bank + step * 0.035 - spring_side * 0.27 * load_amount
 			_set_body(Vector3(0.14 * load_amount - 0.22 * recoil, 0.0, roll),
 				Vector3(spring_side * 0.056 * load_amount, 0.022 * absf(step) - 0.073 * load_amount
 					+ 0.037 * recoil, -0.103 * recoil))
@@ -160,7 +157,7 @@ func pose(enemy: Dictionary, dt: float, tension: float, recoil: float) -> void:
 		"brute":
 			var rush := float(enemy["rush_time"]) > 0.0
 			var trigger: Dictionary = enemy["rush"]
-			# The first qualifying hit loads the tool. The next hit starts the existing rush.
+			# The first qualifying hit braces the feeding lobes; the next starts the rush.
 			var primed := (
 				not trigger.is_empty()
 				and float(enemy["rush_ready"]) <= 0.0
@@ -168,13 +165,13 @@ func pose(enemy: Dictionary, dt: float, tension: float, recoil: float) -> void:
 			)
 			var load_target := 1.0 if rush else maxf(0.60 * float(primed), 0.81 * tension)
 			_brute_load = move_toward(_brute_load, load_target, dt * (5.8 if load_target > _brute_load else 3.2))
-			var bumps := sin(_tread_travel.x * TAU / 0.14) * speed
+			var bumps := sin(_lobe_travel.x * TAU / 0.48) * speed
 			_set_body(Vector3(-0.035 * _brute_load + 0.03 * tension - 0.026 * recoil, 0.0, -turn * 0.16),
-				Vector3(0.0, bumps * 0.005 - 0.016 * _brute_load, -0.018 * float(rush)))
-			var blade_pitch := -0.079 * _brute_load + 0.052 * tension
+				Vector3(0.0, bumps * 0.011 - 0.016 * _brute_load, -0.018 * float(rush)))
+			var lobe_pitch := -0.079 * _brute_load + 0.052 * tension
 			for i in _appendages.size():
-				_set_appendage(i, Vector3(blade_pitch, 0.0, 0.0))
-			_roll_treads(-travel.dot(floor.basis.z), turn)
+				_set_appendage(i, Vector3(lobe_pitch, 0.0, 0.0))
+			_advance_lobes(-travel.dot(floor.basis.z), turn)
 			light += _brute_load * 1.914
 		"titan":
 			light = _pose_titan(enemy, dt, floor, pace, speed, tension, recoil)
@@ -201,13 +198,15 @@ func _pose_titan(enemy: Dictionary, dt: float, floor: Transform3D, pace: float, 
 	var wobble := sin(stagger * 14.0) * dazed
 	var pitch := 0.30 * raised - 0.145 * impact - 0.10 * brace - 0.16 * run
 	pitch += (0.22 * recoil - 0.071 + 0.025 * wobble) * dazed
-	var height := 0.035 * absf(shifting) - 0.074 * crouch + 0.075 * raised
+	# The planted diagonal takes the weight before the next limb lifts.
+	var support_load := pow(absf(shifting), 6.0) * speed
+	var height := -0.026 * support_load - 0.074 * crouch + 0.075 * raised
 	height -= 0.15 * impact + 0.13 * brace + 0.095 * run + 0.14 * dazed
 	var shift := 0.063 * raised - 0.081 * run + 0.103 * dazed * recoil
-	_set_body(Vector3(pitch, 0.0, 0.05 * shifting + 0.095 * dazed + 0.028 * wobble),
-		Vector3(shifting * 0.023, height, shift))
-	# Rear feet hold while the hammer shoes rise. Both are down on the damage frame.
-	_step_legs(floor, pace, speed, dt, stride, 0.66 - 0.13 * run, 0.13 + 0.11 * run,
+	_set_body(Vector3(pitch, 0.0, 0.023 * shifting + 0.095 * dazed + 0.028 * wobble),
+		Vector3(shifting * 0.013, height, shift))
+	# Rear contacts hold while the forelimbs rise. Both return on the damage frame.
+	_step_legs(floor, pace, speed, dt, stride, 0.73 - 0.16 * run, 0.10 + 0.12 * run,
 		raised)
 	var pressure := maxf(smoothstep(0.0, 0.8, slam), maxf(brace, run))
 	_set_appendage(0, Vector3(-0.36 * pressure - 0.17 * dazed, 0.0, 0.0))
@@ -258,7 +257,7 @@ func _place_leg(leg: Leg, foot: Vector3, tuck := 0.0) -> void:
 	var b := leg.shin_length
 	var length := clampf(gap.length(), absf(a - b) + 0.004, a + b - 0.004)
 	var axis := gap.normalized()
-	# The hammer joints fold forward so the lifted elbows stay over the feet.
+	# The loaded forelimbs fold forward to keep the lifted mass over its contacts.
 	var forward_fold := Vector3(leg.knee_pole.x * 0.23, 0.0, -1.0)
 	var knee_pole := _body.basis * leg.knee_pole.lerp(forward_fold, tuck)
 	var bend := (knee_pole - axis * knee_pole.dot(axis)).normalized()
@@ -280,67 +279,53 @@ func _place_leg(leg: Leg, foot: Vector3, tuck := 0.0) -> void:
 		_skeleton.set_bone_pose(leg.toe, next)
 
 
-func _add_belt(mesh: Mesh, x: float) -> void:
-	var belt := MultiMesh.new()
-	belt.transform_format = MultiMesh.TRANSFORM_3D
-	belt.mesh = mesh
-	belt.instance_count = TREAD_COUNT
-	var tread := MultiMeshInstance3D.new()
-	tread.position.x = x
-	tread.multimesh = belt
-	add_child(tread)
-	_treads.append(belt)
-	_place_treads(belt, 0.0)
+func _add_lobes(mesh: Mesh, x: float) -> void:
+	var lobes := MultiMesh.new()
+	lobes.transform_format = MultiMesh.TRANSFORM_3D
+	lobes.mesh = mesh
+	lobes.instance_count = LOBE_COUNT
+	var row := MultiMeshInstance3D.new()
+	row.position.x = x
+	row.multimesh = lobes
+	add_child(row)
+	_lobes.append(lobes)
+	_place_lobes(lobes, 0.0 if x < 0.0 else 0.24)
 
 
-func _roll_treads(forward: float, turn: float) -> void:
+func _advance_lobes(forward: float, turn: float) -> void:
 	if absf(forward) + absf(turn) < 0.0001:
 		return
-	_tread_travel += Vector2(forward - turn * TREAD_SPREAD, forward + turn * TREAD_SPREAD)
-	for i in _treads.size():
-		_place_treads(_treads[i], _tread_travel[i])
+	_lobe_travel += Vector2(forward - turn * LOBE_SPREAD, forward + turn * LOBE_SPREAD)
+	for i in _lobes.size():
+		_place_lobes(_lobes[i], _lobe_travel[i] + i * 0.24)
 
 
-static func _place_treads(belt: MultiMesh, travel: float) -> void:
-	const RUN := SPAN * 2.0
-	const ARC := PI * ROLLER
-	const LOOP := 2.0 * (RUN + ARC)
-	var pitch := LOOP / TREAD_COUNT
-	var phase := posmod(roundi(fposmod(travel, pitch) * BELT_PHASES / pitch), BELT_PHASES)
-	if _belt_buffers.has(phase):
-		belt.buffer = _belt_buffers[phase]
+static func _place_lobes(lobes: MultiMesh, travel: float) -> void:
+	const STRIDE := 0.48
+	const STANCE := 0.68
+	var phase := posmod(roundi(fposmod(travel, STRIDE) * LOBE_PHASES / STRIDE), LOBE_PHASES)
+	if _lobe_buffers.has(phase):
+		lobes.buffer = _lobe_buffers[phase]
 		return
-	var offset := pitch * phase / BELT_PHASES
 	var buffer := PackedFloat32Array()
-	buffer.resize(TREAD_COUNT * 12)
-	for i in TREAD_COUNT:
-		var distance := i * pitch + offset
-		var at := Vector3(0, TREAD_CENTER, 0)
-		var angle := 0.0
-		if distance < RUN:
-			at += Vector3(0.0, -ROLLER, -SPAN + distance)
-		elif distance < RUN + ARC:
-			angle = (distance - RUN) / ROLLER
-			at += Vector3(0.0, -cos(angle) * ROLLER, SPAN + sin(angle) * ROLLER)
-		elif distance < 2.0 * RUN + ARC:
-			angle = PI
-			at += Vector3(0.0, ROLLER, SPAN - (distance - RUN - ARC))
-		else:
-			angle = (distance - 2.0 * RUN - ARC) / ROLLER + PI
-			at += Vector3(0.0, -cos(angle) * ROLLER, -SPAN + sin(angle) * ROLLER)
-		# MultiMesh stores each 3x4 transform row-major. The link only rotates around X.
-		var base := i * 12
-		var sine := sin(angle)
-		var cosine := cos(angle)
-		buffer[base] = 1.0
-		buffer[base + 5] = cosine
-		buffer[base + 6] = sine
-		buffer[base + 7] = at.y
-		buffer[base + 9] = -sine
-		buffer[base + 10] = cosine
-		buffer[base + 11] = at.z
-	_belt_buffers[phase] = buffer
-	belt.buffer = buffer
+	buffer.resize(LOBE_COUNT * 12)
+	# Each lobe bears weight, lifts, and recovers in place. No surface circulates around the body.
+	for i in LOBE_COUNT:
+		var cycle := fposmod(float(phase) / LOBE_PHASES + i * 0.37, 1.0)
+		var swing := maxf(0.0, (cycle - STANCE) / (1.0 - STANCE))
+		var stroke := lerpf(-0.11, 0.11, cycle / STANCE) if cycle < STANCE else lerpf(0.11, -0.11, smoothstep(0.0, 1.0, swing))
+		var at := Vector3(sin(i * 2.1) * 0.026, 0.055 + sin(swing * PI) * 0.105,
+			lerpf(-LOBE_SPAN, LOBE_SPAN, float(i) / (LOBE_COUNT - 1)) + stroke)
+		var orientation := Basis.from_euler(Vector3(-0.24 * sin(swing * PI), sin(i * 1.7) * 0.19, 0.09 * sin(i * 2.0)))
+		orientation = orientation.scaled(Vector3(1.0 + sin(i * 2.4) * 0.10, 1.0, 0.87 + i * 0.032))
+		for row in 3:
+			var offset := i * 12 + row * 4
+			buffer[offset] = orientation.x[row]
+			buffer[offset + 1] = orientation.y[row]
+			buffer[offset + 2] = orientation.z[row]
+			buffer[offset + 3] = at[row]
+	_lobe_buffers[phase] = buffer
+	lobes.buffer = buffer
 
 
 func slam_contacts() -> PackedVector3Array:
@@ -352,9 +337,9 @@ func collapse(progress: float, side: float) -> void:
 		for lamp in _emitter:
 			_lamp_paint.append(lamp.albedo_color)
 		if _kind == "brute":
-			var belt := _treads[0 if side > 0 else 1]
-			for link in 6:
-				_loose_links.append(belt.get_instance_transform(link))
+			var lobes := _lobes[0 if side > 0 else 1]
+			for lobe in LOBE_COUNT:
+				_loose_lobes.append(lobes.get_instance_transform(lobe))
 		_collapse_start = _body
 		_collapsing = true
 	var kick := sin(PI * smoothstep(0.0, 0.26, progress))
@@ -396,14 +381,14 @@ func collapse(progress: float, side: float) -> void:
 			"skitter":
 				_set_appendage(i, Vector3(0.49 * kick - 0.57 * drop, 0, -side * 0.27 * drop))
 	if _kind == "brute":
-		var belt := _treads[0 if side > 0 else 1]
-		for i in _loose_links.size():
+		var lobes := _lobes[0 if side > 0 else 1]
+		for i in _loose_lobes.size():
 			var peel := smoothstep(0.16 + i * 0.046, 0.66 + i * 0.046, progress)
-			var link := _loose_links[i]
+			var lobe := _loose_lobes[i]
 			var spread := 0.28 + 0.33 * sin(PI * (i + 1) / 7.0)
-			link.origin += Vector3(-side * spread * peel, 0.23 * sin(PI * peel), (i - 2.5) * peel * 0.07)
-			link.basis = Basis(Vector3.UP, side * (i - 2.5) * 0.25 * peel) * link.basis
-			belt.set_instance_transform(i, link)
+			lobe.origin += Vector3(-side * spread * peel, 0.23 * sin(PI * peel), (i - 2.5) * peel * 0.07)
+			lobe.basis = Basis(Vector3.UP, side * (i - 2.5) * 0.25 * peel) * lobe.basis
+			lobes.set_instance_transform(i, lobe)
 	for i in _emitter.size():
 		_emitter[i].albedo_color = _lamp_paint[i].lerp(Color("#231d1b"), smoothstep(0.28, 0.87, progress))
 	_pulse((1.0 + 3.0 * kick) * (1.0 - smoothstep(0.26, 0.88, progress)))
