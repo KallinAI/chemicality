@@ -24,6 +24,8 @@ var hover_pos := Vector2(-100, -100)
 var font: Font
 var trail: BattlefieldTrail
 var reactor := ReactorView.new()
+var _signal_at := -10.0
+var _flyover := false
 
 
 func _ready() -> void:
@@ -87,6 +89,29 @@ func _drop_data(at_position: Vector2, data: Variant) -> void:
 	creature_dropped.emit(int(data["unit"]), battle.placement_cell_at(at_position))
 
 
+func signal_received(flyover: bool) -> void:
+	_signal_at = reactor.age
+	_flyover = flyover
+
+
+func _draw_contact(t: float) -> void:
+	var p: Vector2 = battle.path[-1]
+	for i in 3:
+		var a := (t - 0.32 * i) / 1.3
+		if a >= 0.0 and a < 1.0:
+			draw_arc(p, 14.0 + a * 57.0, 0.0, TAU, 36, Color(0.54, 1.0, 0.87, 0.6 * (1.0 - a)), 1.5, true)
+	if not _flyover:
+		return
+	var near: bool = battle.wave_idx >= 22
+	var scale_factor := 1.5 if near else 0.82
+	var shadow := Vector2(566.0, 65.0).lerp(Vector2(-90, 272 if near else 165), t / 4.0)
+	draw_set_transform(shadow, -0.31, Vector2.ONE * scale_factor)
+	draw_colored_polygon(PackedVector2Array([Vector2(-53,0),Vector2(-22,-9),Vector2(7,-58),
+		Vector2(14,-58),Vector2(9,-10),Vector2(31,-6),Vector2(44,-20),Vector2(43,-1),
+		Vector2(44,20),Vector2(31,6),Vector2(9,10),Vector2(14,58),Vector2(7,58),Vector2(-22,9)]), Color("#08152866"))
+	draw_set_transform(Vector2.ZERO)
+
+
 func _draw() -> void:
 	if battle == null:
 		return
@@ -94,6 +119,8 @@ func _draw() -> void:
 	var t := Time.get_ticks_msec() / 1000.0
 
 	_draw_atmosphere(b, t)
+	if reactor.age - _signal_at < 4.0:
+		_draw_contact(reactor.age - _signal_at)
 	trail.draw_entrance_lights(self, reactor.age)
 	reactor.draw(self, b.path[-1], size)
 

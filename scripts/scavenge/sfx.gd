@@ -69,6 +69,13 @@ func react(ev: Dictionary) -> void:
 			score.echo_song()
 
 
+func clear_carrier() -> void:
+	score.hush()
+	for voice in voices:
+		if voice.playing and (voice.stream == bank.clips.hull or voice.stream == bank.clips.glass):
+			voice.stop()
+
+
 func tap(index: int) -> void:
 	score.tap(index)
 

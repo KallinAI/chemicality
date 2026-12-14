@@ -9,11 +9,15 @@ var main
 var params := {}
 var res: Dictionary
 var recovery: Control
+var finale: Control
 
 
 func _ready() -> void:
 	res = params["results"]
 	_build()
+	if res.get("ending", false):
+		finale = load("res://scripts/presentation/beacon_departure.gd").new()
+		add_child(UI.place(finale, 0, 0, 640, 360))
 
 
 func _build() -> void:
@@ -30,7 +34,6 @@ func _build() -> void:
 		title_text = "CORE RECOVERED"
 	elif res.get("ending", false):
 		title_text = "LIFT-OFF"
-		preload("res://scripts/presentation/expedition_score.gd").ending(self)
 	var title := UI.label(title_text, 20, UI.WARN if res.get("ending", false) else accent)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(UI.place(title, 0, 8, 640, 26))

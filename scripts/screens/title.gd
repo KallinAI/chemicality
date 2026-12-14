@@ -116,10 +116,10 @@ func _intro(picks: Array) -> void:
 	_clear()
 	on_menu = false
 	edits.clear()
-	var story := "A voice on the distress channel promises a ride home. Our surveyor, Mara, hears it too. We follow it down. Then our engines cut out.\n\nThree creatures on the ridge are tapping out the same signal. Give them names so we can track them on the way in."
+	var story := "We’re mapping an uncharted planet when three taps break through the static. Someone down there needs help. I turn toward the sound.\n\nMara, our surveyor, spots three creatures racing along the ridge. Give them names so she can track them on the way in."
 	add_child(UI.place(UI.panel(), 64, 26, 512, 304))
-	add_child(UI.place(UI.label("ORBIT   /   THREE CONTACTS", 8, UI.ACCENT), 80, 34, 480, 12))
-	add_child(UI.place(UI.wrap_label(story, 480, 9, UI.TEXT), 80, 52, 480, 100))
+	add_child(UI.place(UI.label("SURVEY FLIGHT 08   /   THREE CONTACTS", 8, UI.ACCENT), 80, 34, 480, 12))
+	add_child(UI.place(UI.wrap_label(story, 480, 9, UI.TEXT), 80, 52, 480, 80))
 	# Who followed you is random each new game (Game.roll_starters).
 	starter_picks = picks
 	var names := Game.random_names(starter_picks.size())
@@ -128,19 +128,19 @@ func _intro(picks: Array) -> void:
 		var tid: String = Game.model(mid)["class"]
 		var t: Dictionary = Game.types[tid]
 		var col := Game.type_color(tid)
-		var y := 160 + i * 40
-		add_child(UI.place(UI.rect(UI.PANEL_DARK), 80, y - 2, 480, 36))
-		add_child(UI.place(UI.portrait(mid, 28), 84, y + 1, 28, 28))
-		add_child(UI.place(UI.label("%s (%s)  -  %s %s" % [Game.model_name(mid), mid, t["name"], t["role"]], 10, col.lightened(0.2)), 122, y - 1, 210, 14))
-		add_child(UI.place(UI.wrap_label(String(Game.model(mid)["desc"]), 206, 7, UI.DIM), 122, y + 14, 206, 16))
+		var y := 142 + i * 47
+		add_child(UI.place(UI.rect(UI.PANEL_DARK), 80, y - 2, 480, 43))
+		add_child(UI.place(UI.portrait(mid, 34), 84, y + 2, 34, 34))
+		add_child(UI.place(UI.label("%s (%s)  -  %s %s" % [Game.model_name(mid), mid, t["name"], t["role"]], 10, col.lightened(0.2)), 124, y - 1, 246, 14))
+		add_child(UI.place(UI.wrap_label(String(Game.model(mid)["desc"]), 246, 7, UI.DIM), 124, y + 13, 246, 27))
 		var e := LineEdit.new()
 		e.text = names[i]
 		e.max_length = 16
 		e.select_all_on_focus = true
 		e.add_theme_font_size_override("font_size", 10)
-		add_child(UI.place(e, 340, y + 4, 160, 20))
+		add_child(UI.place(e, 380, y + 8, 169, 22))
 		edits.append(e)
-	add_child(UI.place(UI.primary(UI.button("BEGIN", _begin, 10)), 400, 290, 100, 24))
+	add_child(UI.place(UI.primary(UI.button("BEGIN", _begin, 10)), 449, 290, 100, 24))
 	add_child(UI.place(UI.button("Back", _menu, 9), 80, 292, 60, 20))
 
 

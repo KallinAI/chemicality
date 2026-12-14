@@ -118,7 +118,8 @@ func _camp_on_arrival(_cls := "") -> void:
 func _show_camp(on: bool) -> void:
 	survey.camp_open = on
 	if on:
-		camp.open()
+		camp.open(int(params.get("camp_chapter", 0)))
+		params.erase("camp_chapter")
 	else:
 		camp.close()
 	for control in get_children():
@@ -235,9 +236,10 @@ func _mission_card() -> void:
 		var field: Dictionary = Game.field_mission(id)
 		add_child(UI.place(UI.label("CHAPTER %d OF 16  /  SCAVENGE" % field["chapter"], 7, UI.CHARGE), 388, 48, 232, 10))
 		add_child(UI.place(UI.label(field["name"], 12, col.lightened(0.3)), 388, 62, 232, 18))
-		var brief := String(field["order"]) + "."
+		var brief := String(field.purpose)
 		add_child(UI.place(UI.wrap_label(brief, 232, 8, UI.TEXT), 388, 86, 232, 36))
 		mission_button = UI.primary(UI.button("START FIELD MISSION", _open_field.bind(id), 9), UI.CHARGE)
+		mission_button.tooltip_text = "%s.\n%s" % [field.order, field.brief]
 		add_child(UI.place(mission_button, 388, 130, 232, 20))
 		return
 	var heading := "NEXT MISSION" if Game.current_region() != "" else "SUGGESTED DIRECTION"
@@ -252,11 +254,13 @@ func _mission_card() -> void:
 		sub = "ALL EIGHT CORES RECOVERED"
 	sub += "   /   %d CELLS" % Game.stage_cost(next_stage)
 	add_child(UI.place(UI.label(sub, 7, UI.DIM), 388, 84, 232, 10))
-	var blurb := UI.wrap_label(String(next_stage["blurb"]), 232, 8, UI.TEXT)
+	var story := Game.defense_story(next_stage)
+	var blurb := UI.wrap_label(story if not story.is_empty() else String(next_stage.blurb), 232, 8, UI.TEXT)
 	blurb.max_lines_visible = 2
-	add_child(UI.place(blurb, 388, 100, 232, 25))
+	add_child(UI.place(blurb, 388, 99, 232, 28))
 	var action := "REPLAY FINALE" if Game.save["cleared"].has(next_stage["id"]) else "ASSEMBLE SQUAD"
 	mission_button = UI.primary(UI.button(action, _open_stage.bind(next_stage), 9), col)
+	mission_button.tooltip_text = _stage_tip(next_stage)
 	add_child(UI.place(mission_button, 388, 130, 232, 20))
 
 
@@ -504,7 +508,8 @@ func _release_find() -> void:
 
 func _leave_find(joined: Dictionary) -> void:
 	var delivery := survey.delivery if survey.delivery_age < SurveyMap.INSTALL_AT else ""
-	main.goto("hub", {"joined": joined, "core_delivery": delivery, "show_camp":params.get("show_camp", false)})
+	main.goto("hub", {"joined": joined, "core_delivery": delivery, "show_camp":params.get("show_camp", false),
+		"camp_chapter":params.get("camp_chapter", 0)})
 
 
 func _node_pos(region_idx: int, ring: int, sub: int = 0) -> Vector2:

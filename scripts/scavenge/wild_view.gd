@@ -100,6 +100,7 @@ var _cast_joint: MeshInstance3D
 var _cast_point: Vector3
 var brace := 0.0
 var spring_out := 0.0
+var echo_posture := 0.0
 var _heat := 0.0
 
 
@@ -217,13 +218,18 @@ func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: floa
 		_faced = facing
 		transform = Transform3D(level.floor_basis(at) * Basis(Vector3.UP,facing), level.on_floor(at))
 	first = false
+	# A crouch during interference and an upward glance during the reply.
+	# Keep the launch pose in control of the muzzle while the companion is casting.
+	var echo := echo_posture * (1.0 - maxf(brace, spring_out))
+	var cower := maxf(0.0, -echo)
+	startled = maxf(startled, cower)
 	var lift := (0.16 + sin(time*2.4)*0.048 if _flies else 0.0) + gait*absf(sin(stride))*0.042 + sin(PI*greeting) * (0.035 if deliberate else 0.13)
-	lift += (0.115 if _flies else 0.057) * spring_out - 0.038 * brace
+	lift += (0.115 if _flies else 0.057) * spring_out - 0.038 * brace + echo * (0.13 if _flies else 0.045)
 	if lift != _lift:
 		_lift = lift
 		rig.position.y = lift
 	var flinch := startled * -0.085 + interest * (0.10 + 0.028 * sin(time * 3.1))
-	flinch += spring_out * 0.081 - brace * 0.095
+	flinch += spring_out * 0.081 - brace * 0.095 + echo * 0.125
 	if deliberate and greeting > 0.0:
 		flinch -= sin(PI*greeting) * 0.18
 	if flinch != _flinch:
@@ -259,13 +265,13 @@ func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: floa
 			if striding:
 				joint.rotation = Vector3(sin(stride + _offsets[index]) * gait * 0.48, rest.y, rest.z)
 		elif move == Move.HEAD:
-			var pitch := rest.x + interest * 0.13 - brace * 0.22 + spring_out * 0.14
+			var pitch := rest.x + interest * 0.13 - brace * 0.22 + spring_out * 0.14 + echo * 0.32
 			var look := 1.0 - maxf(brace, spring_out)
-			joint.rotation = Vector3(pitch, sin(time*1.24)*0.10 * look, sin(time*1.4)*0.035 + sin(greeting*PI)*0.22 + interest * 0.17)
+			joint.rotation = Vector3(pitch, sin(time*1.24)*0.10 * look, sin(time*1.4)*0.035 + sin(greeting*PI)*0.22 + interest * 0.17 + cower * sin(time * 27.0) * 0.13)
 		elif move == Move.TENDRIL:
 			joint.rotation = Vector3(rest.x, rest.y, sin(time*2.9 + _offsets[index]) * 0.15)
 		elif move == Move.TAIL:
-			joint.rotation = Vector3(rest.x + 0.26 * brace - 0.33 * spring_out, sin(time*3.2 + gait) * (0.17 + gait*0.13), rest.z)
+			joint.rotation = Vector3(rest.x + 0.26 * brace - 0.33 * spring_out - echo * 0.30, sin(time*3.2 + gait) * (0.17 + gait*0.13), rest.z)
 		elif move == Move.WING_BEAT:
 			var beat := sin(time*_wing_rate + gait) * (0.22 + startled*0.19) + 0.38 * brace - 0.46 * spring_out
 			joint.rotation = Vector3(rest.x, rest.y, (beat + 0.08) * _sides[index])
@@ -279,7 +285,7 @@ func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: floa
 		elif move == Move.EAR:
 			var listen := sin(time * 2.6 + _offsets[index])
 			var twitch := pow(maxf(0.0, listen), 8.0) * interest
-			joint.rotation = Vector3(listen * 0.05 - startled * 0.18 + twitch * 0.31, rest.y, rest.z)
+			joint.rotation = Vector3(listen * 0.05 - startled * 0.18 + twitch * 0.31 + echo * 0.34, rest.y, rest.z)
 		elif move == Move.FLIPPER:
 			joint.rotation = Vector3(rest.x, rest.y, sin(time * 1.85 + gait) * 0.17 * _sides[index])
 		elif move == Move.CLAW:
@@ -292,7 +298,7 @@ func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: floa
 		elif move == Move.CAP:
 			joint.rotation = Vector3(rest.x, rest.y, sin(time * 2.4 + gait) * (0.035 + gait * 0.06))
 		elif move == Move.LURE:
-			joint.rotation = Vector3(rest.x + 0.22 * brace - 0.26 * spring_out, rest.y, sin(time * 2.2) * 0.09)
+			joint.rotation = Vector3(rest.x + 0.22 * brace - 0.26 * spring_out - echo * 0.38, rest.y, sin(time * 2.2) * 0.09)
 		elif move == Move.WHALE_TAIL:
 			joint.rotation = Vector3(sin(time * 1.85 + gait) * (0.16 + gait * 0.12), rest.y, rest.z)
 		else:

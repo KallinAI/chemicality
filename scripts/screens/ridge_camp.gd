@@ -34,6 +34,8 @@ var status: Label
 var heading: Label
 var objective: Label
 var pet_name: Label
+var speaker: Label
+var dialogue: Label
 
 
 func _ready() -> void:
@@ -50,6 +52,12 @@ func _ready() -> void:
 	map_button = _shortcut("Survey map", survey_requested.emit, 54, 76, 82, Vector2(95, 135))
 	_shortcut("Journal", journal_requested.emit, 374, 97, 64, Vector2(406, 179))
 	record_button = _shortcut("Camp record", _toggle_record, 536, 86, 84, Vector2(578, 144))
+	speaker = UI.outlined(UI.label("", 8, Color("#ffd791")))
+	speaker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	add_child(UI.place(speaker, 140, 43, 360, 12))
+	dialogue = UI.outlined(UI.label("", 11, Color("#fffdf2")))
+	dialogue.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	add_child(UI.place(dialogue, 140, 56, 360, 18))
 	pet_name = UI.label("", 9, UI.TEXT)
 	pet_name.add_theme_stylebox_override("normal", UI.sb(Color("#091723f1"), Color("#aa9c75"), 4))
 	pet_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -82,7 +90,7 @@ func _shortcut(title: String, action: Callable, x: float, y: float, width: float
 	return button
 
 
-func open() -> void:
+func open(returned := 0) -> void:
 	if visible:
 		return
 	powered = Game.cores() > 0
@@ -99,17 +107,18 @@ func open() -> void:
 	defense_button.visible = not mission_button.visible
 	if mission_button.visible:
 		mission_button.text = "Rescue surveyor" if mission.get("goal", "surveyor") == "surveyor" else String(mission.name)
-		mission_button.tooltip_text = String(mission.get("brief", "Escort the surveyor back to the landing zone."))
+		mission_button.tooltip_text = "%s.\n%s" % [mission.order, mission.brief] if not mission.is_empty() else "Escort the surveyor back to the landing zone."
 		var region := Game.region(String(mission.get("region", Game.ridge_region())))
 		heading.text = "FIELD MISSION %02d   /   %s" % [mission.get("chapter", 1), String(region.get("name", "The ridge")).to_upper()]
-		objective.text = String(mission.get("order", "Find the survivor on the ridge and get back to camp together")) + "."
+		objective.text = String(mission.get("purpose", "Find the survivor on the ridge and get back to camp together."))
 	else:
 		_defense_prompt(Game.recommended_stage())
-	vista.arrange(settled, mission_button.visible, first_turn, exhibits, recovered_kit)
+	vista.arrange(settled, mission_button.visible, first_turn, exhibits, recovered_kit, returned)
 	if score == null:
 		score = Score.new()
 		add_child(score)
 	score.camp(Game.cores(), settled)
+	_dialogue(-1.0)
 	show()
 	set_process(true)
 
@@ -146,7 +155,8 @@ func _defense_prompt(stage: Dictionary) -> void:
 	elif finale:
 		objective.text = "Bring your squad to the beacon and hold it through the final transmission."
 	else:
-		objective.text = "%d cells   ·   %s" % [Game.stage_cost(stage), stage.blurb]
+		var story := Game.defense_story(stage)
+		objective.text = "%d cells   ·   %s" % [Game.stage_cost(stage), story if not story.is_empty() else stage.blurb]
 	defense_button.tooltip_text = String(stage.blurb)
 
 
@@ -160,14 +170,49 @@ func close() -> void:
 	set_process(false)
 
 
+func _dialogue(previous: float) -> void:
+	var lines: Array = Vista.DIALOGUE.get(vista.moment, [])
+	var index := floori(age / Vista.LINE_TIME)
+	var talking := index < lines.size()
+	speaker.visible = talking
+	dialogue.visible = talking
+	if talking:
+		# Keep the score’s usual three-tap refrain out of the call and response.
+		score.hush()
+	if talking and previous < index * Vista.LINE_TIME:
+		speaker.text = lines[index][0]
+		dialogue.text = lines[index][1]
+		if index == 1 and vista.moment == 7:
+			score.reply()
+	if vista.moment == 11:
+		if previous < 0.8 and age >= 0.8:
+			score.echo_song()
+		for i in range(0, vista.crew.size(), 4):
+			var cue := 0.85 + 0.22 * i
+			if previous < cue and age >= cue:
+				score.greet(vista.crew[(vista.leader + i) % vista.crew.size()].m.type)
+	elif vista.moment == 15 and previous < 3.65 and age >= 3.65:
+		score.echo_song()
+	elif vista.moment in [5, 6]:
+		for i in 3:
+			var cue := 0.3 + Score.BEAT * i
+			if previous < cue and age >= cue:
+				score.tap(i)
+
+
 func _process(dt: float) -> void:
+	var previous := age
 	age += dt
 	if not observed and age >= (0.75 if settled else Vista.SIGNAL_START + SignalLight.REPLY_DELAY + 1.0):
 		Game.mark_camp_seen()
 		observed = true
-	if pet_name.visible and age - vista.greeting_at > 3.8:
-		pet_name.hide()
 	vista.age = age
+	if vista.moment and previous <= Vista.LINE_TIME * 2:
+		_dialogue(previous)
+	if pet_name.visible:
+		_place_greeting()
+		if age - vista.greeting_at > 3.8:
+			pet_name.hide()
 	vista.queue_redraw()
 
 
@@ -215,9 +260,13 @@ func _greet(i: int) -> void:
 	if not memory.is_empty():
 		pet_name.text += "\n" + memory
 	pet_name.size.y = 20 if memory.is_empty() else 34
-	var at: Vector2 = Vista.RESTS[i]
-	pet_name.position = Vector2(clampf(at.x - 99, 8, 434), at.y - 64 - pet_name.size.y)
+	_place_greeting()
 	pet_name.show()
+
+
+func _place_greeting() -> void:
+	var at := vista.foot(vista.greeted)
+	pet_name.position = Vector2(clampf(at.x - 99, 8, 434), at.y - 64 - pet_name.size.y)
 
 
 func _gui_input(event: InputEvent) -> void:

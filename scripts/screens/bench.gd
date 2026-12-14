@@ -44,9 +44,9 @@ func _rebuild() -> void:
 		add_child(UI.place(hint, 90, 338, 438, 12))
 
 	add_child(UI.place(UI.panel(), 4, 24, 632, 66))
-	var briefing := String(stage["blurb"])
-	if Game.save.get("cleared", {}).is_empty():
-		briefing = "Protect the wreck. Keep the reactor alive long enough to locate Mara’s escape pod."
+	var briefing := Game.defense_story(stage)
+	if briefing.is_empty():
+		briefing = stage.blurb
 	add_child(UI.place(UI.wrap_label(briefing, 620, 8, UI.TEXT), 10, 27, 620, 12))
 	var counters := ", ".join(Game.counters_of(rtype).map(func(t): return Game.type_name(t))) if rtype != "" else ""
 	var resisted := ", ".join(Game.resisted_by(rtype).map(func(t): return Game.type_name(t))) if rtype != "" else ""

@@ -25,6 +25,28 @@ const RESTS := [Vector2(242,280), Vector2(380,274), Vector2(181,261),
 	Vector2(444,292), Vector2(115,286), Vector2(516,266), Vector2(567,291),
 	Vector2(302,224), Vector2(78,244)]
 
+const SHELTERED := [Vector2(189, 245), Vector2(464, 264), Vector2(135, 244),
+	Vector2(417, 284), Vector2(95, 285), Vector2(530, 256), Vector2(571, 288),
+	Vector2(395, 222), Vector2(57, 258)]
+const LANDING := [Vector2(213, 283), Vector2(401, 288), Vector2(237, 249),
+	Vector2(467, 295), Vector2(144, 285), Vector2(529, 266), Vector2(579, 295),
+	Vector2(366, 239), Vector2(91, 248)]
+const DIALOGUE := {
+	5: [["MARA", "See them flinch? It’s our transmitter. Every pulse hurts."]],
+	6: [["PILOT", "I heard our own echo and flew us into the cliff."],
+		["MARA", "I heard it too. Let’s get them out of this noise."]],
+	7: [["PILOT", "I cut our strongest signal. They’re coming out."],
+		["MARA", "Three clicks. From orbit this time!"]],
+	11: [["KESTREL", "How many of you need a lift?"],
+		["KESTREL", "All right, I hear you! I’ll clear the cargo bay."]],
+	15: [["PILOT", "I’m leaving the gate open. Nobody has to come with us."],
+		["MARA", "Look who’s waiting by the landing lights. All of them."]],
+}
+const LINE_TIME := 3.25
+
+var chapter := 0
+var moment := 0
+var leader := 0
 var age := 0.0
 var settled := false
 var waiting := false
@@ -71,11 +93,15 @@ func _ready() -> void:
 		shades.append(Color("#1d2335"))
 
 
-func arrange(rescued: bool, has_mission: bool, first: bool, exhibits: Array[Dictionary], kit: Array[Dictionary]) -> void:
+func arrange(rescued: bool, has_mission: bool, first: bool, exhibits: Array[Dictionary], kit: Array[Dictionary], returned := 0) -> void:
 	settled = rescued
 	waiting = has_mission
 	first_turn = first
 	recovered = kit
+	chapter = 0
+	for item in kit:
+		chapter = maxi(chapter, item.chapter)
+	moment = returned if returned == chapter and DIALOGUE.has(returned) else 0
 	age = 0.0
 	greeted = -1
 	cores.clear()
@@ -88,6 +114,7 @@ func arrange(rescued: bool, has_mission: bool, first: bool, exhibits: Array[Dict
 	var partner := Game.machine_by_id(int(Game.save.get("field_companion", -1)))
 	if not partner.is_empty() and not squad.has(partner):
 		squad.append(partner)
+	leader = maxi(0, squad.find(partner))
 	for i in mini(RESTS.size(), squad.size()):
 		var m: Dictionary = squad[i]
 		var model := Game.model(m.model)
@@ -99,10 +126,14 @@ func arrange(rescued: bool, has_mission: bool, first: bool, exhibits: Array[Dict
 
 
 func companion_at(at: Vector2) -> int:
+	var closest := -1
+	var best := 27.0
 	for i in crew.size():
-		if at.distance_to(RESTS[i] - Vector2(0,25)) < 27:
-			return i
-	return -1
+		var distance := at.distance_to(foot(i) - Vector2(0, 25))
+		if distance < best:
+			best = distance
+			closest = i
+	return closest
 
 
 func greet(i: int) -> void:
@@ -110,10 +141,121 @@ func greet(i: int) -> void:
 	greeting_at = age
 
 
+func _hiding() -> float:
+	if chapter in [5, 6]:
+		return smoothstep(0.55, 1.6, age) if moment == 5 else 1.0
+	if moment == 7:
+		return 1.0 - smoothstep(0.25, 1.8, age)
+	return 0.0
+
+
+func _dawn() -> float:
+	if moment == 15:
+		return smoothstep(2.45, 3.9, age)
+	return float(chapter >= 15)
+
+
+func _arrival(i: int) -> float:
+	if moment != 15:
+		return 1.0
+	var start := 2.75 + 0.1 * i
+	return smoothstep(start, start + 1.25, age)
+
+
+func foot(i: int) -> Vector2:
+	var at: Vector2 = RESTS[i]
+	if chapter >= 15:
+		if moment == 15 and age < 2.75:
+			return at.lerp(Vector2(309, 216), 0.24 * smoothstep(1.27, 2.75, age))
+		var destination: Vector2 = LANDING[i]
+		var threshold := Vector2(309, 216)
+		return threshold.lerp(destination, 0.61 if i > 1 else 0.23).lerp(destination, _arrival(i))
+	return at.lerp(SHELTERED[i], _hiding())
+
+
+func _voice(i: int) -> float:
+	if moment != 11:
+		return 0.0
+	var order := posmod(i - leader, crew.size())
+	var t := age - 0.85 - order * 0.22
+	return sin(PI * clampf(t / 1.2, 0.0, 1.0))
+
+
+func _responses(dish: Vector2) -> void:
+	if chapter in [5, 6]:
+		var t := fposmod(age, SignalLight.PERIOD)
+		for tap in 3:
+			var progress := (t - 0.32 * tap) / 1.15
+			if progress > 0.0 and progress < 1.0:
+				draw_arc(dish, 12 + 174 * progress, -0.31, 1.6, 48,
+					Color("#ff714a", 0.64 * (1.0 - progress)), 1.65, true)
+				_glow(dish, 47, Color("#ff5632"), 0.6 * (1.0 - progress))
+	elif moment == 7:
+		var time := age - LINE_TIME
+		for tap in 3:
+			var brightness := 1.0 - smoothstep(0.03, 0.24, absf(time - 0.31 - tap * 0.18))
+			if brightness > 0.0:
+				_glint(Vector2(333, 104), 40, ICE, brightness)
+				_glint(dish, 20, ICE, brightness * 0.55)
+
+
+func _daybreak() -> void:
+	var dawn := _dawn()
+	if dawn <= 0.0:
+		return
+	var sun := Vector2(285, 167 - 55 * dawn)
+	_fade(0, 141, Color("#fa9061"), 0.49 * dawn)
+	_fade(141, 236, Color("#fa9061"), 0.49 * dawn, true)
+	_glow(sun, 194, Color("#ff9c58"), 0.84 * dawn)
+	_glow(sun, 54, Color("#fff196"), dawn)
+	draw_circle(sun, 11, Color("#fff5cb", dawn), true, -1, true)
+	var twin := sun + Vector2(22, -9)
+	_glow(twin, 24, Color("#91f4e4"), 0.46 * dawn)
+	draw_circle(twin, 4, Color("#d3fff4", dawn), true, -1, true)
+	draw_polyline_colors(PackedVector2Array([sun - Vector2(120, 0), sun, sun + Vector2(128, 0)]),
+		PackedColorArray([Color.TRANSPARENT, Color("#fff4d1", 0.64 * dawn), Color.TRANSPARENT]), 1.3, true)
+
+func _gate() -> void:
+	var opened := smoothstep(0.35, 1.55, age) if moment == 15 else float(chapter >= 15)
+	var glow_color := AMBER.lerp(ICE, opened)
+	for side: int in [-1, 1]:
+		draw_set_transform(Vector2(309 + side * 47, 220), 0, Vector2(-side, 1))
+		var tip := Vector2(47 * cos(opened * 1.86), -20 - 10 * opened)
+		var bar := PackedVector2Array([Vector2(0, -25), tip + Vector2(0, -5), tip + Vector2(0, 8), Vector2(0, -12)])
+		draw_colored_polygon(bar, Color("#5d4b38"))
+		draw_line(bar[0], bar[1], Color("#c4a685"), 1.6, true)
+		draw_line(bar[3], bar[2], Color("#1d2125"), 3.0, true)
+		draw_line(Vector2(0, -18), tip + Vector2(0, 2), Color("#25282a"), 6.5, true)
+		draw_line(Vector2(0, -19), tip + Vector2(0, 1), glow_color, 1.2, true)
+		draw_line(Vector2(-8, 0), Vector2(9, 0), Color("#0e141e97"), 5)
+		draw_rect(Rect2(-6, -34, 12, 34), Color("#1c2228"))
+		draw_rect(Rect2(-5, -32, 7, 31), Color("#986340"))
+		draw_line(Vector2(-3.5, -29), Vector2(-3.5, -4), Color("#e3bc8c"), 1.0)
+		draw_rect(Rect2(-8, -4, 16, 5), Color("#36323a"))
+		draw_line(Vector2(-8, -4), Vector2(8, -4), Color("#ac9376"), 1.6, true)
+		for i in 2:
+			var hinge := Vector2(0, -23 + i * 9)
+			draw_rect(Rect2(hinge - Vector2(6, 3), Vector2(12, 6)), Color("#394149"))
+			draw_circle(hinge, 2.3, Color("#1c2122"))
+			draw_circle(hinge - Vector2(0.4, 0.4), 1.3, Color("#c1ad94"))
+		draw_rect(Rect2(-4, -32, 8, 4), glow_color)
+		_glint(Vector2(0, -30), 17, glow_color, 0.74)
+		draw_set_transform(Vector2.ZERO)
+		if chapter >= 15:
+			for i in 5:
+				var at := Vector2(309 + side * (32 + i * 10), 225 + 17 * i)
+				var strength := _dawn() * (0.72 + 0.25 * sin(4.2 * age + i))
+				_shadow(at, Vector2(8, 2.1))
+				draw_line(at - Vector2(4, 1), at + Vector2(4, 1), Color("#162432"), 5, true)
+				_glow(at, 15, ICE, strength)
+				draw_line(at - Vector2(3, 1), at + Vector2(3, 0), Color(ICE, strength), 2.3, true)
+
+
 func _draw() -> void:
 	var drift := Vector2(2.5 * sin(age * 0.6), 1.4 * cos(age * 0.74))
 	draw_texture_rect(VALLEY, Rect2(Vector2(-4, -9) + drift, Vector2(648, 281)), false, Color("#b7d2ee"))
 	_sky()
+	_daybreak()
 	draw_polygon(ground, shades, uvs, ROCK)
 	for i in grit.size():
 		var p := grit[i]
@@ -123,6 +265,9 @@ func _draw() -> void:
 	_fringe()
 	_wreck()
 	_station()
+	if chapter >= 14:
+		_gate()
+		_fade(0, 299, Color("#ffcc88"), 0.17 * _dawn(), true)
 	_fire()
 	_companions()
 	_foreground()
@@ -143,7 +288,7 @@ func _sky() -> void:
 		var glow := 0.38 + 0.32 * sin(i * 6.7 + age * 1.45)
 		draw_circle(sky_lights[i], 0.25 + i % 3 * 0.15, Color(ICE, glow), true, -1, true)
 	var pass_time := fposmod(age + 0.75, 13.0)
-	if pass_time < 2.0:
+	if pass_time < 2.0 and (moment == 0 or age > LINE_TIME * 2):
 		var head := Vector2(402, 12) + Vector2(-98, 39) * pass_time
 		var brightness := sin(pass_time * PI / 2)
 		draw_polyline_colors(PackedVector2Array([head, head + Vector2(38, -15)]),
@@ -192,7 +337,8 @@ func _wreck() -> void:
 	var t := age - SIGNAL_START
 	_shadow(Vector2(129, 222), Vector2(122, 18))
 	var lamp := draw_ship(self, WRECK, turn)
-	if signaling and t >= 0:
+	_responses(lamp)
+	if signaling and t >= 0 and chapter not in [5, 6, 7]:
 		_glint(lamp, 16.0, SignalLight.HOME, SignalLight.flashes(t))
 		if not settled and t >= SignalLight.REPLY_DELAY:
 			_glint(RIDGE, 18.0, SignalLight.LAMP, SignalLight.flashes(t, true))
@@ -339,16 +485,38 @@ func _companions() -> void:
 		var clock := age + i * 2.7
 		var u := fposmod(clock * 0.14, 1.0)
 		var hop := sin(PI * minf(u * 11, 1.0)) * (5 + i % 3)
-		var at: Vector2 = RESTS[i] + Vector2(4 * sin(clock * 1.45) if pet.air else 0.0, 0)
+		var at := foot(i) + Vector2(4 * sin(clock * 1.45) if pet.air else 0.0, 0)
 		var aim := Vector2(signf(FIRE.x - at.x), -0.1)
+		var voice := _voice(i)
+		var hiding := _hiding()
+		var opacity := 1.0
+		if moment == 15:
+			var step := _arrival(i)
+			opacity = 1.0 - smoothstep(2.1, 2.75, age) + smoothstep(0.0, 0.35, step)
+			if age > 2.75 and step < 0.85:
+				aim.x *= -1.0
+				hop += absf(sin(step * TAU * 1.5)) * 4.5
 		var greet_time := age - greeting_at if i == greeted else 10.0
 		var lift := 2.0 * sin(clock * 2.6) if pet.air else hop
 		if greet_time < 0.9:
 			lift += 9.0 * sin(greet_time / 0.9 * PI)
-		_shadow(at, Vector2(25, 6))
-		at.y -= 6 * pet.zoom + lift
+		if hiding > 0.0:
+			lift *= 1.0 - hiding
+			if chapter in [5, 6]:
+				var pulse := fposmod(age - 0.43, SignalLight.PERIOD)
+				lift -= 5.0 * sin(PI * clampf(pulse, 0.0, 1.0)) * hiding
+		if voice > 0.01:
+			var note := Game.type_color(pet.m.type).lightened(0.54)
+			var call := at - Vector2(-aim.x * 10, 17 * pet.zoom + 10 * voice)
+			_glow(call, 33, note, 0.64 * voice)
+			for j in 3:
+				draw_arc(call, 7 + 5 * j + 9 * voice, -2.35, -0.8, 14, Color(note, voice), 1.2, true)
+		var zoom: float = pet.zoom * (1.0 - 0.20 * hiding)
+		if opacity > 0.4:
+			_shadow(at, Vector2(25, 6))
+		at.y -= 6 * zoom + lift + 6 * voice
 		var attentive := 0.51 if u > 0.87 or greet_time < 0.55 else 0.0
-		Art.creature(self, at, pet.model, pet.zoom, aim, clock, 0.0, 1.0, pet.m.level, attentive)
+		Art.creature(self, at, pet.model, zoom, aim, clock, 0.0, opacity, pet.m.level, maxf(attentive, voice * 0.55))
 
 
 func _draw_keepsake(at: Vector2, chapter: int) -> void:

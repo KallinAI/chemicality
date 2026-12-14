@@ -64,19 +64,21 @@ func _ready() -> void:
 	plate.clip_contents = true
 	plate.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	plate.draw.connect(_draw_plate)
-	add_child(UI.place(plate, 295, 75, 268, 108))
+	add_child(UI.place(plate, 295, 70, 268, 108))
 	issue = UI.label("", 7, UI.ACCENT)
 	plate.add_child(UI.place(issue, 11, 9, 174, 12))
 	gun_name = UI.label("", 14, UI.TEXT)
 	plate.add_child(UI.place(gun_name, 11, 27, 171, 24))
 	details = UI.wrap_label("", 141, 8, UI.DIM)
 	plate.add_child(UI.place(details, 11, 56, 141, 43))
-	var brief := "Bring reactor cells back to the wreck. Stand beside a wild creature to earn its trust, then hold the beacon to get you both home."
-	if not mission.is_empty():
-		brief = String(mission["order"]) + "."
-	add_child(UI.place(UI.wrap_label(brief, 265, 8, UI.TEXT), 298, 186, 265, 40))
+	if mission.is_empty():
+		var brief := "Bring reactor cells back to the wreck. Stand beside a wild creature to earn its trust, then hold the beacon to get you both home."
+		add_child(UI.place(UI.wrap_label(brief, 265, 8, UI.TEXT), 298, 186, 265, 40))
+	else:
+		add_child(UI.place(UI.wrap_label(mission.purpose, 265, 9, Color("#a9f1da")), 298, 180, 265, 26))
+		add_child(UI.place(UI.wrap_label(mission.order, 265, 8, UI.TEXT), 298, 209, 265, 24))
 	if not rule.is_empty():
-		add_child(UI.place(UI.wrap_label("%s  ·  %s" % [rule["name"], rule["tip"]], 265, 7, UI.WARN), 298, 228, 265, 26))
+		add_child(UI.place(UI.wrap_label("%s  ·  %s" % [rule["name"], rule["tip"]], 265, 7, UI.WARN), 298, 236, 265, 16))
 	UI.rule(self, 77, 268, 486, UI.BORDER)
 	add_child(UI.place(UI.label("WASD move   /   Mouse aim & fire   /   Space dash   /   Esc pause", 7, UI.DIM), 78, 278, 294, 14))
 	add_child(UI.place(UI.button("Back", back.emit, 9), 77, 302, 82, 23))
@@ -94,7 +96,7 @@ func _ready() -> void:
 	_show_skill(companions.selected)
 	field_status = UI.label("Preparing field…", 8, UI.DIM)
 	field_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	add_child(UI.place(field_status, 295, 250, 268, 15))
+	add_child(UI.place(field_status, 295, 253, 268, 14))
 	deploy = UI.primary(UI.button("SET OUT", launch.emit, 10))
 	add_child(UI.place(deploy, 442, 301, 121, 25))
 	wheel.configure(weapons, weapon, elapsed_at_entry)
@@ -128,9 +130,9 @@ func _flight_deck() -> void:
 	ship.modulate = Color("#ffd7be")
 	add_child(UI.place(ship, 413, 103, 181, 121))
 	UI.rule(self, 58, 74, 524, UI.WARN)
-	add_child(UI.place(UI.label("SURVEY FLIGHT   08      /      ENGINE FAILURE", 9, UI.WARN), 58, 48, 520, 19))
+	add_child(UI.place(UI.label("SURVEY FLIGHT   08      /      TERRAIN ALERT", 9, UI.WARN), 58, 48, 520, 19))
 	add_child(UI.place(UI.label("Going down", 34, UI.TEXT), 55, 89, 524, 56))
-	add_child(UI.place(UI.wrap_label("MARA   /   That signal’s coming from under the rock. I’ve got no reading on the ship that sent it.", 350, 12, UI.TEXT), 58, 157, 350, 70))
+	add_child(UI.place(UI.wrap_label("MARA   /   I can’t see a ship down there. Pull up! The wind’s pushing us into the ridge!", 350, 12, UI.TEXT), 58, 157, 350, 70))
 	field_status = UI.label("", 8, UI.DIM)
 	add_child(UI.place(field_status, 58, 239, 400, 16))
 	add_child(UI.place(UI.label("WASD   Move      /      Mouse   Look & fire      /      Esc   Pause", 8, UI.TEXT), 58, 274, 336, 20))

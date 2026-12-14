@@ -9,6 +9,7 @@ const Regions := ["nw","n","ne","e","se","s","sw","w"]
 const Step := 1.0 / 30.0
 var failures := 0
 var checked_orders := {}
+var checked_dialogue := {}
 var guided_turns := 0
 var follow_trail := false
 var alternate := false
@@ -58,8 +59,20 @@ func campaign() -> void:
 				push_error("Campaign progression stopped before " + id)
 				quit(1)
 				return
+			var transmission: String = game.defense_contact(stage)
+			if game.defense_story(stage).is_empty():
+				push_error("Missing defense briefing at " + id)
+				failures += 1
 			game.apply_results({"stage":stage,"victory":true,"rows":[],"leftover":0,"points":{},"core_hp":20,"core_max":20,"waves_cleared":10,"waves_total":10})
+			if not game.defense_story(stage).is_empty():
+				push_error("Stale briefing after clearing " + id)
+				failures += 1
+			while not game.pending_find().is_empty():
+				game.let_go()
 			id = game.pending_field_id()
+			if (id.is_empty() and not transmission.is_empty()) or (not id.is_empty() and transmission != game.field_mission(id).contact):
+				push_error("Wrong transmission before chapter %d" % (chapters_seen + 1))
+				failures += 1
 			if id == "":
 				continue
 			stage = game.stage_by_id(id)
@@ -86,6 +99,9 @@ func campaign() -> void:
 	if chapters_seen != 16 or not game.stage_unlocked(game.stage_by_id("beacon")):
 		push_error("Campaign failed to unlock the Beacon finale")
 		failures += 1
+	if requested.is_empty():
+		await check_beacon()
+	print("Radio captions checked: ", checked_dialogue.size())
 	print("HUD layouts checked: ", checked_orders.size(), ", trail steering frames: ", guided_turns)
 	if follow_trail and requested.is_empty() and guided_turns == 0:
 		push_error("No chapter followed a marked bend")
@@ -161,12 +177,76 @@ func play(id: String, rid: String, chapter: int, seed_value: int) -> bool:
 	if not sim.mission_ready() or not game.save.field_missions.has(id) or sim.time > 480:
 		failures += 1
 		print("    FAILED: chapter must complete its objectives and bank the win within 480 s")
+	await check_return(field, chapter)
 	return true
+
+
+func check_return(field, chapter: int) -> void:
+	var record: bool = field.overlay.get_children().any(func(node): return node.get_script() == field.FlightRecord)
+	if field.camp_chapter != chapter or record != (chapter in [6, 14]):
+		push_error("Incorrect first-clear report for chapter %d" % chapter)
+		failures += 1
+	if chapter not in [5, 6, 7, 11, 15]:
+		return
+	field._leave()
+	while main.navigating:
+		await process_frame
+	while not game.pending_find().is_empty():
+		main.current._release_find()
+		while main.navigating:
+			await process_frame
+	var hub = main.current
+	if not hub.camp.visible or not hub.camp.dialogue.visible or hub.camp.vista.moment != chapter:
+		push_error("Camp missed the return from chapter %d" % chapter)
+		failures += 1
+	hub._show_camp(false)
+	hub._show_camp(true)
+	if hub.camp.vista.moment != 0 or hub.camp.dialogue.visible or hub.camp.vista.chapter != chapter:
+		push_error("Reopening camp replayed or reset chapter %d" % chapter)
+		failures += 1
+
+
+func check_beacon() -> void:
+	var stage: Dictionary = game.stage_by_id("beacon")
+	await main.goto("stage", {"stage":stage})
+	var screen = main.current
+	for wave in [4, 12, 22]:
+		screen.map.advance(8.0)
+		screen.battle.wave_started.emit(wave)
+		screen._process(0.0)
+		if screen.battle.total_waves() < wave or screen.radio == null or screen.radio.until <= screen.map.reactor.age:
+			push_error("Missing Beacon approach on wave %d" % wave)
+			failures += 1
+	var waves: int = screen.battle.total_waves()
+	for first_clear in [true, false]:
+		var result: Dictionary = game.apply_results({"stage":stage, "victory":true, "rows":[], "leftover":0, "points":{}, "core_hp":20, "core_max":20, "waves_cleared":waves, "waves_total":waves})
+		await main.goto("results", {"results":result})
+		var departure = main.current.finale
+		if first_clear != is_instance_valid(departure):
+			push_error("Departure should play on the first Beacon victory only")
+			failures += 1
+		elif first_clear:
+			if departure.crew.is_empty() or departure.crew.front().id != game.save.field_companion:
+				push_error("Field companion missing from the ramp")
+				failures += 1
+			departure.skip.pressed.emit()
+			await process_frame
+			if is_instance_valid(departure):
+				push_error("Could not skip departure")
+				failures += 1
+
 
 func check_order(field) -> void:
 	var order: Label = field.objective
 	var detail: Label = field.objective_detail
 	var panel: Rect2 = field.objective_panel.get_global_rect()
+	var radio = field.field_radio
+	if radio.visible and not checked_dialogue.has(radio.words.text):
+		checked_dialogue[radio.words.text] = true
+		var box: Rect2 = radio.get_global_rect()
+		if box.end.y >= panel.position.y or box.position.y < 220 or not box.encloses(radio.words.get_global_rect()) or not box.encloses(radio.speaker.get_global_rect()):
+			push_error("Caption outside the lower HUD: %s, %s" % [radio.words.text, box])
+			failures += 1
 	var key := order.text + "\n" + detail.text
 	if checked_orders.has(key):
 		return

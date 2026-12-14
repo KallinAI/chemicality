@@ -107,10 +107,7 @@
     "res://scripts/chrome.gd",
     "res://scripts/ui.gd",
     "res://scripts/presentation/core_art.gd",
-    "res://scripts/screens/core_recovery.gd",
-    "res://scripts/scavenge/sound_bank.gd",
-    "res://assets/audio/scavenge.res",
-    "res://scripts/presentation/expedition_score.gd"
+    "res://scripts/screens/core_recovery.gd"
   ],
   "ridge_camp": [
     "res://scripts/performance.gd",
@@ -230,6 +227,10 @@
     "res://scripts/scavenge/field_lighting.gd",
     "res://assets/art/scavenge/field/reactor-cell.glb",
     "res://assets/art/scavenge/field/weapon-press.glb",
+    "res://scripts/scavenge/echo_response.gd",
+    "res://assets/art/expedition/survey-ship-v1.png",
+    "res://scripts/presentation/flight_record.gd",
+    "res://scripts/presentation/field_radio.gd",
     "res://scripts/scavenge/crash_flight.gd",
     "res://scripts/scavenge/armory_wheel.gd",
     "res://assets/art/scavenge/field-coils.gdshader",
@@ -238,7 +239,6 @@
     "res://assets/art/scavenge/neon-cyclotron-v1.webp",
     "res://assets/art/scavenge/cinder-scattergun-v1.webp",
     "res://scripts/scavenge/weapon_art.gd",
-    "res://assets/art/expedition/survey-ship-v1.png",
     "res://scripts/scavenge/field_armory.gd",
     "res://scripts/scavenge/wild_packs.gd",
     "res://scripts/scavenge/rounds_view.gd",
@@ -260,6 +260,7 @@
     "res://scripts/icons.gd",
     "res://scripts/chrome.gd",
     "res://scripts/ui.gd",
+    "res://scripts/presentation/field_radio.gd",
     "res://scripts/battle/wave_gen.gd",
     "res://scripts/creature_schema.gd",
     "res://scripts/battle/battle.gd",

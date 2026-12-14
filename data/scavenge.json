@@ -19,10 +19,78 @@
       ]
     }
   },
+  "campaign_defenses": [
+    [
+      "Keep the wreck powered while the radio searches for Mara’s pod.",
+      "Hold the ridge while Mara checks the broken radio she heard a voice through.",
+      "Take the first core. We need eight to light a rescue Beacon.",
+      "Guard the camp while Mara listens for the voice beneath the rock.",
+      "Keep both paths clear while Mara traces the ringing to a colony.",
+      "Hold the pass so we can follow that voice into the colony."
+    ],
+    [
+      "Cover the search for our flight recorder. The rock forgot the date.",
+      "Hold the wreck while Mara fits the echo shard to the reader.",
+      "Get a core for the Beacon and secure the route to the flight log.",
+      "Protect the chart. Kestrel’s pilot is making another pass.",
+      "Hold the two ridges where Mara wants to set up direction finders.",
+      "Clear the ridge so we can plot Kestrel’s return orbit."
+    ],
+    [
+      "Protect the wreck. Kestrel’s next orbit passes right over us.",
+      "Hold the line while we run a cable to the dead transmitter.",
+      "Get the core and secure a path to the starter cell.",
+      "Protect the camp. Our distress call keeps playing without power.",
+      "Hold both paths while Mara tracks the returning signal.",
+      "Secure the mast so we can recover our last moments in the air."
+    ],
+    [
+      "Protect the colony. The echo that drew us here is hurting the creatures.",
+      "Keep the path to the return circuit open. We have to silence our own call.",
+      "Take the core and give us a way to cut the feedback.",
+      "Guard the receiver. Something in orbit just tapped three times.",
+      "Hold both paths while Mara pieces together the old rescue code.",
+      "Secure the codebook site. We need to prove someone is listening."
+    ],
+    [
+      "Protect the wreck. Kestrel needs a location before she can come down.",
+      "Hold the line while Mara checks the clock we broke on impact.",
+      "Take the core and clear the approach to the timing circuit.",
+      "Kestrel sees empty sky at our coordinates. Guard the survey equipment.",
+      "Protect the trail the creatures follow home. We need to measure it.",
+      "Secure the dock so we can send a survey sled along their trail."
+    ],
+    [
+      "Guard the camp while Mara opens a voice link to Kestrel.",
+      "Keep the amplifier safe. It has to reach all the way to orbit.",
+      "Take the core and open a path to the amplifier valve.",
+      "Keep the homing tone off. The creatures can guide Kestrel down.",
+      "Hold both paths while Mara listens to the pauses in the colony’s song.",
+      "Secure the generator so we can send a rhythm the valley can bear."
+    ],
+    [
+      "Guard the first mast. The ridge cuts off our song halfway down.",
+      "Protect the second mast so it can take over beyond the ridge.",
+      "Take the core and secure the crossing between the two masts.",
+      "Guard the landing site. Kestrel has fuel for a single approach.",
+      "Hold both valleys while we check the crosswind at the crash site.",
+      "Clear a path for the survey sled. Mara wants to try the eastern valley."
+    ],
+    [
+      "Keep the landing lights on. The first test drained the camp grid.",
+      "Cover the repair crew while we connect the reserve bank.",
+      "Take the last core. Eight together can power the Beacon.",
+      "Protect the landing lights. We need them on until Kestrel touches down.",
+      "Hold both sides of the dish while Mara tunes it to the creatures’ song.",
+      "Keep the uplink safe. Kestrel is about to cross the ridge."
+    ]
+  ],
   "campaign_missions": [
     {
       "name": "Ridge Rescue",
-      "arrival": "LOG  /  The radio picked up three taps from the ridge. {partner} taps back against my boot.",
+      "purpose": "Bring Mara home alive. Her escape pod is still tapping out a signal.",
+      "contact": "RIDGE  /  Three taps. A pause. Three more. They’re coming from Mara’s pod.",
+      "arrival": "LOG  /  Three taps from Mara’s pod. {partner} answers against my boot.",
       "keepsake": "Surveyor’s field pack",
       "goal": "surveyor",
       "target": 1,
@@ -33,7 +101,9 @@
     },
     {
       "name": "The Echo Bed",
-      "arrival": "MARA  /  Put your ear to that shell. Hear the voice under the ringing?",
+      "purpose": "Free the trapped call so Mara can hear who offered us a ride.",
+      "contact": "MARA  /  I put my broken radio down. The ground kept talking.",
+      "arrival": "MARA  /  My radio broke on impact. So how do I still hear that pilot in the rock?",
       "mission_layout": "listening_yard",
       "keepsake": "Kestrel echo shard",
       "pickup_exit": true,
@@ -46,12 +116,14 @@
         {
           "action": "listening",
           "site": "Resonant mineral colony",
-          "signal": "MARA  /  Kestrel! Check our flight log for a date."
+          "signal": "MARA  /  The stone saved Kestrel’s rescue call. How old is it?"
         }
       ]
     },
     {
       "name": "Buried Dates",
+      "purpose": "Date Kestrel’s call. We need to know if the pilot is still up there.",
+      "contact": "MARA  /  The rock remembers the words, but we need a date. Find our flight log.",
       "arrival": "LOG  /  I keep hearing that pilot say “survivors.” I need to know if she’s still up there.",
       "keepsake": "Dated flight strips",
       "pickup_exit": true,
@@ -75,7 +147,7 @@
         {
           "action": "sequence",
           "site": "Date reader",
-          "signal": "MARA  /  Six days old. Wait. There’s another pass on here.",
+          "signal": "MARA  /  Kestrel called six days before we crashed. Wait, she’s coming back!",
           "code": [
             2,
             1,
@@ -86,8 +158,10 @@
     },
     {
       "name": "Second Bearing",
+      "purpose": "Take two bearings to find where Kestrel will pass overhead.",
+      "contact": "MARA  /  Six days old and still playing. We have one more orbit to reach her.",
       "pickup_exit": true,
-      "arrival": "MARA  /  We know when Kestrel comes back. Give me two bearings and I can tell you where.",
+      "arrival": "MARA  /  Kestrel’s coming back. Give me two bearings and I’ll plot her orbit.",
       "keepsake": "Bearing dial",
       "goal": "relays",
       "target": 2,
@@ -117,13 +191,16 @@
     },
     {
       "name": "Cold Start",
-      "arrival": "LOG  /  {partner} has been sleeping in the transmitter case. Today we’ll fix it together.",
+      "purpose": "Restart the wreck’s transmitter so we can call Kestrel for help.",
+      "contact": "PILOT  /  The transmitter case is warm. Someone’s asleep inside it.",
+      "arrival": "LOG  /  {partner} sleeps in the transmitter case. We’ll fix it together.",
       "keepsake": "Starter cell",
       "pickup_exit": true,
       "goal": "cells",
       "target": 18,
       "order": "Secure the starter cell, bridge the bus, then repair and protect the transmitter",
       "brief": "Recover the starter cell and fit it in the cradle. Enter the code at the power bus, then keep the damaged transmitter clear. Stay within 6 m and your companion can repair it under cover.",
+      "return_line": "I pull the starter cell. The meter drops to zero. I can still feel our distress call through the soles of my boots.",
       "report": "My distress call pours out of the transmitter. {partner} hides under my bunk. I pull the cell. The sound keeps coming.",
       "fieldwork": [
         {
@@ -153,42 +230,48 @@
           "reuse_site": true,
           "seconds": 14,
           "waves": [["skitter", "crawler"]],
-          "signal": "RECORDING  /  Survey vessel falling. Two aboard. Please answer."
+          "signal": "MARA  /  That’s your distress call. I pulled the cell and it’s still playing!"
         }
       ]
     },
     {
       "name": "The Stuck Carrier",
-      "arrival": "MARA  /  Your distress call is coming back louder each time. Help me find what’s feeding it.",
+      "purpose": "Recover the flight log and find out why our distress call keeps getting louder.",
+      "contact": "MARA  /  The creatures hid when our own call came back. We need to find out why.",
+      "arrival": "MARA  /  The louder our echo gets, the further they hide. Find our flight recorder.",
       "keepsake": "Service key",
       "pickup_exit": true,
       "goal": "guardian",
       "target": 1,
       "order": "Trip the feedback fuses, intercept the service key and clear the guardian",
       "brief": "Cut the live fuses to isolate the mast. Intercept the courier and collect its key. Clear the guardian at extraction so Mara can bring the key back to the wreck and read the last approach.",
+      "return_line": "I reach under the bunk. {partner} won’t come out. I sit on the floor until the next pulse passes.",
       "report": "Mara plays our last survey pulse. The valley sent it back as three taps. I thought someone needed help. I flew us into the cliff.",
       "fieldwork": [
         {
           "action": "isolate",
           "site": "Feedback mast",
-          "signal": "MARA  /  The mast is quiet. The courier has the key to our approach log."
+          "signal": "MARA  /  The mast is off. The rock’s still ringing. Get the key from the courier."
         },
         {
           "action": "intercept",
           "site": "Service key",
-          "signal": "MARA  /  I can open the log now. Watch the guardian. It heard us."
+          "signal": "LOG  /  Got the key. Mara, play the last ten seconds before impact."
         }
       ]
     },
     {
       "name": "Break the Loop",
-      "arrival": "LOG  /  I tell Mara I should have turned back. She puts the isolation plug on my map.",
+      "purpose": "Every pulse hurts the creatures. Cut our strongest signal to stop the pain.",
+      "contact": "PILOT  /  They pulled me out of that wreck. I’m turning off the signal.",
+      "arrival": "MARA  /  Every pulse hurts them. If we cut the signal, Kestrel might never hear us.",
       "keepsake": "Isolation plug",
       "pickup_exit": true,
       "goal": "relays",
       "target": 2,
       "order": "Seize the guarded isolation plug, bridge the circuit and shoot the live fuses",
       "brief": "The wreck is feeding our call back into the colony. Every pulse hurts the creatures. Secure the plug, take it to the return circuit and break the live fuses before the links fade. We’ll lose our loudest signal.",
+      "return_line": "I set the last blown fuse beside the receiver. The needle jumps three times. I check the empty socket again.",
       "report": "In the quiet, the creatures crawl out from under the bunks. Then three clicks come from orbit. This time we haven’t sent a thing.",
       "fieldwork": [
         {
@@ -196,25 +279,27 @@
           "site": "Isolation plug",
           "waves": [["crawler", "skitter"], ["brute", "skitter", "crawler"]],
           "pursuit": ["brute", "skitter"],
-          "signal": "MARA  /  I voted to answer too. I remember whose hand was on the map. Get to the return circuit."
+          "signal": "LOG  /  I followed my own echo. I won’t let them pay for it."
         },
         {
           "action": "install",
           "site": "Return circuit",
-          "signal": "MARA  /  Cut the three live fuses. After that, all we’ll have is their song.",
+          "signal": "MARA  /  Three fuses. Then our transmitter goes silent.",
           "timed_link": true
         },
         {
           "action": "isolate",
           "site": "Outgoing coupler",
-          "signal": "Three short clicks from orbit. Then silence.",
+          "signal": "ORBIT  /  Three taps from above. Our transmitter is off.",
           "timed_link": true
         }
       ]
     },
     {
       "name": "The Reply Key",
-      "arrival": "MARA  /  Three clicks. The old rescue code. Find both halves of the book so we can answer.",
+      "purpose": "Send a coded reply. Ask Kestrel to tap a rhythm an echo can’t repeat.",
+      "contact": "MARA  /  No power here, but I still hear taps. Someone’s above us.",
+      "arrival": "MARA  /  Three clicks mean “I’m here.” Let’s ask for a pattern we didn’t send.",
       "keepsake": "Reply codebook",
       "pickup_exit": true,
       "goal": "caches",
@@ -228,12 +313,12 @@
           "site": "Codebook halves",
           "pursuit": ["crawler", "skitter", "skitter"],
           "prop": "cipher",
-          "signal": "MARA  /  Three means “I’m here.” The answer goes on the reader."
+          "signal": "MARA  /  The codebook says we can request a different reply."
         },
         {
           "action": "sequence",
           "site": "Portable code reader",
-          "signal": "LOG  /  We send our answer once. The receiver goes dark.",
+          "signal": "MARA  /  Kestrel, tap twice, wait, then once. I need to know it’s you.",
           "code": [
             3,
             1,
@@ -246,12 +331,14 @@
           "reuse_site": true,
           "seconds": 16,
           "waves": [["skitter", "crawler", "skitter"], ["brute", "crawler", "skitter"]],
-          "signal": "KESTREL · DATA  /  Signal received. Send your position."
+          "signal": "ORBIT  /  Two taps. A pause. One more. It’s Kestrel!"
         }
       ]
     },
     {
       "name": "Missing Fix",
+      "purpose": "Fix the crash clock so Kestrel can find our camp.",
+      "contact": "MARA  /  I decoded the rest of Kestrel’s message. She needs our position.",
       "arrival": "LOG  /  Kestrel wants our position. The wreck’s clock stopped when we hit.",
       "keepsake": "Timing cartridge",
       "pickup_exit": true,
@@ -276,13 +363,15 @@
         {
           "action": "track",
           "site": "Navigation return",
-          "signal": "KESTREL · DATA  /  Empty sky. Check your altitude."
+          "signal": "MARA  /  Kestrel just sent our fix back. There’s only sky at that altitude."
         }
       ]
     },
     {
       "name": "Drift Tables",
-      "arrival": "MARA  /  {partner} keeps taking the same path home. Let’s see where it leads the sled.",
+      "purpose": "Follow the creatures’ trail to show Kestrel our true altitude.",
+      "contact": "PILOT  /  Our map puts us in the sky. The creatures always find the way home.",
+      "arrival": "MARA  /  We’re a kilometre off. Let’s follow the trail the creatures take home.",
       "keepsake": "Drift tables",
       "pickup_exit": true,
       "goal": "caches",
@@ -301,31 +390,34 @@
           "site": "Calibration sled",
           "seconds": 20,
           "waves": [["skitter", "crawler"], ["brute", "skitter", "crawler"]],
-          "signal": "MARA  /  There. That little dip on the line is our front step."
+          "signal": "MARA  /  The end of their trail puts us right at my bunk. Send that fix."
         }
       ]
     },
     {
       "name": "A Voice on the Wire",
-      "arrival": "LOG  /  I’ve practised asking for two seats. {partner} climbs into my lap. I cross out “two.”",
+      "purpose": "Open a voice link. We need room for everyone at camp.",
+      "contact": "MARA  /  The pilot needs a head count. How many seats should I ask for?",
+      "arrival": "LOG  /  I wrote “two seats.” Then {partner} climbed into my lap.",
       "keepsake": "Amplifier valve",
       "pickup_exit": true,
       "goal": "cells",
       "target": 24,
       "order": "Recover the valve, fit it to the amplifier and defend the open voice link",
       "brief": "Recover the amplifier valve and fit it. The voice link needs a few uninterrupted seconds. Keep the amplifier clear until Kestrel can hear the whole question.",
+      "return_line": "The amplifier works. I carry the open radio to the fire and hold it out to {partner}.",
       "report": "“How many of you?” I let {partner} answer. Every bunk joins in. After a long, noisy minute the pilot says, “I’ll clear the cargo bay.”",
       "fieldwork": [
         {
           "action": "assault",
           "site": "Amplifier valve",
           "waves": [["brute", "crawler", "skitter"]],
-          "signal": "MARA  /  Bring that valve to the amplifier. I want them to hear everyone."
+          "signal": "LOG  /  I cross out “two.” Everyone who got us this far is coming home."
         },
         {
           "action": "install",
           "site": "Voice amplifier",
-          "signal": "KESTREL  /  I hear two people. What’s that noise behind you?"
+          "signal": "KESTREL  /  There you are! It’s good to hear a human voice."
         },
         {
           "action": "defend",
@@ -333,13 +425,15 @@
           "reuse_site": true,
           "seconds": 11,
           "waves": [["skitter", "crawler", "brute"], ["crawler", "skitter"]],
-          "signal": "KESTREL  /  We’ll make room. Give me a signal I can follow down."
+          "signal": "KESTREL  /  The line is clear. Put me through to the rest of your crew."
         }
       ]
     },
     {
       "name": "Open Channel",
-      "arrival": "MARA  /  A full-power homing tone would start the loop again. Listen to the gaps in their song.",
+      "purpose": "Send the creatures’ song in short bursts so the valley stays quiet.",
+      "contact": "KESTREL  /  Cargo bay’s clear. Can your crew give me a song to follow?",
+      "arrival": "MARA  /  A steady tone would hurt them again. Listen to the gaps in their song.",
       "keepsake": "Tone generator",
       "pickup_exit": true,
       "goal": "guardian",
@@ -352,17 +446,19 @@
           "action": "isolate",
           "site": "Guarded service panel",
           "pursuit": ["brute", "skitter", "crawler"],
-          "signal": "MARA  /  The tone’s off. They’re coming after you. Track the gaps in the song."
+          "signal": "MARA  /  They pause after each note. Try sending in the gaps."
         },
         {
           "action": "track",
           "site": "Tracking head",
-          "signal": "KESTREL  /  That’s clear all the way up here. There’s movement by your exit."
+          "signal": "KESTREL  /  I can follow that song all the way down."
         }
       ]
     },
     {
       "name": "Hand-Off",
+      "purpose": "Carry the song over the ridge so Kestrel can follow it all the way down.",
+      "contact": "KESTREL  /  I lose the tune at the ridge. Can you reach the other side?",
       "pickup_exit": true,
       "arrival": "KESTREL  /  The ridge cuts you off halfway down. I need the second mast to pick up the tune.",
       "keepsake": "Phase bridge",
@@ -394,31 +490,34 @@
           "reuse_site": true,
           "seconds": 18,
           "waves": [["crawler", "crawler", "skitter"], ["brute", "skitter"]],
-          "signal": "KESTREL  /  I can hear you on both sides. I’m coming down."
+          "signal": "KESTREL  /  Both masts are clear. Where can I land?"
         }
       ]
     },
     {
       "name": "Landing Window",
-      "arrival": "KESTREL  /  Fuel for one approach. Show me a way in that won’t put me through the cliff.",
+      "purpose": "Kestrel has fuel for one approach. Find a safer route than ours.",
+      "contact": "MARA  /  The needles on our wind gauge are bending. I’ve seen this before.",
+      "arrival": "KESTREL  /  I’ve got fuel for one approach. Show me how to miss that cliff.",
       "keepsake": "Landing survey",
       "pickup_exit": true,
       "goal": "caches",
       "target": 2,
       "order": "Collect wind records, dash the approach gate and escort the landing survey sled",
       "brief": "Retrieve both wind records, dash through the gate and stay within 6 m of the survey sled. Shoot its gold brake latch at the boundary. Clear the path to the dock so Kestrel can see the crosswind that caught us.",
+      "return_line": "I hand Mara the chart pencil. She draws a green line over the ridge, right past the spot where we crashed.",
       "report": "I trace our old descent over the wind chart. Mara moves my finger one valley east. “Take her this way.” This time I listen.",
       "fieldwork": [
         {
           "action": "recover",
           "site": "Wind records",
           "prop": "wind",
-          "signal": "MARA  /  Crosswind at the lip. The gate leads to the survey sled."
+          "signal": "LOG  /  That crosswind gave us no room to turn. I almost sent her the same way."
         },
         {
           "action": "boost",
           "site": "Approach gate",
-          "signal": "MARA  /  Keep close. If the brake catches, shoot the gold latch."
+          "signal": "MARA  /  Try the east valley. The sled will show us if it’s clear."
         },
         {
           "action": "escort",
@@ -432,13 +531,16 @@
     },
     {
       "name": "Reserve Power",
-      "arrival": "LOG  /  The lights go out during the test. In the dark, {partner} keeps the beat.",
+      "purpose": "Charge the reserve so the landing lights stay on for the whole crew.",
+      "contact": "PILOT  /  Every lamp went out at once. The creatures kept singing in the dark.",
+      "arrival": "LOG  /  The lights went out. In the dark, {partner} kept the beat.",
       "keepsake": "Reserve cell",
       "pickup_exit": true,
       "goal": "cells",
       "target": 30,
       "order": "Switch power, dash the bypass, cut the feeder and route power to the reserve bank",
       "brief": "Enter the emergency code, dash through the bypass and cut the primary fuses. Charge the reserve. From inside a relay ring, shoot its light to choose SHIELD for protection or DRIVE for triple speed while exposed.",
+      "return_line": "Mara packs the last reserve cell. I leave the camp gate open for the night. In the morning, we’ll see who wants to come.",
       "report": "Mara packs the last reserve cell. I open the camp gate so nobody has to come with us. At dawn they’re all waiting beside the landing lights.",
       "fieldwork": [
         {
@@ -468,14 +570,16 @@
           "reuse_site": true,
           "seconds": 18,
           "waves": [["brute", "skitter"], ["crawler", "crawler", "skitter"]],
-          "signal": "MARA  /  That’ll keep the Beacon lit. Get the last signal through."
+          "signal": "MARA  /  The lights are back. Let’s leave the gate open tonight."
         }
       ]
     },
     {
       "name": "Final Handshake",
+      "purpose": "Guide Kestrel in. Your companion and the crew at camp can shield the link.",
+      "contact": "KESTREL  /  Little lights all along the runway. I see your crew.",
       "pickup_exit": true,
-      "arrival": "KESTREL  /  I see your crater. I’ve cleared the whole cargo deck for your crew. Guide me in.",
+      "arrival": "KESTREL  /  I see the landing lights, and a lot of little faces. Bring me in.",
       "keepsake": "Handshake key",
       "goal": "relays",
       "target": 2,
@@ -518,7 +622,7 @@
           "reuse_site": true,
           "seconds": 22,
           "waves": [["crawler", "skitter", "skitter"], ["brute", "crawler", "crawler"], ["brute", "skitter", "crawler", "skitter"]],
-          "signal": "KESTREL  /  I have your signal. Meet the pickup and get back to camp. I’ll follow the Beacon in."
+          "signal": "KESTREL  /  I’ve locked onto the Beacon. Get back to camp and keep it lit!"
         }
       ]
     }

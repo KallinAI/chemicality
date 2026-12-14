@@ -408,6 +408,26 @@ func field_mission(id: String) -> Dictionary:
 	return mission
 
 
+func defense_story(stage: Dictionary) -> String:
+	if stage.is_empty() or save.get("cleared", {}).has(stage.id):
+		return ""
+	if stage.get("finale", false):
+		return "Hold the Beacon until Kestrel lands. Everyone at camp is counting on us."
+	var leg := region_tier(stage.region)
+	return scavenge.campaign_defenses[leg][_stage_order(stage) - 2]
+
+
+func defense_contact(stage: Dictionary) -> String:
+	if stage.get("finale", false):
+		return ""
+	var leg := region_tier(stage.region)
+	var slot := String(stage.id).trim_prefix(stage.region)
+	var first := "1" if leg == 0 else "2"
+	if slot != first and slot != "3b":
+		return ""
+	return scavenge.campaign_missions[leg * 2 + int(slot == "3b")].contact
+
+
 func companion_memory(m: Dictionary) -> String:
 	var friend := String(m.get("field_friend", ""))
 	if friend == "Mara":

@@ -12,6 +12,7 @@ func check_presentation() -> void:
 	check_field_gear()
 	check_weapon_cycles()
 	await check_preparation_draw()
+	check_radio()
 	await check_briefing()
 	await check_field_directions()
 	print("PRESENTATION CHECKS failures=", failures)
@@ -150,6 +151,31 @@ func check_preparation_draw() -> void:
 	await process_frame
 
 
+func check_radio() -> void:
+	var radio = load("res://scripts/presentation/field_radio.gd").new()
+	var response = load("res://scripts/scavenge/echo_response.gd")
+	root.add_child(radio)
+	radio.transmit("MARA  /  Listen.", 1.0, true)
+	radio.transmit("Repair complete", 1.5)
+	check(radio.words.text == "Listen.", "mission dialogue survives a routine repair")
+	radio.transmit("LOG  /  I hear it.", 1.8, true)
+	radio.sync(4.7, 311)
+	check(radio.words.text == "I hear it." and radio.speaker.text == "PILOT", "the next speaker waits for Mara")
+	for beat in [response.TAPS, response.ANSWER]:
+		radio.transmit("ORBIT  /  Reply received.", 10.0, true, beat, response.FIRST_TAP)
+		radio.sync(10.3, 311)
+		check(not radio.visible, "the circuit falls silent before the reply")
+		var start: float = 10.0 + response.FIRST_TAP
+		for i in 2:
+			radio.sync(start + beat[i] + 0.02, 311)
+			check(radio.visible and radio.words.text.count("Tap.") == i + 1, "the caption follows tap %d" % (i + 1))
+		radio.sync(start + 0.75, 311)
+		check((radio.words.text == "Reply received.") == (beat == response.TAPS), "the extra pause distinguishes Kestrel’s answer")
+		radio.sync(start + 1.1, 311)
+		check(radio.words.text == "Reply received.", "the last tap reveals the reply")
+	radio.free()
+
+
 func check_briefing() -> void:
 	var game = root.get_node("Game")
 	game.persist = false
@@ -165,6 +191,9 @@ func check_briefing() -> void:
 	armory.mission = game.scavenge.campaign_missions[-1]
 	root.add_child(armory)
 	await process_frame
+	var displayed: Array = armory.find_children("*", "Label", true, false)
+	for line in [armory.mission.purpose, armory.mission.order]:
+		check(displayed.any(func(label): return label.text == line and label.visible), "armory shows the mission stakes and steps before Brief")
 	armory._show_mission_brief()
 	await process_frame
 	var briefing: Control = armory.mission_brief

@@ -21,6 +21,9 @@ const FieldLighting = preload("res://scripts/scavenge/field_lighting.gd")
 const REACTOR_CELL = preload("res://assets/art/scavenge/field/reactor-cell.glb")
 const WEAPON_PRESS = preload("res://assets/art/scavenge/field/weapon-press.glb")
 const RESCUE_COLOR := Color("#a8f6d1")
+const EchoResponse = preload("res://scripts/scavenge/echo_response.gd")
+const FlightRecord = preload("res://scripts/presentation/flight_record.gd")
+const FieldRadio = preload("res://scripts/presentation/field_radio.gd")
 const CrashFlight = preload("res://scripts/scavenge/crash_flight.gd")
 const Armory = preload("res://scripts/scavenge/field_armory.gd")
 const FieldPreparation = preload("res://scripts/scavenge/field_preparation.gd")
@@ -103,9 +106,9 @@ var upgrade_detail: Label
 var upgrade_until := 0.0
 var gun: Control
 var overlay: Control
-var field_radio: Label
-var radio_panel: ColorRect
-var radio_until := 0.0
+var field_radio: FieldRadio
+var echo_response: EchoResponse
+var camp_chapter := 0
 var operation_notice_until := 0.0
 var toast: Label
 var toast_time := 0.0
@@ -1064,13 +1067,8 @@ func _build_hud() -> void:
 	cells_label = UI.label("", 16, UI.CHARGE)
 	cells_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	hud.add_child(UI.place(cells_label, 568, 320, 51, 22))
-	radio_panel = UI.rect(Color("#07161ee8"))
-	hud.add_child(UI.place(radio_panel, 10, 26, 318, 32))
-	radio_panel.add_child(UI.place(UI.rect(RESCUE_COLOR), 0, 0, 2, 32))
-	field_radio = UI.wrap_label("", 298, 8, RESCUE_COLOR)
-	field_radio.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	radio_panel.add_child(UI.place(field_radio, 10, 0, 298, 32))
-	radio_panel.hide()
+	field_radio = FieldRadio.new()
+	hud.add_child(field_radio)
 	toast = UI.outlined(UI.label("", 9, UI.CHARGE), 2)
 	toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud.add_child(UI.place(toast, 170, 204, 300, 14))
@@ -1649,7 +1647,6 @@ func _update_hud() -> void:
 		var fixing := sim.companion_work().is_finite()
 		UI.set_text(companion_status, "Repairing core" if fixing else "Covering you")
 		companion_status.modulate = PARTNER_COLOR if fixing else UI.DIM
-	radio_panel.visible = sim.time < radio_until
 	if displayed_hp != sim.hp:
 		if (displayed_hp < 30) != (sim.hp < 30) or displayed_hp < 0.0:
 			hp_label.add_theme_color_override("font_color", UI.BAD if sim.hp < 30 else UI.TEXT)
@@ -1717,6 +1714,7 @@ func _update_hud() -> void:
 		_set_objective(action, detail)
 	else:
 		_show_orders()
+	field_radio.sync(sim.time, objective_panel.position.y)
 
 
 func _set_objective(order: String, detail: String) -> void:
@@ -1804,6 +1802,8 @@ func _show_fieldwork() -> void:
 	var work := sim.fieldwork
 	var step: Dictionary = work.steps[work.index]
 	var goal: String = work.instruction(not sim.companion.is_empty())
+	if step.action == "defend" and sim.mission.get("chapter") == 11 and work.inside_zone and work.entered and not work.jammed and work.hostiles_left == 0:
+		goal = "Keep the line open for the whole camp"
 	var at: Vector2 = work.station()
 	var route := _route_hint(at)
 	if work.needs_restart:
@@ -1830,6 +1830,8 @@ func _show_fieldwork() -> void:
 				detail = route + "   ·   Or shoot the front seam"
 		elif colony.beat == 3:
 			detail = ("North passage open" if colony.service_used or colony.choice == "caller" else "Watch the east approach") + "   ·   " + route
+	elif step.action == "isolate" and sim.mission.get("chapter") == 7:
+		goal = "Silence the echo   ·   shoot lit fuse %d/3" % (work.fuse_hits + 1)
 	elif step.action == "sequence":
 		var next := int(step.code[work.code_step])
 		goal = "Shoot contact %d on %s" % [next, step.site]
@@ -1879,9 +1881,21 @@ func _say(text: String, col := UI.CHARGE) -> void:
 	toast_time = 1.6
 
 
-func _radio(text: String) -> void:
-	UI.set_text(field_radio, text)
-	radio_until = sim.time + clampf(2.0 + text.length() * 0.045, 5.0, 12.0)
+func _radio(text: String, story := false) -> void:
+	field_radio.transmit(text, sim.time, story)
+
+
+func _station_signal(ev: Dictionary) -> void:
+	var chapter := int(sim.mission.chapter)
+	var work := sim.fieldwork
+	if not work.active() and chapter in [7, 8]:
+		var taps := EchoResponse.TAPS if chapter == 7 else EchoResponse.ANSWER
+		field_radio.transmit(ev.signal, sim.time, true, taps, EchoResponse.FIRST_TAP)
+	else:
+		_radio(ev.signal, not work.active() or chapter in [7, 8, 11, 14])
+	if chapter == 11 and work.index == 2:
+		sfx.reply()
+		companion_greet_at = sim.time
 
 
 # --- Frames and input -----------------------------------------------------------
@@ -2068,12 +2082,12 @@ func _react(ev: Dictionary) -> void:
 				if ally.id != sim.companion.id:
 					reply = "CAMP  /  %s answered %s. They’re all singing. Shield up!" % [ally.name, sim.companion.name]
 					break
-			_radio(reply)
+			_radio(reply, true)
 			_burst(ev.at, RESCUE_COLOR, 16, 0.085, 2.0)
 			sfx.echo_song()
 		"field_operation", "field_power", "field_brake", "field_disabled", "field_repaired":
 			# Routine repair updates already appear on the core. Let the pilot finish speaking.
-			if sim.time >= radio_until or ev.type not in ["field_operation", "field_repaired"]:
+			if sim.time >= field_radio.until or ev.type not in ["field_operation", "field_repaired"]:
 				_radio(ev.text)
 			minimap_cell = Vector2i(-1, -1)
 			var warning: bool = ev.type == "field_disabled" or (ev.type == "field_brake" and ev.locked)
@@ -2120,9 +2134,7 @@ func _react(ev: Dictionary) -> void:
 			_say("%s · 1/2 recovered" % ev.site, UI.WARN)
 			sfx.play("armory_latch", 0.7)
 		"station_done":
-			_radio(ev["signal"])
-			if String(ev["signal"]).begins_with("Three short clicks"):
-				_taps()
+			_station_signal(ev)
 			sfx.play("armory_latch", 0.7)
 			minimap_cell = Vector2i(-1,-1)
 		"companion_call":
@@ -2175,7 +2187,7 @@ func _react(ev: Dictionary) -> void:
 				_say("+%d cells" % int(ev["amount"]))
 				if touchdown and ev.kind == "cache":
 					minimap_cell = Vector2i(-1, -1)
-					if sim.time >= radio_until:
+					if sim.time >= field_radio.until:
 						_radio("LOG  /  The pack still has a charge. Maybe the field radio can pick up Mara’s pod.")
 		"windup":
 			sfx.play("windup_" + String(ev["kind"]), _volume_of(ev["id"]))
@@ -2299,7 +2311,7 @@ func _react(ev: Dictionary) -> void:
 				companion_greet_at = sim.time
 				# The caller's reply is a story beat on this same simulation step.
 				var colony = sim.fieldwork.authored_operation() if sim.working_route() else null
-				if sim.time >= radio_until and colony == null:
+				if sim.time >= field_radio.until and colony == null:
 					var name_tag := String(sim.companion.name)
 					if Game.save.get("survivor_home", false):
 						if companion_actor.eager:
@@ -2488,6 +2500,8 @@ func _sync_world(dt: float) -> void:
 			station_view = FieldworkView.new(sim)
 			world.add_child(station_view)
 		station_view.sync(sim)
+	if echo_response != null:
+		echo_response.sync(sim, companion_actor, sfx)
 	if companion_actor != null and companion_cast != null:
 		_sync_partner(dt)
 	if ridge != null:
@@ -2761,6 +2775,9 @@ func _begin() -> void:
 		call_meter = UI.rect(call_color)
 		hud.add_child(UI.place(call_meter, 19, 302, 108, 3))
 	sfx.start_field(sim, touchdown)
+	if EchoResponse.applies(sim):
+		echo_response = EchoResponse.new()
+		world.add_child(echo_response)
 	if touchdown:
 		landing_hull.hide()
 		flight = CrashFlight.new()
@@ -2773,7 +2790,7 @@ func _begin() -> void:
 	if sim.mission.is_empty() and Game.save.get("survivor_home", false) and not sim.companion.is_empty():
 		_field_check_in()
 	if sim.mission.has("arrival"):
-		_radio(Game.field_message(sim.mission.arrival))
+		_radio(Game.field_message(sim.mission.arrival), true)
 		if sim.mission.get("chapter") == 1:
 			_taps()
 	_update_hud()
@@ -2840,11 +2857,22 @@ func _abandon() -> void:
 
 func _chapter_report(res: Dictionary) -> void:
 	var title := "%02d  /  %s" % [sim.mission.chapter, sim.mission.name]
-	var box := _panel(title, UI.GOOD, Rect2(112, 64, 416, 216))
-	box.add_child(UI.place(UI.label("BACK AT CAMP", 8, UI.GOOD), 445, 80, 68, 14))
+	var chart := camp_chapter in [6, 14]
+	var panel := _panel(title, UI.GOOD, Rect2(112, 12, 416, 336) if chart else Rect2(112, 64, 416, 216))
+	panel.add_child(UI.place(UI.label("BACK AT CAMP", 8, UI.GOOD), 445, 28 if chart else 80, 68, 14))
+	var box := panel
+	if chart:
+		var record := FlightRecord.new()
+		record.approach = camp_chapter == 14
+		record.sfx = sfx
+		panel.add_child(UI.place(record, 128, 58, 384, 112))
+		box = Control.new()
+		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		panel.add_child(UI.place(box, 0, 68, 640, 292))
 	var found := String(res.creature)
 	var text_width := 384 if found.is_empty() else 260
-	box.add_child(UI.place(UI.wrap_label(Game.field_message(sim.mission.report), text_width, 10, UI.TEXT), 128, 113, text_width, 70))
+	var passage: String = sim.mission.get("return_line", sim.mission.report) if camp_chapter > 0 else sim.mission.report
+	box.add_child(UI.place(UI.wrap_label(Game.field_message(passage), text_width, 10, UI.TEXT), 128, 113, text_width, 70))
 	var returned := "Brought back  /  " + String(sim.mission.keepsake)
 	box.add_child(UI.place(UI.label(returned, 9, UI.ACCENT), 128, 184, text_width, 14))
 	if not found.is_empty():
@@ -2869,8 +2897,10 @@ func _finish() -> void:
 	if banked:
 		return
 	banked = true
-	sfx.end_field(sim.state == "extracted")
 	var res: Dictionary = sim.result()
+	var first: bool = res.field_mission != "" and not Game.save.field_missions.has(res.field_mission)
+	var chart: bool = first and sim.mission.get("chapter") in [6, 14]
+	sfx.end_field(sim.state == "extracted" and not chart)
 	var found_cells := int(res.kept)
 	if touchdown:
 		if flight != null:
@@ -2887,6 +2917,8 @@ func _finish() -> void:
 		report.add_child(UI.place(UI.primary(UI.button("WRECK CAMP", _leave, 10)), 332, 240, 136, 24))
 		return
 	res.kept = Game.bank_scavenge(res, region)
+	if first and Game.save.field_missions.has(res.field_mission):
+		camp_chapter = int(sim.mission.chapter)
 	res["reserve"] = res.kept - found_cells
 	if res["field_mission"] != "":
 		_chapter_report(res)
@@ -2913,4 +2945,4 @@ func _finish() -> void:
 
 func _leave() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	main.goto("hub", {"show_camp": touchdown or sim.state == "extracted"})
+	main.goto("hub", {"show_camp": touchdown or sim.state == "extracted", "camp_chapter": camp_chapter})

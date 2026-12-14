@@ -5,6 +5,7 @@ extends Control
 ## params: {stage, bot?: bool, replay?: {seed, bench, actions}}
 
 const UI = preload("res://scripts/ui.gd")
+const FieldRadio = preload("res://scripts/presentation/field_radio.gd")
 const Evolution = preload("res://scripts/evolution.gd")
 const Battle = preload("res://scripts/battle/battle.gd")
 const MapView = preload("res://scripts/battle/map_view.gd")
@@ -60,6 +61,8 @@ var preview_label: RichTextLabel
 var hover_card: Control
 var hover_unit = null
 var toast_box: VBoxContainer
+var radio: FieldRadio
+var transmission := ""
 var banner: Label
 var idle_info: Control
 var core_meter: ColorRect
@@ -97,7 +100,7 @@ func _ready() -> void:
 	battle.toast.connect(_on_toast)
 	battle.ended.connect(_on_ended)
 	battle.offer_changed.connect(_on_offer_changed)
-	battle.wave_started.connect(func(_n): _set_draft_hidden(true))
+	battle.wave_started.connect(_wave_started)
 	_build()
 	if replay_mode:
 		_on_toast("REPLAY %s" % String(replay.get("run", "")), UI.WARN)
@@ -165,6 +168,11 @@ func _build() -> void:
 	toast_box.add_theme_constant_override("separation", 0)
 	add_child(UI.place(toast_box, 40, TOP_H + 4, 400, 80))
 
+	if not replay_mode and not Game.save.cleared.has(battle.stage.id):
+		transmission = Game.defense_contact(battle.stage)
+		if not transmission.is_empty() or battle.stage.get("finale", false):
+			radio = FieldRadio.new()
+			add_child(radio)
 	_build_draft()
 
 	banner = UI.outlined(UI.label("", 24, UI.TEXT), 6)
@@ -433,6 +441,11 @@ func _process(delta: float) -> void:
 	map.placing = placing
 	var presentation_delta := 0.0 if paused else delta
 	map.advance(presentation_delta)
+	if radio != null:
+		radio.sync(map.reactor.age, 65, SIDE_X * 0.5)
+		if placing != null or radio.get_global_rect().has_point(get_global_mouse_position()) or finished:
+			radio.hide()
+		toast_box.position.y = 66.0 if radio.visible else TOP_H + 4.0
 	var hp := float(battle.core_hp) / float(battle.core_max)
 	core_meter_trail = maxf(hp, move_toward(core_meter_trail, hp, presentation_delta * 0.66))
 	if is_instance_valid(drag_preview):
@@ -751,6 +764,24 @@ func _cycle_target() -> void:
 	var modes: Array = Battle.TARGET_MODES
 	var next: String = modes[(modes.find(selected.target_mode) + 1) % modes.size()]
 	battle.act("target", {"unit": selected.uid, "mode": next})
+
+
+func _wave_started(number: int) -> void:
+	_set_draft_hidden(true)
+	if radio == null:
+		return
+	var line := ""
+	var final: bool = battle.stage.get("finale", false)
+	if final:
+		match number:
+			4: line = "KESTREL  /  I’m over the east ridge. I’ve got the song."
+			12: line = "MARA  /  The lights are holding. I can see her through the clouds."
+			22: line = "KESTREL  /  Wheels down. Hold that last stretch for me."
+	elif number == ceili(battle.total_waves() * 0.5):
+		line = transmission
+	if not line.is_empty():
+		radio.transmit(line, map.reactor.age, true)
+		map.signal_received(final and number >= 12)
 
 
 func _on_wave_pressed() -> void:

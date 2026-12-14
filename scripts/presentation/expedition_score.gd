@@ -203,19 +203,24 @@ func return_home() -> void:
 	_after(1.05, "glass", 1.0, 0.22)
 
 
-static func ending(parent: Node) -> void:
-	var score = new()
-	parent.add_child(score)
-	score.set_process(true)
-	score._signal(0.14, 0.33)
-	score._after(0.80, "choir", 0.66667, 0.29)
-	score._after(1.25, "choir", 1.0, 0.22)
-	score._after(1.60, "glass", 1.25, 0.25)
-	score._after(1.92, "glass", 1.5, 0.22)
-	score._after(2.56, "glass", 2.0, 0.26)
-	score._after(2.56, "choir", 1.0, 0.27)
-	score._after(2.88, "choir", 1.5, 0.18)
-	score._after(3.52, "glass", 1.0, 0.18)
+func ending(call_at: float, reply_at: float, latch_at: float) -> void:
+	set_process(true)
+	_after(0.1, "wind", 1.1, 0.11)
+	_after(0.55, "armory_latch", 0.65, 0.22)
+	_after(1.35, "chassis_land", 0.75, 0.32)
+	_signal(call_at, 0.46)
+	for i in TAPS.size():
+		_after(reply_at + i * BEAT, "hull", TAPS[i] * 0.75, 0.43)
+	var pitch: float = VOICE.get(partner, 1.0)
+	_after(reply_at + 0.83, "purr" if pitch < 0.95 else "chirrup", pitch, 0.25)
+	_after(latch_at, "chassis_land", 0.69, 0.4)
+	_after(latch_at, "wind", 1.50, 0.29)
+	_after(latch_at, "choir", 1.0, 0.25)
+	_after(latch_at + 0.35, "choir", 1.5, 0.18)
+	_after(latch_at + 0.64, "glass", 1.25, 0.25)
+	_after(latch_at + 0.96, "glass", 1.5, 0.22)
+	_after(latch_at + 1.6, "glass", 2.0, 0.26)
+	_after(latch_at + 2.1, "glass", 1.0, 0.18)
 
 
 func _after(delay: float, clip: String, pitch: float, level: float) -> void:
