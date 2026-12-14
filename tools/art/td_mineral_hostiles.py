@@ -1,4 +1,4 @@
-"""Bake distance-driven TD mineral locomotion; Python 3 + Pillow, no runtime meshes.
+"""Bake TD mineral gaits and wingbeats with Python 3 and Pillow.
 
 Run python3 tools/art/td_mineral_hostiles.py with an imported project and Godot on PATH.
 A real graphics context is needed for the field rigs. Linux CI can use xvfb-run -a.
@@ -16,7 +16,7 @@ from PIL import Image, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / "assets/art/expedition/td-mineral-hostiles-v1.png"
-KINDS = ("crawler", "skitter", "brute", "titan", "warden", "behemoth", "colossus")
+KINDS = ("crawler", "skitter", "brute", "titan", "warden", "behemoth", "colossus", "shardwing")
 CELL, BODY, FRAMES = 56, 48, 12
 TURN_FRAMES = FRAMES // 2
 DIRECTIONS = 8

@@ -1,6 +1,6 @@
 {
   "touchdown": {
-    "map_size": 25, "rooms": 3, "caches": 0, "medkits": 0,
+    "map_size": 25, "rooms": 3, "shardwing_roosts": 0, "caches": 0, "medkits": 0,
     "guardian": "", "room_packs": [["crawler"]], "region_rules": {},
     "reinforce_every": 3600, "extract_seconds": 2.8,
     "extraction": {"hold_radius": 3.5, "waves": []}
@@ -177,14 +177,14 @@
         {
           "action": "track",
           "site": "East direction finder",
-          "signal": "MARA  /  I’ve got both lines. Keep them off the predictor.",
+          "signal": "MARA  /  Both lines are in. Shardwing over the predictor! Sidestep when its wings flare.",
           "timed_link": true
         },
         {
           "action": "defend",
           "site": "Pass predictor",
           "seconds": 14,
-          "waves": [["crawler", "skitter"], ["brute", "crawler", "skitter"]],
+          "waves": [["crawler", "shardwing"], ["brute", "crawler", "skitter"]],
           "signal": "MARA  /  She’ll come right over us. We need power at the wreck."
         }
       ]
@@ -357,7 +357,7 @@
           "action": "defend",
           "site": "Surface reference clock",
           "seconds": 16,
-          "waves": [["skitter", "skitter"], ["brute", "crawler"]],
+          "waves": [["skitter", "shardwing"], ["brute", "crawler"]],
           "signal": "MARA  /  Clocks agree. Track her signal and we’ll get a fix."
         },
         {
@@ -489,7 +489,7 @@
           "site": "Handoff transmitter",
           "reuse_site": true,
           "seconds": 18,
-          "waves": [["crawler", "crawler", "skitter"], ["brute", "skitter"]],
+          "waves": [["crawler", "shardwing", "skitter"], ["brute", "skitter"]],
           "signal": "KESTREL  /  Both masts are clear. Where can I land?"
         }
       ]
@@ -621,7 +621,7 @@
           "resonant": true,
           "reuse_site": true,
           "seconds": 22,
-          "waves": [["crawler", "skitter", "skitter"], ["brute", "crawler", "crawler"], ["brute", "skitter", "crawler", "skitter"]],
+          "waves": [["crawler", "skitter", "skitter"], ["brute", "crawler", "crawler"], ["brute", "skitter", "crawler", "shardwing"]],
           "signal": "KESTREL  /  I’ve locked onto the Beacon. Get back to camp and keep it lit!"
         }
       ]
@@ -632,6 +632,7 @@
   "cell_size": 2.0,
   "wall_height": 2.6,
   "rooms": 9,
+  "shardwing_roosts": 2,
   "room_min": 3,
   "room_max": 6,
   "enemy_limit": 48,
@@ -779,6 +780,18 @@
       "radius": 0.3,
       "flank": 0.9,
       "windup": 0.25
+    },
+    "shardwing": {
+      "hp": 22,
+      "speed": 3.25,
+      "windup": 0.72,
+      "damage": 7,
+      "attack_every": 2.35,
+      "reach": 0.35,
+      "cells": 3,
+      "height": 0.68,
+      "radius": 0.41,
+      "flight": {"cruise": 2.5, "dive_speed": 8.0, "range": 5.8, "recovery": 0.9}
     },
     "brute": {
       "hp": 110,

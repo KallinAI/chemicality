@@ -11,10 +11,11 @@ extends RefCounted
 ## Creatures wind up before a melee blow, so stepping back in time dodges it, and some spit slow
 ## globs that can be sidestepped. Shots knock creatures back a little.
 ##
-## Movement stays on the canyon floor. Shots use the eye position and the full look direction.
+## Movement follows the canyon floor. Flight and aim heights are measured above the local grade.
 ## Yaw 0 looks along +x and positive yaw turns toward +z.
 
 const Level = preload("res://scripts/scavenge/level.gd")
+const ShardwingFlight = preload("res://scripts/scavenge/shardwing_flight.gd")
 ## The beacon's footprint, which nothing walks through (well inside extract_radius).
 const BEACON_RADIUS := 0.75
 const EYE_HEIGHT := 1.15
@@ -198,6 +199,8 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 			surveyor_lift = POD_ROOF
 			var bearing := angle_difference(yaw, pos.angle_to_point(level.ridge_pod))
 			yaw += bearing - clampf(bearing, -0.63, 0.63)
+	if not ridge_waiting and (story.is_empty() or int(story.get("chapter", 0)) >= 3):
+		level.place_shardwings(int(cfg["shardwing_roosts"]))
 	for pack in level.packs:
 		for i in pack["kinds"].size():
 			_spawn(String(pack["kinds"][i]), level.center_of(pack["cells"][i]) + Vector2(rng.randf_range(-0.4, 0.4), rng.randf_range(-0.4, 0.4)), false)
@@ -405,6 +408,14 @@ static func hit_height(enemy: Dictionary) -> float:
 	return float(enemy["height"])
 
 
+## Altitude is measured at the center of a flying body. A shot through the
+## gap below it must be able to continue to another creature.
+static func aim_height(enemy: Dictionary, fraction := 0.5) -> float:
+	if enemy.has("altitude"):
+		return float(enemy.altitude) + (fraction - 0.5) * hit_height(enemy)
+	return hit_height(enemy) * fraction
+
+
 static func hit_radius(enemy: Dictionary) -> float:
 	return float(enemy["radius"]) + 0.15
 
@@ -432,6 +443,8 @@ func _spawn(kind: String, at: Vector2, awake: bool) -> Dictionary:
 		"rush": k.get("rush", {}), "hits": 0, "rush_time": 0.0, "rush_ready": 0.0,
 		"charge": k.get("charge", {}), "charge_state": "", "charge_time": 0.0, "charge_ready": rng.randf_range(1.0, 2.5),
 		"charge_dir": Vector2.ZERO, "charge_left": 0.0, "shield": 0.0, "max_shield": 0.0}
+	if k.has("flight"):
+		e["flight"] = ShardwingFlight.new(e, k.flight)
 	if rule_is("shielded"):
 		e["max_shield"] = e["max_hp"] * float(rule["shield"])
 		e["shield"] = e["max_shield"]
@@ -849,7 +862,7 @@ func _body_entry(enemy: Dictionary, origin: Vector3, forward_dir: Vector2, plana
 	var entry := maxf(0.0, (along - reach) / planar_scale)
 	var exit := (along + reach) / planar_scale
 	var height := hit_height(enemy)
-	var relative_eye := origin.y - level.floor_height(enemy["pos"])
+	var relative_eye := origin.y - level.floor_height(enemy["pos"]) - aim_height(enemy, 0.0)
 	if is_zero_approx(rise):
 		if relative_eye > height or relative_eye < 0.0:
 			return INF
@@ -966,7 +979,10 @@ func _hit(traces: Array, origin: Vector3, ammo: Dictionary) -> void:
 	var trace: Dictionary = traces[0]
 	var target: Dictionary = trace["target"]
 	var height := hit_height(target)
-	var vital := level.on_floor(target["pos"], height * 0.70) - origin
+	var vital_height := aim_height(target, 0.7)
+	if target.has("flight"):
+		vital_height = float(target.altitude) + 0.023 - float(target.dive) * 0.09
+	var vital := level.on_floor(target["pos"], vital_height) - origin
 	var weak_radius := minf(hit_radius(target), height * 0.65) * float(ammo["weak_spot"])
 	var base_damage := float(ammo["damage"])
 	if rule_is("armored") and Vector2(origin.x, origin.z).distance_to(target["pos"]) > float(rule["range"]):
@@ -989,6 +1005,8 @@ func _hit(traces: Array, origin: Vector3, ammo: Dictionary) -> void:
 		target["stagger"] = float(ammo.get("stagger", 0.15))
 		target["stagger_ready"] = time + 0.65
 		target["windup"] = 0.0
+		if target.has("flight"):
+			target.flight.interrupt(target)
 		var ray: Vector3 = trace["ray"]
 		var push := Vector2(ray.x, ray.z).normalized()
 		target["pos"] = _slide(target["pos"], push * float(ammo.get("knockback", 0.3)) / (target["radius"] / 0.35), target["radius"] * 0.8)
@@ -1016,7 +1034,7 @@ func _hit(traces: Array, origin: Vector3, ammo: Dictionary) -> void:
 			_damage(next, dealt * share, false)
 			next["flash"] = 0.1
 			next["awake"] = true
-			events.append({"type": "arc", "from": trace["at"], "to": level.on_floor(next["pos"], hit_height(next) * 0.60), "id": next["id"]})
+			events.append({"type": "arc", "from": trace["at"], "to": level.on_floor(next["pos"], aim_height(next, 0.60)), "id": next["id"]})
 			if next["hp"] <= 0.0:
 				_kill(next)
 	if target["hp"] <= 0.0:
@@ -1036,7 +1054,7 @@ func _damage(target: Dictionary, amount: float, crit: bool) -> bool:
 	var spill := into_shield - absorbed
 	target["hp"] -= spill / (1.0 if crit else float(rule.get("body_hits", 1.0)))
 	if target["shield"] <= 0.0:
-		events.append({"type": "shield_break", "id": target["id"], "at": target["pos"]})
+		events.append({"type": "shield_break", "id": target["id"], "at": target["pos"], "height": target.get("altitude", 0.7)})
 	return true
 
 
@@ -1044,7 +1062,7 @@ func _kill(e: Dictionary, companion_kill := false) -> void:
 	enemies.erase(e)
 	kills += 1
 	var cell := _add_pickup("cell", _cell_landing(e), int(e["cells"]))
-	events.append({"type": "kill", "companion": companion_kill, "id": e["id"], "pos": e["pos"], "kind": e["kind"], "drop": cell})
+	events.append({"type": "kill", "companion": companion_kill, "id": e["id"], "pos": e["pos"], "kind": e["kind"], "altitude": aim_height(e), "drop": cell})
 	if rule_is("volatile"):
 		fuses.append({"id": e["id"], "pos": e["pos"], "fuse": float(rule["fuse"])})
 		events.append({"type": "fuse", "id": e["id"], "at": e["pos"], "radius": float(rule["radius"]), "fuse": float(rule["fuse"])})
@@ -1133,6 +1151,8 @@ func _update_enemies(dt: float) -> void:
 			continue
 		if operation != null and e.get("field_station", -1) == fieldwork.index and operation.advance_saboteur(self, e, dt):
 			continue
+		if e.has("flight") and e.flight.advance(self, e, dt):
+			continue
 		if e["charge_state"] != "":
 			_charging(e, dt)
 			# A charge that lands shoves the survivor.
@@ -1168,7 +1188,7 @@ func _update_enemies(dt: float) -> void:
 				e["slamming"] = true
 				events.append({"type": "slam_windup", "id": e["id"]})
 				continue
-		elif dist <= reach and sees:
+		elif dist <= reach and sees and not e.has("flight"):
 			if e["cooldown"] <= 0.0:
 				e["windup"] = e["strike_delay"]
 				events.append({"type": "windup", "id": e["id"], "kind": e["kind"]})
@@ -1495,7 +1515,7 @@ func send_field_wave(pack: Array, station: Vector2, station_index: int, wave_ind
 			at = origin
 		var hostile := _spawn(kind, at, true)
 		hostile["field_station"] = station_index
-		if saboteurs:
+		if saboteurs and not hostile.has("flight"):
 			hostile["field_saboteur"] = (enemies.size() % 2 == 0) or pack.size() == 1
 	return pack.size()
 
@@ -1649,7 +1669,7 @@ func _update_companion(dt: float) -> void:
 		var distance := companion_at.distance_to(at)
 		if not enemy["awake"] or distance >= best or distance < 0.01 or not level.line_of_sight(companion_at, at):
 			continue
-		var aim := level.on_floor(at, hit_height(enemy) * 0.5)
+		var aim := level.on_floor(at, aim_height(enemy))
 		if float(_static_stop(muzzle, muzzle.direction_to(aim))["distance"]) < muzzle.distance_to(aim):
 			continue
 		best = distance
@@ -1658,7 +1678,7 @@ func _update_companion(dt: float) -> void:
 		return
 	companion_target = target["pos"]
 	companion_cooldown = 1.1
-	var impact := level.on_floor(companion_target, hit_height(target) * 0.5)
+	var impact := level.on_floor(companion_target, aim_height(target))
 	var shielded := _damage(target, 6.0, false)
 	var downed: bool = target["hp"] <= 0
 	events.append({"type":"companion_shot", "id":target["id"], "from":muzzle, "to":impact, "kind":target["kind"],

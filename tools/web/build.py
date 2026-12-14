@@ -61,7 +61,7 @@ def export_preset(bundle_wild=False):
         "scavenge/mineral-drift.gdshader", "scavenge/field-coils.gdshader", "scavenge/habitat-growth.gdshader",
         "scavenge/mineral-growth-1-v1.png", "scavenge/mineral-growth-2-v1.png", "scavenge/survey-equipment-v1.png",
         "scavenge/armor-surface.gdshader", "scavenge/sediment.gdshader", "scavenge/crash-alloy.gdshader",
-        "scavenge/vent-vapor.gdshader", "scavenge/native-surface.gdshader", "scavenge/bank-growth.gdshader", "scavenge/canyon.gdshader", "scavenge/ground-light.gdshader", "scavenge/charge-lane.gdshader",
+        "scavenge/vent-vapor.gdshader", "scavenge/native-surface.gdshader", "scavenge/bank-growth.gdshader", "scavenge/canyon.gdshader", "scavenge/ground-light.gdshader", "scavenge/charge-lane.gdshader", "scavenge/shardwing.gdshader",
         "scavenge/shield-impact.gdshader", "scavenge/carapace.gdshader", "scavenge/fps-crawler-v1.glb",
         "scavenge/fps-skitter-v1.glb", "scavenge/fps-brute-v1.glb", "scavenge/fps-titan-v1.glb",
     }

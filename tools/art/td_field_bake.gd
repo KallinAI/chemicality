@@ -4,11 +4,12 @@ extends SceneTree
 
 const Crawler = preload("res://scripts/scavenge/crawler_view.gd")
 const Hostile = preload("res://scripts/scavenge/rigged_hostile.gd")
+const Shardwing = preload("res://scripts/scavenge/shardwing_view.gd")
 const Boss = preload("res://tools/art/td_boss.gd")
-const KINDS := ["crawler", "skitter", "brute", "titan", "warden", "behemoth", "colossus"]
+const KINDS := ["crawler", "skitter", "brute", "titan", "warden", "behemoth", "colossus", "shardwing"]
 const STRIDE := [0.48, 0.73, 0.48, 1.03]
-const SPAN := [2.5, 1.9, 2.5, 4.1, 2.5, 2.84, 3.2]
-const HEIGHT := [0.25, 0.34, 0.39, 0.92, 0.46, 0.48, 0.82]
+const SPAN := [2.5, 1.9, 2.5, 4.1, 2.5, 2.84, 3.2, 2.64]
+const HEIGHT := [0.25, 0.34, 0.39, 0.92, 0.46, 0.48, 0.82, 0.0]
 # Favor a three-quarter view on horizontal lanes so the facial markings stay visible.
 const YAW := [0.0, 40.0, 68.0, 130.0, 180.0, 230.0, 292.0, 320.0]
 
@@ -30,6 +31,7 @@ func _actor(kind: String):
 	match kind:
 		"crawler": return Crawler.new()
 		"skitter", "brute", "titan": return Hostile.new(kind)
+		"shardwing": return Shardwing.new()
 		_: return Boss.new()
 
 
@@ -80,6 +82,8 @@ func _bake() -> void:
 					for tick in 4:
 						actor.position += forward * step
 						actor.pose(enemy, step, 0.0, 0.0)
+				elif KINDS[i] == "shardwing":
+					actor.pose(float(frame) / frames)
 				else:
 					actor.pose(KINDS[i], float(frame) / frames)
 				var target: Vector3 = actor.position + Vector3.UP * HEIGHT[i]

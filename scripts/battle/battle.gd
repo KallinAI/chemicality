@@ -83,6 +83,24 @@ class Enemy:
 	var react_cd := 0.0
 	var flash := 0.0
 	var tag_cd := 0.0
+	var flight_time := 0.0
+
+	func sweep_phase(at: float) -> float:
+		return clampf((fmod(at, 2.6) - 0.9) / 1.5, 0.0, 1.0)
+
+	# The hover gives up exactly the distance the dive recovers. Use the
+	# integral for both movement and lob predictions, even across a phase change.
+	func flight_progress(at: float) -> float:
+		return at - 0.20 * (1.0 - cos(TAU * sweep_phase(at)))
+
+	func flight_after(seconds: float) -> float:
+		return flight_time + (0.0 if stun_time > 0.0 else (1.0 - slow) * seconds)
+
+	func distance_at(at: float) -> float:
+		return dist + speed * (flight_progress(at) - flight_progress(flight_time))
+
+	func flight_lift(at: float) -> float:
+		return 9.5 + 4.0 * sin(TAU * sweep_phase(at)) + 1.2 * sin(at * 11.0)
 
 
 class Unit:
@@ -454,6 +472,16 @@ func pos_at(d: float, lane: int = 0) -> Vector2:
 			var t: float = (d - cum[i - 1]) / seg if seg > 0.0 else 0.0
 			return pts[i - 1].lerp(pts[i], t)
 	return pts[pts.size() - 1]
+
+
+# Aim, hover inspection and area effects share the flier's visible center.
+# Keep distance along the assigned lane for leak timing and target priority.
+func _flight_position(e: Enemy, distance: float, at: float) -> Vector2:
+	var left := lane_len(e.lane) - distance
+	var reach := clampf(minf(distance, left), 0.0, 30.0)
+	var chord := pos_at(distance - reach, e.lane).lerp(pos_at(distance + reach, e.lane), 0.5)
+	var ground := pos_at(distance, e.lane).lerp(chord, 0.75)
+	return ground + Vector2.UP * e.flight_lift(at) * smoothstep(0.0, 44.0, left)
 
 
 func lane_len(lane: int) -> float:
@@ -1172,7 +1200,7 @@ func call_wave() -> bool:
 				"affixes": g["affixes"], "elite": g["elite"], "boss": g["boss"], "lane": int(g.get("lane", 0))})
 			t += float(g["interval"])
 			total += 1
-		t += float(wave_cfg["group_gap"])
+		t += float(g.get("gap", wave_cfg["group_gap"]))
 	wave_stats[wave_idx] = {"total": total, "resolved": 0, "leaked": 0, "killed": 0, "done": false}
 	if wave["boss"]:
 		var boss_kind := String(wave_cfg.get("boss", "titan"))
@@ -1225,7 +1253,7 @@ func _spawn(p: Dictionary) -> void:
 	e.hp = hp
 	e.max_shield = hp * shield_frac
 	e.shield = e.max_shield
-	e.pos = pos_at(0.0, e.lane)
+	e.pos = _flight_position(e, 0.0, 0.0) if kind == "shardwing" else pos_at(0.0, e.lane)
 	enemies.append(e)
 
 
@@ -1336,11 +1364,17 @@ func _update_enemies(dt: float) -> void:
 				e.residue[k]["time"] = float(e.residue[k]["time"]) - dt
 				if float(e.residue[k]["time"]) <= 0.0:
 					e.residue.erase(k)
-		var spd := 0.0 if e.stun_time > 0.0 else e.speed * (1.0 - e.slow)
-		if e.boss:
-			spd = maxf(spd, e.speed * 0.4)
-		e.dist += spd * dt
-		e.pos = pos_at(e.dist, e.lane)
+		if e.kind == "shardwing":
+			var next := e.flight_after(dt)
+			e.dist = e.distance_at(next)
+			e.flight_time = next
+			e.pos = _flight_position(e, e.dist, next)
+		else:
+			var spd := 0.0 if e.stun_time > 0.0 else e.speed * (1.0 - e.slow)
+			if e.boss:
+				spd = maxf(spd, e.speed * 0.4)
+			e.dist += spd * dt
+			e.pos = pos_at(e.dist, e.lane)
 		if e.dist >= lane_len(e.lane):
 			_leak(e)
 
@@ -1699,7 +1733,7 @@ func _apply_effect(u: Unit, e: Enemy, eff: Dictionary) -> void:
 		"knockback":
 			if not e.boss:
 				e.dist = maxf(0.0, e.dist - float(eff["distance"]) * (0.5 if e.elite else 1.0))
-				e.pos = pos_at(e.dist, e.lane)
+				e.pos = _flight_position(e, e.dist, e.flight_time) if e.kind == "shardwing" else pos_at(e.dist, e.lane)
 		"execute":
 			if not e.boss and e.hp > 0.0 and e.hp <= e.max_hp * float(eff["threshold"]):
 				_fx_text(e.pos + Vector2(0, -12), "FINISHED", Game.type_color(u.cls), 8)
@@ -1750,6 +1784,9 @@ func _after_attack(u: Unit, pos: Vector2, dmg: float, shot_no: int) -> void:
 
 func _lead(e: Enemy, from: Vector2, speed: float) -> Vector2:
 	var t := from.distance_to(e.pos) / maxf(1.0, speed)
+	if e.kind == "shardwing":
+		var next := e.flight_after(t)
+		return _flight_position(e, e.distance_at(next), next)
 	var spd := 0.0 if e.stun_time > 0.0 else e.speed * (1.0 - e.slow)
 	return pos_at(e.dist + spd * t, e.lane)
 

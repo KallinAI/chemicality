@@ -24,6 +24,18 @@
       "points": 1,
       "interval": 0.5
     },
+    "shardwing": {
+      "name": "Shardwing",
+      "hp": 23,
+      "speed": 48,
+      "armor": 0,
+      "charge": 3,
+      "xp": 3,
+      "leak": 1,
+      "radius": 6,
+      "points": 1,
+      "interval": 0.72
+    },
     "brute": {
       "name": "Brute",
       "hp": 95,

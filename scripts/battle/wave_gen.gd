@@ -12,6 +12,8 @@ static func generate(cfg: Dictionary, rng: RandomNumberGenerator, region_type: S
 	var count := int(cfg["count"])
 	var kinds_cfg: Dictionary = cfg["kinds"]
 	var affix_cfg: Dictionary = cfg["affixes"]
+	var flock: Dictionary = cfg["flock"]
+	var next_flight := count + 1 if count == cfg.get("opening_count", 0) else int(flock["from"])
 	for w in range(1, count + 1):
 		var is_boss: bool = w == count and String(cfg.get("boss", "")) != ""
 		var is_elite: bool = not is_boss and int(cfg["elite_every"]) > 0 and w % int(cfg["elite_every"]) == 0
@@ -47,6 +49,9 @@ static func generate(cfg: Dictionary, rng: RandomNumberGenerator, region_type: S
 			g_dict["lane"] = g % lanes
 			groups.append(g_dict)
 
+		if w >= next_flight and not is_boss and not is_elite and _add_flock(groups, int(flock["count"])):
+			next_flight = w + int(flock["every"])
+
 		if is_elite:
 			var n_elite := rng.randi_range(int(cfg["elites_min"]), int(cfg["elites_max"]))
 			for i in n_elite:
@@ -67,6 +72,37 @@ static func generate(cfg: Dictionary, rng: RandomNumberGenerator, region_type: S
 
 		out.append({"number": w, "elite": is_elite, "boss": is_boss, "groups": groups})
 	return out
+
+
+# Trade part of a light pack for fliers of the same element, affixes and
+# budget. Avoid extra random draws so the remaining waves retain their seed.
+static func _add_flock(groups: Array, limit: int) -> bool:
+	for i in groups.size():
+		var g: Dictionary = groups[i]
+		if g.kind not in ["crawler", "skitter"]:
+			continue
+		var n := mini(limit, g.count)
+		var flight := g.duplicate()
+		flight.kind = "shardwing"
+		flight.interval = Game.enemies.shardwing.interval
+		flight.count = n
+		if n == g.count:
+			groups[i] = flight
+		elif g.kind == "skitter":
+			# Keep the faster pack in front so ground units don't obscure dives.
+			g.gap = 0.0
+			g.count -= n
+			flight.types = g.types.slice(g.count)
+			g.types = g.types.slice(0, g.count)
+			groups.insert(i + 1, flight)
+		else:
+			flight.gap = 0.0
+			g.count -= n
+			flight.types = g.types.slice(0, n)
+			g.types = g.types.slice(n)
+			groups.insert(i, flight)
+		return true
+	return false
 
 
 static func _group(rng: RandomNumberGenerator, kind: String, n: int, affixes: Array, elite: bool, boss: bool, region_type: String, region_share: float) -> Dictionary:

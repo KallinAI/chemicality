@@ -309,6 +309,8 @@ func _draw_hover_info(b) -> void:
 			if e.shield > 0.0:
 				s += "  shield %d" % ceili(e.shield)
 			lines.append([s, Game.type_color(e.etype)])
+			if e.kind == "shardwing":
+				lines.append(["Banks on bends and dives in bursts", Color("#8deadd")])
 			var effects := PackedStringArray()
 			if e.stun_time > 0.0:
 				effects.append("Stunned")

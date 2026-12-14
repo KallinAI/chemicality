@@ -148,6 +148,38 @@ func _shorten_detour(dist: PackedInt32Array, seed_value: int) -> bool:
 	return true
 
 
+## Replace a light enemy only after the map, loot and starting lane are fixed.
+## Spread the roosts out so adjacent packs cannot both dive on the first approach.
+func place_shardwings(count: int) -> void:
+	var roosts: Array[Vector2] = []
+	for _i in count:
+		var best := INF
+		var chosen: Dictionary = {}
+		var index := -1
+		for pack: Dictionary in packs:
+			var room := rooms[pack.room]
+			if room.has_point(exit) or pack.kinds.has("shardwing"):
+				continue
+			for i in pack.kinds.size():
+				if pack.kinds[i] not in ["crawler", "skitter"]:
+					continue
+				var cell: Vector2i = pack.cells[i]
+				var point := center_of(cell)
+				var distance := point.distance_to(center_of(start))
+				if distance < 10.0 or roosts.any(func(other: Vector2): return point.distance_squared_to(other) < 18.0 * 18.0):
+					continue
+				# Prefer open air a little inside the edge of a wide room.
+				var score := distance + 1.5 * cell.distance_to(room.get_center()) - 0.25 * room.get_area()
+				if score < best:
+					best = score
+					chosen = pack
+					index = i
+		if chosen.is_empty():
+			break
+		chosen.kinds[index] = "shardwing"
+		roosts.append(center_of(chosen.cells[index]))
+
+
 func _separate_room_packs() -> void:
 	# Preserve the original map and loot rolls. Move only conflicting sleepers
 	# to the closest free cell in their own room.

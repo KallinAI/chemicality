@@ -82,6 +82,8 @@ func _initialize() -> void:
 		var metal := sin(TAU * (185.0 + t * 540.0) * t)
 		return (metal * 0.24 + _noise() * 0.16) * _env(t, d, 0.14, 0.65))
 	_landscape(streams)
+	streams.windup_shardwing = _clip(0.56, _wing_call, 16000)
+	streams.wing_dive = _clip(0.62, _wing_dive, 16000)
 	var err := ResourceSaver.save(bank, "res://assets/audio/scavenge.res", ResourceSaver.FLAG_COMPRESS)
 	quit(0 if err == OK else 1)
 
@@ -156,6 +158,24 @@ func _air(t: float, slow: float, fast: float) -> float:
 	_low = lerpf(_low, n, slow)
 	_mid = lerpf(_mid, n, fast)
 	return _mid - _low
+
+
+func _wing_call(t: float, d: float) -> float:
+	var second := t >= 0.18
+	var beat := t - 0.18 if second else t
+	var note := (640.0 if second else 490.0) + 850.0 * beat
+	var phase := TAU * beat * note + 0.55 * sin(TAU * beat * 26.0)
+	var chime := sin(phase) + 0.4 * sin(phase * 1.51) + 0.25 * sin(phase * 2.03)
+	var air := _air(t, 0.03, 0.39)
+	return (chime * 0.14 + air * 0.13) * _env(beat, d - 0.18 if second else 0.16, 0.027, 1.12)
+
+
+func _wing_dive(t: float, d: float) -> float:
+	var sweep := smoothstep(0.0, d, t)
+	var whistle := sin(TAU * t * (450.0 - 280.0 * t))
+	var wings := 0.85 + 0.15 * cos(TAU * t * 13.0)
+	var rush := _air(t, 0.018, lerpf(0.62, 0.105, sweep))
+	return (rush * 0.68 * wings + whistle * 0.058) * _env(t, d, 0.29, 1.44)
 
 
 func _gust(t: float, d: float) -> float:

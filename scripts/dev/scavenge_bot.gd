@@ -63,7 +63,7 @@ func think(dt: float) -> Dictionary:
 		var turn := _turn_toward(aim, dt)
 		var off := absf(angle_difference(sim.yaw + turn, to.angle()))
 		var on_target := absf(to.cross(Vector2.from_angle(sim.yaw + turn))) < float(target["radius"]) + 0.1 and off < 0.5
-		var target_pitch := atan2(sim.level.floor_height(target["pos"]) + Sim.hit_height(target) * 0.58 - sim.eye_position().y, to.length())
+		var target_pitch := atan2(sim.level.floor_height(target["pos"]) + Sim.aim_height(target, 0.58) - sim.eye_position().y, to.length())
 		var lift := clampf(target_pitch - sim.pitch, -TURN_RATE * dt, TURN_RATE * dt)
 		on_target = on_target and absf(target_pitch - (sim.pitch + lift)) < 0.10
 		var move := Vector2(_strafe * 0.7, 0)
@@ -337,7 +337,7 @@ func chapter_controls() -> Dictionary:
 		# The beacon's guardian sleeps until someone comes close: leave it be while there is work elsewhere.
 		if e.guardian and not e.awake and not beacon_next:
 			continue
-		var aim: Vector3 = sim.level.on_floor(e.pos,sim.hit_height(e)*0.65) - sim.eye_position()
+		var aim: Vector3 = sim.level.on_floor(e.pos,Sim.aim_height(e, 0.65)) - sim.eye_position()
 		if not _clear_aim(aim):
 			if e.awake and d < 12.0 and not covered.is_finite():
 				covered = e.pos

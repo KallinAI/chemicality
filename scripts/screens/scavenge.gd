@@ -141,6 +141,7 @@ var reload_step := 0
 var weapon_panel: StyleBoxFlat
 var vent := 0.0
 var warnings := {}
+var dive_warnings: Array[Vector2] = []
 var dash_queued := false
 var call_trail: CompanionTrail
 var call_label: Label
@@ -494,7 +495,7 @@ func _warm_web_combat() -> void:
 	var roster: Dictionary[String, CreatureView] = {}
 	for actor: CreatureView in sprites.values():
 		roster[actor.kind] = actor
-	var kinds := ["crawler", "skitter", "brute", "titan"] if not _web_combat_warmed else []
+	var kinds := ["crawler", "skitter", "brute", "titan", "shardwing"] if not _web_combat_warmed else []
 	if _web_combat_warmed and warm_shield:
 		kinds.append("crawler")
 	for kind: String in kinds:
@@ -742,8 +743,9 @@ func _pickup_node(p: Dictionary, kill := {}) -> void:
 			if not kill.is_empty():
 				var kind: String = kill["kind"]
 				var from: Vector2 = kill["pos"]
+				var delay := companion_cast.contact if kill.get("companion", false) else 0.0
 				falling_cells[p["id"]] = {"from": from, "to": at,
-					"release": sim.time + CreatureView.FALL_TIME[kind] * CreatureView.IMPACT_PHASE,
+					"release": sim.time + delay + CreatureView.FALL_TIME[kind] * CreatureView.IMPACT_PHASE,
 					"height": float(sim.cfg["kinds"][kind]["height"]) * 0.46,
 					"yaw": -(at - from).angle() + 0.36 * sin(float(p["id"]))}
 				node.hide()
@@ -1138,6 +1140,13 @@ func _draw_effects() -> void:
 	if calm > 0.0 and not sim.wild["calmed"]:
 		var rc := Game.rarity_color(String(Game.model(String(sim.wild["model"]))["rarity"]))
 		effects_layer.draw_arc(c, 30.0, -PI / 2.0, -PI / 2.0 + TAU * calm, 48, rc, 3.0)
+	for direction in dive_warnings:
+		var tip := c + direction * 65.0
+		var side := direction.orthogonal() * 9.0
+		var tail := tip - direction * 6.0
+		var wings := PackedVector2Array([tail - side, tip, tail + side])
+		effects_layer.draw_polyline(wings, Color("#15101b"), 5.0, true)
+		effects_layer.draw_polyline(wings, UI.WARN, 2.5, true)
 	if sim.hurt_time > 0.0:
 		var a: float = sim.hurt_time / 0.35
 		for i in 5:
@@ -1468,6 +1477,9 @@ func _draw_minimap() -> void:
 	for e in sim.enemies:
 		if (show_guards and e.get("pod_guard", false)) or (evacuating and e["guardian"]):
 			minimap.draw_arc(e["pos"] / cell * px, 2.3, 0, TAU, 12, UI.BAD, 1.1, true)
+		elif e["awake"] and e.kind == "shardwing":
+			var p: Vector2 = e.pos / cell * px
+			minimap.draw_polyline(PackedVector2Array([p + Vector2(-2.6, -1.2), p + Vector2(0, 1.1), p + Vector2(2.6, -1.2)]), UI.BAD, 1.5, true)
 		elif e["awake"]:
 			minimap.draw_circle(e["pos"] / cell * px, 1.2, UI.BAD)
 	var me: Vector2 = sim.pos / lv.cell_size * px
@@ -2227,6 +2239,8 @@ func _react(ev: Dictionary) -> void:
 				sfx.play("spit", _volume_of(ev["id"]))
 				var launch: Dictionary = ev["projectile"]
 				_burst(SpitView.point(launch,sim.level), SpitView.color_for(launch), 5, 0.038, 1.2)
+			elif ev.get("kind") == "shardwing":
+				sfx.play("wing_dive", _volume_of(ev.id))
 		"splat":
 			sfx.play("splat", 0.4)
 			var impact: Dictionary = ev["projectile"]
@@ -2261,7 +2275,7 @@ func _react(ev: Dictionary) -> void:
 			_burst(ev["to"], SHOT_COLOR, 7, 0.04, 1.6)
 		"shield_break":
 			sfx.play("crit", 0.7)
-			_burst(sim.level.on_floor(ev["at"], 0.7), Color("#8fd3ff"), 12, 0.05, 2.2)
+			_burst(sim.level.on_floor(ev["at"], ev.height), Color("#8fd3ff"), 12, 0.05, 2.2)
 		"weapon_upgrade":
 			_refresh_relays()
 			sfx.play("armory_latch", 0.85)
@@ -2386,6 +2400,8 @@ func _dying(ev: Dictionary) -> void:
 		return
 	var actor: CreatureView = sprites[ev["id"]]
 	sprites.erase(ev["id"])
+	if actor.wing != null:
+		actor.rig.position.y = ev.altitude
 	actor.begin_fall(ev["pos"], camera.global_position, ev["id"])
 	var duration: float = CreatureView.FALL_TIME[actor.kind]
 	# Damage and drops are immediate. Hold only the falling pose until the cast reaches it.
@@ -2454,6 +2470,8 @@ func _sync_partner(dt: float) -> void:
 		if not companion_cast.arrived:
 			var kind: Dictionary = sim.cfg.kinds[companion_cast.event.kind]
 			var point := sim.level.on_floor(focus, float(kind.height) * 0.57)
+			if companion_cast.event.kind == "shardwing":
+				point = victim.rig.global_position if victim != null else companion_cast.event.to
 			var normal := point.direction_to(sim.level.on_floor(at, 0.55))
 			companion_cast.target = point + normal * minf(float(kind.radius), at.distance_to(focus) * 0.32)
 	elif not busy:
@@ -2502,8 +2520,6 @@ func _sync_world(dt: float) -> void:
 		station_view.sync(sim)
 	if echo_response != null:
 		echo_response.sync(sim, companion_actor, sfx)
-	if companion_actor != null and companion_cast != null:
-		_sync_partner(dt)
 	if ridge != null:
 		ridge.sync(sim, dt)
 	for view in round_views:
@@ -2519,6 +2535,7 @@ func _sync_world(dt: float) -> void:
 	var frustum: Array[Plane] = []
 	var time := sim.time
 	var observer := sim.pos
+	dive_warnings.clear()
 	var warned := not warnings.is_empty()
 	var operation = sim.fieldwork.operation() if sim.working_route() else null
 	for e in sim.enemies:
@@ -2528,9 +2545,8 @@ func _sync_world(dt: float) -> void:
 			_enemy_sprite(e)
 			actor = sprites[id]
 		var awake: bool = e["awake"]
-		# A hostile that has not stirred only keeps its clock, unless it is new or a shield
-		# flash is fading on it.
-		if not awake and actor.last_time >= 0.0 and actor.shield_until < 0.0:
+		# A sleeping flier still beats its wings.
+		if not awake and actor.wing == null and actor.last_time >= 0.0 and actor.shield_until < 0.0:
 			actor.last_time = time
 		else:
 			if frustum.is_empty():
@@ -2538,9 +2554,14 @@ func _sync_world(dt: float) -> void:
 			var sabotaging: bool = operation != null and e.get("field_station", -1) == sim.fieldwork.index and e.get("sabotage_windup", 0.0) > 0.0
 			var target: Vector2 = operation.at if sabotaging else observer
 			actor.update_pose(e, time, target, 1.1 if sabotaging else e["strike_delay"], frustum)
+			if actor.wing != null and e.windup > 0.0 and not camera.is_position_in_frustum(actor.rig.global_position):
+				var bearing := angle_difference(sim.yaw, observer.angle_to_point(e.pos))
+				dive_warnings.append(Vector2.UP.rotated(bearing))
 		# Only a hostile that has stirred winds up a slam or a charge.
 		if (awake and (e["slamming"] or e["charge_state"] == "aim")) or (warned and warnings.has(id)):
 			_sync_warning(e)
+	if companion_actor != null and companion_cast != null:
+		_sync_partner(dt)
 	# Every hostile has a view now. One left without its hostile makes the views outnumber
 	# the hostiles, and a warning can only be left over if one was showing, so most frames
 	# skip the roll call.
