@@ -727,25 +727,26 @@
     },
     {
       "id": "cinder",
-      "name": "Cinder Scattergun",
-      "style": "Twin ember banks",
-      "tip": "Six blasts per pack. Close in to land all three shards. Reloads automatically.",
-      "symbol": "C",
+      "name": "Ember Bloom",
+      "style": "One ember · area burst",
+      "tip": "One ember blooms on impact, hitting nearby enemies. Aim at the ground between them.",
+      "symbol": "B",
       "color": "#ff9a64",
-      "damage": 11,
-      "cooldown": 0.55,
+      "damage": 27,
+      "cooldown": 0.26,
       "range": 24,
       "knockback": 0.58,
       "stagger": 0.21,
       "capacity": 6,
-      "reload_time": 1.28,
+      "reload_time": 0.90,
       "weak_spot": 0.4,
       "weak_mult": 1.4,
-      "spread_degrees": 4.8,
+      "bloom_radius": 2.1,
+      "bloom_share": 0.60,
       "round_speed": 27.0,
       "upgrades": [
-        {"name": "Ember shot", "tip": "Three glowing embers fly in a tighter fan.", "stats": {"spread_degrees": 4.2}},
-        {"name": "Starburst", "tip": "Two small sparks join the fan. Together they add 10% to a full hit.", "stats": {"spark_share": 0.15}}
+        {"name": "Full Bloom", "tip": "Blooms reach farther, from 2.1 to 2.8 meters.", "stats": {"bloom_radius": 2.8}},
+        {"name": "Sunburst", "tip": "Nearby enemies take 85% of a direct hit, up from 60%.", "stats": {"bloom_share": 0.85}}
       ]
     }
   ],

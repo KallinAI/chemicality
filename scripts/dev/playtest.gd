@@ -830,15 +830,24 @@ func _scavenge_run() -> void:
 	var pitch_before: float = sim.pitch
 	await key(KEY_UP)
 	check(sim.pitch > pitch_before, "keyboard aim can look up")
+	var hit: Vector3 = sim.trace_shot().at
+	var screen: Vector2 = run.reticle * run.world_view.get_visible_rect().size / run.SCREEN_SIZE
+	var shoulder_ray: Vector3 = run.camera.project_ray_normal(screen)
+	check(run._showing_pilot() and not run.held_art.visible
+		and shoulder_ray.dot(run.camera.position.direction_to(hit)) > 0.99999,
+		"the shoulder reticle projects the simulated contact after walking and looking up")
+	await key(KEY_V)
 	var viewport_center: Vector2 = run.world_view.get_visible_rect().size * 0.5
 	var visual_ray: Vector3 = run.camera.project_ray_normal(viewport_center)
-	check(visual_ray.distance_to(sim.sight_direction()) < 0.001
+	check(not run._showing_pilot() and run.held_art.visible and visual_ray.distance_to(sim.sight_direction()) < 0.001
 		and run.camera.project_ray_origin(viewport_center).distance_to(sim.eye_position()) < 0.001,
-		"the camera center and the simulated shot use the same origin and direction")
+		"the first-person camera and the simulated shot use the same origin and direction")
 	var weapon: Transform2D = run._weapon_pose()
 	var bore: Vector2 = weapon.basis_xform((Vector2(run.weapon_model["muzzle"]) - Vector2(run.weapon_model["rear"])) * run._weapon_size()).normalized()
 	check(bore.dot((Vector2(320, 180) - weapon.origin).normalized()) > 0.9999,
 		"the painted front and rear sights line up with the crosshair after walking")
+	await key(KEY_V)
+	check(run._showing_pilot() and not run.held_art.visible, "V restores the shoulder view before firing")
 	await click(Vector2(320, 180))
 	check(sim.shot_cooldown > 0.0, "clicking fires the weapon")
 	var tracer: Vector3 = (run.shot_at - sim.eye_position()).normalized()

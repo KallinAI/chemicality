@@ -5,6 +5,7 @@ uniform vec4 crest : source_color;
 uniform sampler2D coat : filter_linear_mipmap, repeat_enable;
 uniform bool companion;
 uniform bool equipped_partner;
+uniform bool shoulder_view;
 uniform bool fur;
 uniform bool abyssal;
 uniform int marking;
@@ -19,7 +20,7 @@ void vertex() {
 
 void fragment() {
 	// A bonded animal crossing the view dissolves before it clips the lens.
-	if (companion) {
+	if (companion && !shoulder_view) {
 		float coverage = smoothstep(equipped_partner ? 1.12 : 1.65, equipped_partner ? 1.75 : 2.8, length(VERTEX));
 		if (equipped_partner) {
 			vec2 center = (SCREEN_UV - vec2(0.5)) * VIEWPORT_SIZE / VIEWPORT_SIZE.y;

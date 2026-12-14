@@ -1,8 +1,5 @@
 extends Control
-## Scavenge run: the survivor on foot, in first person. The rules live in scripts/scavenge/sim.gd;
-## this screen presents the canyon, animated creatures, weapon and HUD. The camera and its
-## crosshair use the same sight ray as the simulation. Cells and rescued creatures are banked
-## when the run ends.
+## Both field views share one simulation and project the same line of sight.
 
 const Perf = preload("res://scripts/performance.gd")
 const UI = preload("res://scripts/ui.gd")
@@ -28,6 +25,9 @@ const CrashFlight = preload("res://scripts/scavenge/crash_flight.gd")
 const Armory = preload("res://scripts/scavenge/field_armory.gd")
 const FieldPreparation = preload("res://scripts/scavenge/field_preparation.gd")
 const WildPacks = preload("res://scripts/scavenge/wild_packs.gd")
+const ShoulderCamera = preload("res://scripts/scavenge/shoulder_camera.gd")
+const BloomView = preload("res://scripts/scavenge/bloom_view.gd")
+const PilotView = preload("res://scripts/scavenge/pilot_view.gd")
 const RoundsView = preload("res://scripts/scavenge/rounds_view.gd")
 const WeaponArt = preload("res://scripts/scavenge/weapon_art.gd")
 const SCREEN_SIZE := Vector2(640, 360)
@@ -38,6 +38,7 @@ const MOUSE_TURN := 0.0020
 const STEP_LENGTH := 1.30
 const DANGER := Color("#ff9b65")
 const BASE_FOV := 72.0
+const FIRST_PERSON_LIGHT := Vector3(0.25, -0.2, -0.65)
 ## A dash widens the view a touch, for a sense of speed.
 const DASH_FOV := 7.0
 ## Burning puddles (corrosive regions) on the ground.
@@ -65,6 +66,10 @@ var sfx: Sfx
 var region := ""
 var region_col := Color.WHITE
 var camera: Camera3D
+var shoulder := ShoulderCamera.new()
+var pilot: PilotView
+var reticle := CROSSHAIR
+var view_button: Button
 var frame_window := 0.0
 var sampled_frames := 0
 var slow_frames := 0
@@ -350,8 +355,7 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 			if rank > 0:
 				ammo = ammo.merged(ammo["upgrades"][rank - 1]["stats"], true)
 			var max_flight := float(ammo["range"]) / float(ammo["round_speed"])
-			var count := 5 if ammo.has("spark_share") else (3 if ammo.has("spread_degrees") else 1)
-			var capacity := (ceili(max_flight / float(ammo["cooldown"])) + 2) * count
+			var capacity := ceili(max_flight / float(ammo["cooldown"])) + 2
 			var view := RoundsView.new(ammo["id"], offset, capacity, rank)
 			round_views.append(view)
 			world.add_child(view)
@@ -375,6 +379,10 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 			if not await preparation.next_frame():
 				return
 	preparation.progress.emit("Opening the field…")
+	# Include the pilot and the issued prop in the field shader warmup.
+	pilot = PilotView.new(sim.weapon)
+	pilot.hide()
+	world.add_child(pilot)
 	_sync_world(0.0)
 	if prepare_web_draws:
 		await _warm_web_field()
@@ -431,7 +439,7 @@ func _build_world_view(tid: String) -> Vector2i:
 	muzzle_light.omni_range = 4.5
 	muzzle_light.light_energy = 0.0
 	muzzle_light.shadow_enabled = false
-	muzzle_light.position = Vector3(0.25, -0.2, -0.65)
+	muzzle_light.position = FIRST_PERSON_LIGHT
 	camera.add_child(muzzle_light)
 	impact_light = OmniLight3D.new()
 	impact_light.light_energy = 0.0
@@ -892,7 +900,7 @@ func _burst(at: Vector3, col: Color, amount: int, size: float, speed: float, dir
 
 
 func _round_impact(at: Vector3, rock: bool, crit: bool, floor_hit := false) -> void:
-	# One short light per volley, even when several fragments arrive together.
+	# Keep one light at the center when a bloom catches several creatures.
 	var primary := sim.time + 0.12 > impact_until or crit
 	if primary:
 		impact_until = sim.time + 0.12
@@ -1111,7 +1119,7 @@ func _prepare_notice_font() -> void:
 ## on the side the hit came from).
 func _draw_effects() -> void:
 	_draw_waypoint()
-	var c := CROSSHAIR
+	var c := reticle
 	var cross_col := Color(UI.TEXT, 0.92)
 	if aim_zoom > 0.0:
 		_draw_scope()
@@ -1140,6 +1148,7 @@ func _draw_effects() -> void:
 	if calm > 0.0 and not sim.wild["calmed"]:
 		var rc := Game.rarity_color(String(Game.model(String(sim.wild["model"]))["rarity"]))
 		effects_layer.draw_arc(c, 30.0, -PI / 2.0, -PI / 2.0 + TAU * calm, 48, rc, 3.0)
+	c = CROSSHAIR
 	for direction in dive_warnings:
 		var tip := c + direction * 65.0
 		var side := direction.orthogonal() * 9.0
@@ -1220,7 +1229,7 @@ func _present_tool() -> void:
 	var phase := sim.reload_progress()
 	if phase > 0.0:
 		tool_pose = held_art.reload_pose(tool_pose, phase)
-	held_art.present(tool_pose, aim_zoom, vent, sim.heat, power, rotor_phase, phase)
+	held_art.present(tool_pose, aim_zoom, vent, sim.heat, power, rotor_phase, phase, recoil / (RECOIL_TIME * float(weapon_model.weight)))
 
 
 var _gun_shown := PackedFloat64Array()
@@ -1235,6 +1244,13 @@ func _gun_inputs() -> PackedFloat64Array:
 
 func _draw_gun() -> void:
 	_gun_shown = _gun_inputs()
+	if _showing_pilot():
+		_draw_weapon_status(shot_color.lerp(DANGER, smoothstep(0.35, 0.90, sim.heat)))
+		if flash > 0.0 and not camera.is_position_behind(pilot.socket):
+			var port := _project(pilot.socket)
+			var pulse := clampf(flash / float(weapon_model.flash), 0.0, 1.0)
+			_draw_discharge(port, reticle, pulse)
+		return
 	var size := _weapon_size()
 	var pose := tool_pose
 	var muzzle := pose.origin
@@ -1277,27 +1293,23 @@ func _draw_gun() -> void:
 		if shot_rank > 0:
 			_draw_rail_flash(CROSSHAIR, Vector2.UP, strength, true)
 		return
+	_draw_discharge(muzzle, CROSSHAIR, strength)
+
+
+func _draw_discharge(muzzle: Vector2, aim: Vector2, strength: float) -> void:
 	match sim.weapon["id"]:
 		"arc":
 			if not camera.is_position_behind(shot_at):
-				var impact := camera.unproject_position(shot_at) * SCREEN_SIZE / world_view.get_visible_rect().size
+				var impact := _project(shot_at)
 				_draw_filaments(muzzle, impact, strength)
 		"cinder":
-			for side in [-1, 1]:
-				var port := muzzle + pose.basis_xform(Vector2(0, side * 0.104 * size.y))
-				var axis := (CROSSHAIR - port).normalized()
-				gun.draw_circle(port + axis * (1.0 - strength) * 10.0, 6.0 * strength, Color("#ff9c51", strength * 0.65), true, -1, true)
-				gun.draw_circle(port, 2.4 * strength, Color("#ffedbb", strength), true, -1, true)
-				if shot_rank > 0:
-					var tip := port + axis.rotated(side * 0.16) * (9.0 + 13.0 * strength)
-					gun.draw_line(port, tip, Color("#fff0a0", strength), 2.0, true)
-					if shot_rank == 2:
-						gun.draw_line(port, port + (tip - port).rotated(side * 0.33) * 0.76, Color("#ffba67", strength), 1.5, true)
+			gun.draw_circle(muzzle, 7.0 * strength, Color("#ff7922", strength * 0.42), true, -1, true)
+			gun.draw_circle(muzzle, 3.2 * strength, Color("#fff4c2", strength), true, -1, true)
 			return
 		"neon":
 			gun.draw_arc(muzzle, 5.0 + 7.5 * (1.0 - strength), 0, TAU, 24, Color(shot_color, strength), 1.6, true)
 			if shot_rank > 0:
-				var axis := muzzle.direction_to(CROSSHAIR)
+				var axis := muzzle.direction_to(aim)
 				var center := muzzle + axis * (16.0 - 9.0 * strength)
 				var side := axis.orthogonal() * sin(rotor_phase) * (4.0 if shot_rank == 2 else 0.0)
 				gun.draw_line(muzzle, center + side, Color("#ff91d4", strength * 0.7), 4.0, true)
@@ -1307,13 +1319,15 @@ func _draw_gun() -> void:
 			return
 		"ferrite":
 			if shot_rank > 0:
-				_draw_rail_flash(muzzle, muzzle.direction_to(CROSSHAIR), strength, false)
+				_draw_rail_flash(muzzle, muzzle.direction_to(aim), strength, false)
 			var smoke := 1.0 - strength
 			for i in 3:
 				var at := muzzle + Vector2(-5.0 - i * 5.2, -3.0 - i * 2.2) * smoke
 				gun.draw_circle(at, 1.5 + 3.0 * smoke, Color("#d8d5c2", strength * 0.30), true, -1, true)
 			return
-	var axis := (CROSSHAIR - muzzle).normalized()
+	var axis := muzzle.direction_to(aim)
+	if axis.is_zero_approx():
+		axis = Vector2.UP
 	var fan := axis.orthogonal()
 	var flare := PackedVector2Array([muzzle - axis * 3.0, muzzle + fan * 10.0 + axis * 4.0,
 		muzzle + fan * 3.0 + axis * 8.0, muzzle + axis * 23.0, muzzle - fan * 2.0 + axis * 8.0,
@@ -1369,7 +1383,7 @@ func _draw_weapon_status(ink: Color) -> void:
 	var value := "%d%%" % roundi(100.0 * sim.heat)
 	var fill := sim.heat
 	if capacity > 0:
-		label = String(sim.weapon.id).to_upper()
+		label = "EMBERS" if sim.weapon.id == "cinder" else String(sim.weapon.id).to_upper()
 		value = "%d / %d" % [sim.ammo_left, capacity]
 		fill = float(sim.ammo_left) / capacity
 		if sim.reload_left > 0.0:
@@ -1400,18 +1414,15 @@ func _draw_weapon_status(ink: Color) -> void:
 
 func _reload_sounds() -> void:
 	var phase := sim.reload_progress()
-	var twin: bool = sim.weapon.id == "cinder"
+	var bloom: bool = sim.weapon.id == "cinder"
 	if reload_step == 0 and phase >= WeaponArt.RELEASE:
-		sfx.play("pack_release", 0.88, 0.86 if twin else 1.09)
+		sfx.play("pack_release", 0.88, 0.86 if bloom else 1.09)
 		reload_step += 1
 	if reload_step == 1 and phase >= WeaponArt.PICKUP:
-		sfx.play("pack_draw", 0.42 if twin else 0.68, 0.72 if twin else 1.0)
+		sfx.play("pack_draw", 0.42 if bloom else 0.68, 0.72 if bloom else 1.0)
 		reload_step += 1
 	if reload_step == 2 and phase >= WeaponArt.SEAT:
-		sfx.play("pack_seat", 0.94, 0.88 if twin else 1.04)
-		reload_step += 1
-	if twin and reload_step == 3 and phase >= WeaponArt.SECOND_SEAT:
-		sfx.play("pack_seat", 0.81, 1.21)
+		sfx.play("pack_seat", 0.94, 0.88 if bloom else 1.04)
 		reload_step += 1
 
 
@@ -1937,7 +1948,7 @@ func _process(dt: float) -> void:
 			flight.queue_free()
 			flight = null
 			hud.show()
-			_aim_camera()
+			_present_camera(0.0)
 			_taps()
 			_radio(Game.field_message("LOG  /  Three taps on the glass. {partner} pulls me free. Mara’s seat is empty."))
 			_update_hud()
@@ -2157,14 +2168,30 @@ func _react(ev: Dictionary) -> void:
 			companion_cast.begin(ev)
 		"shot":
 			if not sim.volleys.is_empty() and sim.volleys.back().distance == 0.0:
-				var port := (_weapon_pose().origin - CROSSHAIR) * Vector2(1.0, -1.0) / CROSSHAIR.y
-				sim.volleys.back()["view_offset"] = port * (0.56 * tan(deg_to_rad(camera.fov) * 0.5) * (1.0 - aim_zoom))
+				var volley: Dictionary = sim.volleys.back()
+				if _showing_pilot():
+					var local := (volley.basis as Basis).inverse()
+					volley["pilot_offset"] = local * (pilot.socket - volley.origin)
+				else:
+					var port := (_weapon_pose().origin - CROSSHAIR) * Vector2(1.0, -1.0) / CROSSHAIR.y
+					volley["view_offset"] = port * (0.56 * tan(deg_to_rad(camera.fov) * 0.5) * (1.0 - aim_zoom))
 			shot_at = ev["at"]
 			shot_rank = ev["rank"]
 			flash = float(weapon_model["flash"])
 			recoil = RECOIL_TIME * float(weapon_model.weight)
 			sfx.play("shot" if sim.weapon["id"] == "arc" else "shot_" + String(sim.weapon["id"]), 0.8)
+		"bloom":
+			var bloom := BloomView.new(ev)
+			world.add_child(bloom)
+			effects.append({"node": bloom, "life": BloomView.DURATION})
+			_burst(ev.at, Color("#ffb749"), 10, 0.046, 2.6)
+			sfx.play("splat", 0.42, 1.33)
 		"hit":
+			if ev.get("splash", false) and marker > 0.0:
+				if ev.shielded and sprites.has(ev.id):
+					sprites[ev.id].flash_shield(ev.at, sim.time)
+				_burst(ev.at, Color("#ff9f38"), 5, 0.036, 1.8)
+				return
 			marker_crit = bool(ev.get("crit", false))
 			marker_shield = bool(ev.get("shielded", false))
 			if marker_shield and sprites.has(ev["id"]):
@@ -2431,6 +2458,56 @@ func _aim_camera() -> void:
 	camera.look_at(camera.position + sim.sight_direction())
 
 
+func _project(point: Vector3) -> Vector2:
+	return camera.unproject_position(point) * SCREEN_SIZE / world_view.get_visible_rect().size
+
+
+func _showing_pilot() -> bool:
+	return pilot != null and pilot.visible
+
+
+func _present_camera(dt: float) -> void:
+	var third := started and Game.field_third_person and flight == null and aim_zoom <= 0.0
+	if third:
+		third = shoulder.frame(camera, sim, dt)
+	if third != _showing_pilot():
+		pilot.visible = third
+		held_art.visible = not third
+		for actor: WildView in [companion_actor, wild_actor]:
+			if actor != null:
+				actor.skin.set_shader_parameter("shoulder_view", third)
+		gun.queue_redraw()
+	if third:
+		pilot.pose(sim, dt, step_phase, sway, recoil / (RECOIL_TIME * float(weapon_model.weight)), shoulder.focus, rotor_phase, shoulder.reach, sim.time - companion_shot_at)
+		muzzle_light.position = camera.to_local(pilot.socket)
+		reticle = _project(shoulder.focus)
+	else:
+		_aim_camera()
+		muzzle_light.position = FIRST_PERSON_LIGHT
+		reticle = CROSSHAIR
+
+
+func _view_name() -> String:
+	return "Third person" if Game.field_third_person else "First person"
+
+
+func _view_button(box: Control, x: int, y: int, width: int) -> void:
+	view_button = UI.button(_view_name() + "   [V]", _switch_view, 8)
+	view_button.tooltip_text = "Switch between first and third person for this session."
+	box.add_child(UI.place(view_button, x, y, width, 20))
+
+
+func _switch_view() -> void:
+	Game.field_third_person = not Game.field_third_person
+	shoulder.reach = 1.0
+	shoulder.side = 1.0
+	if overlay != null:
+		view_button.text = _view_name() + "   [V]"
+	elif flight == null:
+		_present_camera(0.0)
+		effects_layer.queue_redraw()
+
+
 func _partner_contact() -> void:
 	var ev := companion_cast.event
 	var victim: CreatureView = sprites.get(ev.id)
@@ -2488,7 +2565,7 @@ func _sync_partner(dt: float) -> void:
 	var t := since - CompanionCast.WINDUP
 	companion_actor.brace = smoothstep(-0.16, -0.065, t) * (1.0 - smoothstep(-0.068, 0.0, t))
 	companion_actor.spring_out = smoothstep(-0.05, 0.024, t) * (1.0 - smoothstep(0.024, 0.26, t))
-	companion_actor.visible = at.distance_squared_to(sim.pos) > 1.0
+	companion_actor.visible = _showing_pilot() or at.distance_squared_to(sim.pos) > 1.0
 	companion_actor.pose(at, focus, sim.time, dt, 0.0, greeting, true, busy or checking or companion_idle > 0.6)
 	var core := Vector3.INF
 	if not casting and work.is_finite() and at.distance_squared_to(work) < 36.0 and sim.level.line_of_sight(at, work):
@@ -2531,7 +2608,14 @@ func _sync_world(dt: float) -> void:
 		if mark != null:
 			var material := mark.mesh.material as ShaderMaterial
 			material.set_shader_parameter("fuse_remaining", clampf(float(fuse["fuse"]) / float(sim.rule["fuse"]), 0.0, 1.0))
-	_aim_camera()
+	# The dish is a moving occluder. Use the orientation that will be drawn this frame.
+	var beacon_mat := beacon_ring.mesh.material as ShaderMaterial
+	var charge := clampf(sim.extract_progress / float(sim.cfg["extract_seconds"]), 0.0, 1.0)
+	beacon_signal.set_shader_parameter("phase", sim.time)
+	beacon_signal.set_shader_parameter("charge", charge)
+	beacon_dish.rotation.y = sim.time * 0.63 + charge * TAU
+	beacon_mat.set_shader_parameter("tint", Color(SHOT_COLOR, 0.58 + sin(sim.time * 3.0) * 0.10 + charge * 0.31))
+	_present_camera(dt)
 	var frustum: Array[Plane] = []
 	var time := sim.time
 	var observer := sim.pos
@@ -2580,12 +2664,6 @@ func _sync_world(dt: float) -> void:
 	_sync_falling_cells()
 	if wild_actor != null:
 		_sync_wild(dt)
-	var beacon_mat := beacon_ring.mesh.material as ShaderMaterial
-	var charge := clampf(sim.extract_progress / float(sim.cfg["extract_seconds"]), 0.0, 1.0)
-	beacon_signal.set_shader_parameter("phase", sim.time)
-	beacon_signal.set_shader_parameter("charge", charge)
-	beacon_dish.rotation.y = sim.time * 0.63 + charge * TAU
-	beacon_mat.set_shader_parameter("tint", Color(SHOT_COLOR, 0.58 + sin(sim.time * 3.0) * 0.10 + charge * 0.31))
 	for projectile in sim.projectiles:
 		var id: int = projectile["id"]
 		var view: SpitView = spit_nodes.get(id)
@@ -2620,6 +2698,8 @@ func _sync_world(dt: float) -> void:
 				_keep_wreck(actor)
 				effects.erase(fx)
 			continue
+		if fx.node is BloomView:
+			fx.node.unfurl(BloomView.DURATION - fx.life)
 		if fx.get("retiring", false):
 			fx["node"].scale = Vector3.ONE * maxf(0.001, smoothstep(0.0, 0.6, fx["life"]))
 		if fx["life"] <= 0.0:
@@ -2634,6 +2714,13 @@ func _sync_world(dt: float) -> void:
 ## All run input is read before the GUI: the game's root control would otherwise swallow mouse
 ## motion and clicks, and a focused button would take Space.
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and not paused and sim.state == "playing":
+		var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
+		if key == KEY_V and (started or (overlay is Armory and overlay.mission_brief == null)):
+			if event.pressed and not event.echo:
+				_switch_view()
+			get_viewport().set_input_as_handled()
+			return
 	if not started or sim.state != "playing":
 		return
 	if event is InputEventKey:
@@ -2708,7 +2795,10 @@ func _intro() -> Armory:
 		main.goto("scavenge", {"region": next, "seed": run_seed, "armory_elapsed": armory.wheel.elapsed}))
 	overlay = armory
 	add_child(UI.place(armory, 0, 0, 640, 360))
-	if not touchdown:
+	if touchdown:
+		_view_button(armory, 310, 274, 107)
+	else:
+		_view_button(armory, 248, 275, 94)
 		_look_control(armory, 277, 350, 213)
 	return armory
 
@@ -2799,6 +2889,7 @@ func _begin() -> void:
 	if EchoResponse.applies(sim):
 		echo_response = EchoResponse.new()
 		world.add_child(echo_response)
+	started = true
 	if touchdown:
 		landing_hull.hide()
 		flight = CrashFlight.new()
@@ -2807,7 +2898,7 @@ func _begin() -> void:
 		flight.advance(camera, 0.0)
 	else:
 		hud.show()
-	started = true
+		_present_camera(0.0)
 	if sim.mission.is_empty() and Game.save.get("survivor_home", false) and not sim.companion.is_empty():
 		_field_check_in()
 	if sim.mission.has("arrival"):
@@ -2856,6 +2947,7 @@ func _close_overlay() -> void:
 func _pause() -> void:
 	sfx.pause_field(true)
 	var box := _panel("PAUSED", UI.ACCENT)
+	_view_button(box, 346, 94, 122)
 	box.add_child(UI.place(UI.wrap_label("Cells collected: %d. Turning back keeps %d of them." % [sim.cells, floori(sim.cells * float(Game.scavenge["death_keep"]))], 296, 8, UI.DIM), 172, 134, 296, 30))
 	_look_control(box, 172)
 	if sim.weapon_rank > 0:
@@ -2868,6 +2960,9 @@ func _pause() -> void:
 func _resume() -> void:
 	sfx.pause_field(false)
 	_close_overlay()
+	if flight == null:
+		_present_camera(0.0)
+		effects_layer.queue_redraw()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 

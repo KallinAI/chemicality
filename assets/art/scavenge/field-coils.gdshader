@@ -8,7 +8,6 @@ uniform float aspect;
 uniform float radius;
 uniform bool orbital;
 uniform bool pack;
-uniform bool twin;
 uniform bool free_hand;
 uniform float light_angle;
 uniform float opening;
@@ -86,15 +85,15 @@ void fragment() {
 	if (!pack) {
 		metal = chamber(metal, UV, cell_a, 1.0);
 	} else if (free_hand) {
-		// Match the support glove seam in the individual paintings.
+		// Match the support glove seam on the Ferrite painting.
 		vec2 p = UV / TEXTURE_PIXEL_SIZE;
-		float seam = twin ? (0.49 * p.x + 253.0) : (0.95 * p.x + 36.0);
-		if (p.x < (twin ? 285.0 : 268.0) && p.y > seam) {
+		float seam = 0.95 * p.x + 36.0;
+		if (p.x < 268.0 && p.y > seam) {
 			COLOR.a = 0.0;
 		}
-		float thumb = twin ? abs(p.x - 139.0) : abs(p.x - 163.0);
-		if (thumb < (twin ? 47.0 : 29.0) && p.y > seam - (twin ? 61.0 : 58.0)) {
-			metal = texture(painting, UV + (twin ? vec2(0.10, 0.046) : vec2(0.14, 0.081))).rgb * 0.80;
+		float thumb = abs(p.x - 163.0);
+		if (thumb < 29.0 && p.y > seam - 58.0) {
+			metal = texture(painting, UV + vec2(0.14, 0.081)).rgb * 0.80;
 		}
 	}
 	COLOR.rgb = metal;

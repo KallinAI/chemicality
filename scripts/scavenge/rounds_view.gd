@@ -29,28 +29,23 @@ func sync(volleys: Array[Dictionary], scoped: float) -> void:
 			continue
 		var d: float = volley["distance"]
 		var launch_basis: Basis = volley["basis"]
-		for round_data: Dictionary in volley["rounds"]:
-			var ray: Vector3 = round_data["ray"]
-			var port: Vector2 = volley.get("view_offset", muzzle_offset * (1.0 - scoped))
-			if kind == "cinder":
-				port.y += -0.048 if int(round_data["port"]) % 2 == 1 else 0.048
-			var remaining := clampf(1.0 - d / minf(3.8, maxf(0.01, round_data["limit"])), 0.0, 1.0)
-			var near_offset := Vector3(port.x, port.y, -0.56 * (1.0 - scoped)) * remaining
-			var center: Vector3 = volley["origin"] + ray * d + launch_basis * near_offset
-			# A scoped shot is born inside the sight. Let it clear the lens.
-			if scoped > 0.8 and d < 0.35:
-				continue
-			var roll := (d * 1.8 + float(round_data["port"]) * 2.1) if kind != "ferrite" else d * 0.38
-			# Face the wake along the visible approach, including its initial convergence.
-			var tangent := ray
-			if remaining > 0.0:
-				tangent = (ray - launch_basis * Vector3(port.x, port.y, 0.0) / 3.8).normalized()
-			var flight := Basis.looking_at(tangent) * Basis(Vector3.FORWARD, roll)
-			var size_factor := lerpf(0.24, 1.0, smoothstep(0.0, 2.4, d))
-			if round_data["port"] >= 3:
-				size_factor *= 0.65
-			multimesh.set_instance_transform(occupied, Transform3D(flight.scaled(Vector3.ONE * size_factor), center))
-			occupied += 1
+		var ray: Vector3 = volley["ray"]
+		var port: Vector2 = volley.get("view_offset", muzzle_offset * (1.0 - scoped))
+		var remaining := clampf(1.0 - d / minf(3.8, maxf(0.01, volley["limit"])), 0.0, 1.0)
+		var offset: Vector3 = volley.get("pilot_offset", Vector3(port.x, port.y, -0.56 * (1.0 - scoped)))
+		var center: Vector3 = volley["origin"] + ray * d + launch_basis * offset * remaining
+		# A scoped shot is born inside the sight. Let it clear the lens.
+		if scoped > 0.8 and d < 0.35:
+			continue
+		var roll := d * 1.8 if kind != "ferrite" else d * 0.38
+		# Face the wake along the visible approach, including its initial convergence.
+		var tangent := ray
+		if remaining > 0.0:
+			tangent = (ray - launch_basis * Vector3(offset.x, offset.y, 0.0) / 3.8).normalized()
+		var flight := Basis.looking_at(tangent) * Basis(Vector3.FORWARD, roll)
+		var size_factor := lerpf(0.24, 1.0, smoothstep(0.0, 2.4, d))
+		multimesh.set_instance_transform(occupied, Transform3D(flight.scaled(Vector3.ONE * size_factor), center))
+		occupied += 1
 	multimesh.visible_instance_count = occupied
 
 
@@ -86,10 +81,10 @@ func _mesh() -> ArrayMesh:
 			_orbit(s, Vector3(1, 0.4, 0).normalized(), 0.21 if rank == 2 else 0.145, 0.95, Color("#ffb0df"))
 			_orbit(s, Vector3(-0.5, 1, 0).normalized(), 0.119, 0.86, Color("#94ffe0"))
 		"cinder":
-			# Irregular hot clinker, wider at the broken face than at the point.
-			_shell(s, [-0.122, -0.040, -0.017, 0.016, 0.072], [0.0, 0.058, 0.064, 0.052, 0.0],
-				[Color("#ffe6a0"), Color("#913c29"), Color("#fff0a2"), Color("#ff9d45")], 5)
-			_plume(s, Vector3.BACK * 0.03, 0.066, 0.57 if rank >= 1 else 0.32, Color("#ff843b"))
+			var rim := Color("#ff7327") if rank < 2 else Color("#ffb123")
+			_shell(s, [-0.144, -0.089, 0.0, 0.086, 0.123, 0.145], [0.0, 0.104, 0.142, 0.105, 0.077, 0.0],
+				[Color("#ffefb3"), Color("#e33a0b"), rim, Color("#ffce52"), Color("#fff8be")], 14)
+			_plume(s, Vector3.BACK * 0.065, 0.125, 0.52, rim)
 	if _material == null:
 		_material = StandardMaterial3D.new()
 		_material.vertex_color_use_as_albedo = true

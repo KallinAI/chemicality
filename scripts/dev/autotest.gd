@@ -1784,6 +1784,7 @@ func _check_scavenge() -> void:
 	_check_scavenge_aim(cfg)
 	_check_scavenge_armory(cfg)
 	_check_round_flight(cfg)
+	_check_ember_bloom(cfg)
 	s.enemies.erase(far)
 	for i in 20:
 		s.shot_cooldown = 0.0
@@ -2411,7 +2412,22 @@ func _check_active_fieldwork(cfg: Dictionary) -> void:
 	courier.static_impact = func(_from: Vector3, _dir: Vector3, _limit: float): return 0.2
 	var blocked := not route.shoot_equipment(courier, eye, aimed).is_finite()
 	courier.static_impact = Callable()
-	var hit := route.shoot_equipment(courier, eye, aimed).is_finite()
+	for w: Dictionary in cfg.weapons:
+		if w.id == "cinder":
+			courier.weapon = w
+	var launch := courier.pos
+	courier.pos = Vector2(eye.x, eye.z)
+	var direction := latch - courier.eye_position()
+	courier.yaw = Vector2(direction.x, direction.z).angle()
+	courier.pitch = atan2(direction.y, Vector2(direction.x, direction.z).length())
+	var hit := courier.shoot() and route.dropped
+	var beside := courier._spawn("brute", Vector2(latch.x + 1.0, latch.z), true)
+	var traveling := courier.volleys.size() == 1 and not courier.events.any(func(e): return e.type == "bloom")
+	courier._advance_rounds(0.2)
+	var blooms := courier.events.filter(func(e): return e.type == "bloom")
+	_check(traveling and blooms.size() == 1 and blooms[0].at.distance_to(latch) < 0.05 and beside.hp < beside.max_hp,
+		"an ember travels to a mission latch and blooms beside the equipment")
+	courier.pos = launch
 	var drop := route.station()
 	route.advance(courier, 1.0)
 	_check(blocked and hit and drop != start and route.station() == drop and route.index == 0,
@@ -2849,7 +2865,7 @@ func _check_weapon_relays(cfg: Dictionary) -> void:
 		s.shot_cooldown = 0.0
 		s.shoot()
 		if gun["id"] == "cinder":
-			_check(s.volleys[0]["rounds"].size() == 5, "Starburst launches three shards and two outer sparks")
+			_check(s.volleys.size() == 1 and s.volleys[0].ray.is_equal_approx(s.sight_direction()), "Sunburst still launches one ember along the sight line")
 		if gun.has("round_speed"):
 			s._advance_rounds(0.5)
 		var dealt := float(target["max_hp"]) - float(target["hp"])
@@ -2861,7 +2877,8 @@ func _check_weapon_relays(cfg: Dictionary) -> void:
 			"neon":
 				_check(is_equal_approx(dealt, float(gun["damage"])), "a binary orb can graze a target just outside the original orb")
 			"cinder":
-				_check(is_equal_approx(dealt, 3.3 * float(gun["damage"])), "all five Starburst hits add 10% to a point-blank blast")
+				_check(is_equal_approx(dealt, float(gun.damage)) and is_equal_approx(other.max_hp - other.hp, dealt * 0.85),
+					"Sunburst raises nearby damage and leaves the direct hit unchanged")
 	s.enemies.clear()
 	var anchor := s._spawn("crawler", s.pos + Vector2(6, 0), true)
 	var mover := s._spawn("crawler", s.pos + Vector2(6, 0.3), true)
@@ -2891,17 +2908,17 @@ func _check_light_enemy_pressure(cfg: Dictionary) -> void:
 	var target := run._spawn("crawler", Vector2(18, 12), true)
 	var origin := run.eye_position()
 	var impact := run.level.on_floor(target.pos, ScavengeSim.hit_height(target) * 0.2)
-	var traces := [{"target":target, "at":impact, "ray":origin.direction_to(impact)}]
+	var trace := {"target": target, "at": impact, "ray": origin.direction_to(impact)}
 	target.windup = 0.3
-	run._hit(traces, origin, ammo)
+	run._hit(trace, origin, ammo)
 	_check(target.stagger > 0.0 and target.windup == 0.0, "the first body hit interrupts a light enemy")
 	target.stagger = 0.0
 	target.windup = 0.3
 	run.time = 0.2
-	run._hit(traces, origin, ammo)
+	run._hit(trace, origin, ammo)
 	_check(target.stagger == 0.0 and target.windup == 0.3, "rapid body hits cannot permanently interrupt light enemies")
 	impact = run.level.on_floor(target.pos, ScavengeSim.hit_height(target) * 0.7)
-	run._hit([{"target":target, "at":impact, "ray":origin.direction_to(impact)}], origin, ammo)
+	run._hit({"target": target, "at": impact, "ray": origin.direction_to(impact)}, origin, ammo)
 	_check(target.stagger > 0.0 and target.windup == 0.0, "weak-point hits still interrupt during body-hit recovery")
 	target.stagger = 0.0
 	target.windup = 0.0
@@ -2951,7 +2968,7 @@ func _check_scavenge_armory(cfg: Dictionary) -> void:
 	s._advance_rounds(0.5)
 	var hits := s.events.filter(func(e): return e["type"] == "hit")
 	_check(hits.size() == 2 and center["shield"] < center["max_shield"] and wing["shield"] < wing["max_shield"],
-		"separate scatter bolts can strike two shielded targets")
+		"a direct hit and its bloom both respect shields")
 	s.enemies.clear()
 	s.events.clear()
 	s.rule = {}
@@ -2960,8 +2977,8 @@ func _check_scavenge_armory(cfg: Dictionary) -> void:
 	s.pitch = atan2(0.4 - ScavengeSim.EYE_HEIGHT, 2.0)
 	s.shoot()
 	s._advance_rounds(0.5)
-	_check(is_equal_approx(near["max_hp"] - near["hp"], 3.0 * float(s.weapon["damage"])) and near["hits"] == 1,
-		"all three close-range bolts damage one chassis with one impact reaction")
+	_check(is_equal_approx(near["max_hp"] - near["hp"], float(s.weapon["damage"])) and near["hits"] == 1,
+		"the direct target takes one hit, even at close range")
 	s.enemies.clear()
 	s.events.clear()
 	s.shot_cooldown = 0.0
@@ -2970,7 +2987,7 @@ func _check_scavenge_armory(cfg: Dictionary) -> void:
 	s.shoot()
 	s._advance_rounds(0.5)
 	_check(s.kills == 1 and s.events.filter(func(e): return e["type"] == "kill").size() == 1,
-		"a scatter volley awards a single kill and cell drop per target")
+		"an ember awards a single kill and cell drop per target")
 	s.weapon = guns["neon"]
 	s.shot_cooldown = 0.0
 	s.heat = 0.0
@@ -3028,9 +3045,9 @@ func _check_round_flight(cfg: Dictionary) -> void:
 	# This cover plane is six metres ahead. Instrument the world query to
 	# make sure advancing a slow shot never retraces the scenery.
 	var queries := [0]
-	s.static_impact = func(_o, _ray, _limit):
+	s.static_impact = func(origin: Vector3, ray: Vector3, limit: float):
 		queries[0] += 1
-		return 6.0
+		return clampf((18.0 - origin.x) / ray.x, 0.0, limit) if ray.x > 0.0001 else limit
 	for w: Dictionary in cfg["weapons"]:
 		s.weapon = w
 		s.enemies.clear()
@@ -3057,7 +3074,7 @@ func _check_round_flight(cfg: Dictionary) -> void:
 		s._advance_rounds(6.0 / float(w["round_speed"]))
 		_check(dummy["hp"] == dummy["max_hp"] and crossing["hp"] < crossing["max_hp"] and behind["hp"] == behind["max_hp"]
 			and s.volleys.is_empty(), "%s sweeps its original path and hits the creature there at impact" % w["name"])
-		_check(int(queries[0]) - initial == (3 if w.has("spread_degrees") else 1), "%s traces static cover once per round" % w["name"])
+		_check(int(queries[0]) - initial == 1, "%s traces static cover once per round" % w["name"])
 		s.enemies.erase(crossing)
 		s.pos = start
 		s.yaw = 0.0
@@ -3067,6 +3084,52 @@ func _check_round_flight(cfg: Dictionary) -> void:
 		s._advance_rounds(0.5)
 		_check(s.volleys.is_empty() and behind["hp"] == behind["max_hp"] and s.events.any(func(e): return e["type"] == "miss"),
 			"%s stops on cover even when a frame spans the entire flight" % w["name"])
+
+
+func _check_ember_bloom(cfg: Dictionary) -> void:
+	var s := ScavengeSim.new(cfg, 7)
+	s.level.grid.fill(1)
+	s.level.grade_axis = Vector2.ZERO
+	s.level.lander_at = Vector2.INF
+	s.enemies.clear()
+	s.rule = {}
+	s.pos = Vector2(12, 12)
+	s.yaw = 0.0
+	s.pitch = atan2(-ScavengeSim.EYE_HEIGHT, 6.0)
+	for w: Dictionary in cfg.weapons:
+		if w.id == "cinder":
+			s.weapon = w
+	var center := s.pos + Vector2(6, 0)
+	var near := s._spawn("crawler", center + Vector2(0, 1.2), true)
+	var edge := s._spawn("crawler", center - Vector2(0, 2.15), true)
+	var far := s._spawn("brute", center + Vector2(0, 2.9), true)
+	var flyer := s._spawn("shardwing", center, true)
+	flyer.altitude = 2.65
+	s.shoot()
+	s._advance_rounds(0.1)
+	_check(s.volleys.size() == 1 and s.ammo_left == int(s.weapon.capacity) - 1 and not s.events.any(func(e): return e.type == "bloom"),
+		"one trigger consumes one ember and leaves the bloom for impact")
+	s._upgrade_rounds()
+	s._advance_rounds(0.3)
+	var flowers := s.events.filter(func(e): return e.type == "bloom")
+	var share := float(s.weapon.damage) * float(s.weapon.bloom_share)
+	_check(flowers.size() == 1 and flowers[0].surface == "floor" and is_equal_approx(near.max_hp - near.hp, share)
+		and is_equal_approx(edge.max_hp - edge.hp, share), "a ground bloom reaches both sides, including a body touching the edge")
+	_check(far.hp == far.max_hp and flyer.hp == flyer.max_hp, "an ember in flight keeps its original radius and checks altitude")
+	s.events.clear()
+	s.shot_cooldown = 0.0
+	s.shoot()
+	s._advance_rounds(0.5)
+	_check(is_equal_approx(far.max_hp - far.hp, share) and is_equal_approx(flyer.max_hp - flyer.hp, share),
+		"Full Bloom reaches farther along the ground and up to the low-flying Shardwing")
+	_check(s.kills == 2 and s.events.filter(func(e): return e.type == "kill").size() == 2, "one bloom can defeat two creatures with one reward each")
+	s.enemies.clear()
+	s.events.clear()
+	s.shot_cooldown = 0.0
+	s.pitch = 0.7
+	s.shoot()
+	s._advance_rounds(2.0)
+	_check(s.volleys.is_empty() and not s.events.any(func(e): return e.type == "bloom"), "an ember that expires in the sky never blooms")
 
 
 func _check_scavenge_aim(cfg: Dictionary) -> void:

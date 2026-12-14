@@ -4,6 +4,7 @@ shader_type spatial;
 // luminous surfaces. UV.y carries local light intensity within those surfaces.
 uniform bool companion;
 uniform bool equipped_partner;
+uniform bool shoulder_view;
 uniform bool flame_tail;
 uniform float cast_heat = 0.0;
 uniform bool swimming_disc;
@@ -33,7 +34,7 @@ void vertex() {
 }
 
 void fragment() {
-	if (companion) {
+	if (companion && !shoulder_view) {
 		float coverage = smoothstep(equipped_partner ? 1.12 : 1.65, equipped_partner ? 1.75 : 2.8, length(VERTEX));
 		if (equipped_partner) {
 			vec2 center = (SCREEN_UV - vec2(0.5)) * VIEWPORT_SIZE / VIEWPORT_SIZE.y;

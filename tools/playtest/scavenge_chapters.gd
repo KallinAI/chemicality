@@ -3,6 +3,7 @@ extends SceneTree
 ## Optional user arguments after -- are chapter numbers. Only defense victories are
 ## fixtures in a full run. Use --alternate to reverse the region order and change seeds.
 ## --trail follows marked bends on the minimap and skips optional weapon pads.
+## The default exercises the shoulder camera every frame. Use --first-person for the eye view.
 ## The driver deploys from the armory, clears the field sites and extracts through the FPS screen.
 ## A run that does not extract also reports where it ended, and every failure says why it counts.
 const Regions := ["nw","n","ne","e","se","s","sw","w"]
@@ -11,6 +12,8 @@ var failures := 0
 var checked_orders := {}
 var checked_dialogue := {}
 var guided_turns := 0
+var pilot_frames := 0
+var field_frames := 0
 var follow_trail := false
 var alternate := false
 var main
@@ -45,6 +48,9 @@ func campaign() -> void:
 	var chapters_seen := 0
 	follow_trail = requested.has("--trail")
 	requested.erase("--trail")
+	if requested.has("--first-person"):
+		game.field_third_person = false
+		requested.erase("--first-person")
 	if requested.has("--alternate"):
 		alternate = true
 		requested.erase("--alternate")
@@ -101,6 +107,11 @@ func campaign() -> void:
 		failures += 1
 	if requested.is_empty():
 		await check_beacon()
+	if game.field_third_person:
+		print("Shoulder view frames: ", pilot_frames, " / ", field_frames)
+		if pilot_frames == 0:
+			push_error("Never reached shoulder view")
+			failures += 1
 	print("Radio captions checked: ", checked_dialogue.size())
 	print("HUD layouts checked: ", checked_orders.size(), ", trail steering frames: ", guided_turns)
 	if follow_trail and requested.is_empty() and guided_turns == 0:
@@ -112,6 +123,42 @@ func campaign() -> void:
 	OS.delay_msec(650) # Let the audio mixer retire the final field voices.
 	await process_frame
 	quit(int(failures > 0))
+
+func check_camera(field, equipment: Array[Node], meshes: Dictionary) -> void:
+	field_frames += 1
+	var outside: bool = field._showing_pilot()
+	if outside == field.held_art.visible or not Rect2(Vector2.ZERO, field.SCREEN_SIZE).has_point(field.reticle):
+		push_error("Missing reticle or incorrect first-person overlay")
+		failures += 1
+	if not outside:
+		return
+	pilot_frames += 1
+	var eye: Vector3 = field.sim.eye_position()
+	var lens: Vector3 = field.camera.position
+	var target: Vector3 = field.shoulder.focus
+	var to_lens := eye.distance_to(lens)
+	var to_target := lens.distance_to(target)
+	if field._trace_static(eye, eye.direction_to(lens), to_lens) < to_lens - 0.01 or field._trace_static(lens, lens.direction_to(target), to_target) < to_target - 0.21:
+		push_error("Terrain obstructed the shoulder camera or its aim point")
+		failures += 1
+	# The space inside Neon's ring and between petals is clear. Only
+	# count a crossing if the sightline hits the actual moving surface.
+	for part: MeshInstance3D in equipment:
+		if not part.is_visible_in_tree():
+			continue
+		var start := part.to_local(lens)
+		var end := part.to_local(target)
+		if part.get_aabb().intersects_segment(start, end) == null:
+			continue
+		if not meshes.has(part.mesh):
+			var triangles := TriangleMesh.new()
+			triangles.create_from_faces(part.mesh.get_faces())
+			meshes[part.mesh] = triangles
+		if not meshes[part.mesh].intersect_segment(start, end).is_empty():
+			push_error("Reticle obstructed by %s at %.2fs" % [field.sim.weapon.id, field.sim.time])
+			failures += 1
+			break
+
 
 func play(id: String, rid: String, chapter: int, seed_value: int) -> bool:
 	# On the reverse route, encounter the first surveyor through ordinary Scavenge.
@@ -140,15 +187,22 @@ func play(id: String, rid: String, chapter: int, seed_value: int) -> bool:
 	if sim.working_route() and field._direction(field.route_turn if field.route_turn.is_finite() else sim.fieldwork.station()) != "ahead":
 		push_error("Deployed facing away from the first objective in " + id)
 		failures += 1
+	var equipment: Array[Node] = field.pilot.emitter.find_children("*", "MeshInstance3D", true, false)
+	var meshes := {}
 	check_order(field)
 	for tick in 30*490:
 		if sim.state != "playing":
 			break
 		steer(field, driver)
-		field._play(Step)
+		if game.field_third_person:
+			field._process(Step)
+			check_camera(field, equipment, meshes)
+		else:
+			field._play(Step)
+			if tick % 8 == 0:
+				field._sync_world(8*Step)
+				field._update_hud()
 		if tick % 8 == 0:
-			field._sync_world(8*Step)
-			field._update_hud()
 			check_order(field)
 		if tick % 30 == 0:
 			await process_frame

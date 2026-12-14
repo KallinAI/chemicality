@@ -785,9 +785,9 @@ func can_fire() -> bool:
 
 
 ## The first visible surface or hostile along the same ray the camera uses.
-func trace_shot(yaw_offset := 0.0) -> Dictionary:
+func trace_shot() -> Dictionary:
 	var eye := eye_position()
-	var ray := sight_direction().rotated(Vector3.UP, -yaw_offset)
+	var ray := sight_direction()
 	var stop := _static_stop(eye, ray)
 	var trace := _enemy_trace(eye, ray, stop["distance"])
 	if trace["target"].is_empty():
@@ -797,10 +797,10 @@ func trace_shot(yaw_offset := 0.0) -> Dictionary:
 
 ## Static scenery cannot move during a shot. Trace it once at launch, even
 ## for a slow orb that spends several seconds crossing the room.
-func _static_stop(eye: Vector3, ray: Vector3) -> Dictionary:
+func _static_stop(eye: Vector3, ray: Vector3, max_distance := INF) -> Dictionary:
 	var flat := Vector2(ray.x, ray.z)
 	var planar_scale := flat.length()
-	var limit := float(weapon["range"])
+	var limit := minf(float(weapon["range"]), max_distance)
 	var distance := limit
 	var surface := ""
 	if static_impact.is_valid():
@@ -810,10 +810,11 @@ func _static_stop(eye: Vector3, ray: Vector3) -> Dictionary:
 			var at := eye + ray*distance
 			surface = "floor" if absf(level.floor_height(Vector2(at.x,at.z))-at.y) < 0.035 else "wall"
 	else:
-		var wall := level.ray_to_wall(Vector2(eye.x, eye.z), flat / planar_scale, limit * planar_scale, eye.y, ray.y / planar_scale)
-		if wall < limit * planar_scale:
-			distance = wall / planar_scale
-			surface = "wall"
+		if planar_scale > 0.00001:
+			var wall := level.ray_to_wall(Vector2(eye.x, eye.z), flat / planar_scale, limit * planar_scale, eye.y, ray.y / planar_scale)
+			if wall < limit * planar_scale:
+				distance = wall / planar_scale
+				surface = "wall"
 		var floor_distance := level.ray_to_floor(eye, ray, distance)
 		if floor_distance < distance:
 			distance = floor_distance
@@ -883,10 +884,10 @@ func shoot() -> bool:
 	var instrument := Vector3.INF
 	if working_route():
 		instrument = fieldwork.shoot_equipment(self, origin, sight_direction())
-	if instrument.is_finite():
+	if instrument.is_finite() and not weapon.has("bloom_radius"):
 		events.append({"type":"shot", "at":instrument, "rank":weapon_rank})
 	elif weapon.has("round_speed"):
-		_launch_volley(origin)
+		_launch_volley(origin, instrument)
 	else:
 		trace = trace_shot()
 		events.append({"type": "shot", "at": trace["at"], "rank": weapon_rank})
@@ -907,76 +908,85 @@ func shoot() -> bool:
 		if not e["awake"] and not e.get("mission_reserve", false) and pos.distance_to(e["pos"]) < float(cfg["sight"]) * 0.6 and level.line_of_sight(pos, e["pos"]):
 			e["awake"] = true
 	if not trace.is_empty():
-		_resolve_impacts([trace], origin, weapon)
+		_resolve_impact(trace, origin, weapon)
 	return true
 
 
-func _launch_volley(origin: Vector3) -> void:
-	var directions := [sight_direction()]
-	var spread := deg_to_rad(float(weapon.get("spread_degrees", 0.0)))
-	if spread > 0.0:
-		for offset: float in [-spread, spread]:
-			directions.append(sight_direction().rotated(Vector3.UP, offset))
-		if weapon.has("spark_share"):
-			for offset: float in [-spread * 1.6, spread * 1.6]:
-				directions.append(sight_direction().rotated(Vector3.UP, offset))
-	var rounds: Array[Dictionary] = []
-	for ray: Vector3 in directions:
-		var terrain := _static_stop(origin, ray)
-		rounds.append({"ray": ray, "limit": terrain["distance"], "surface": terrain["surface"], "port": rounds.size()})
-	var volley := {"origin": origin, "basis": Basis.looking_at(directions[0]), "distance": 0.0,
-		"rounds": rounds, "ammo": weapon, "rank": weapon_rank}
-	volleys.append(volley)
-	events.append({"type": "shot", "at": origin + directions[0] * rounds[0]["limit"], "rank": weapon_rank})
+func _launch_volley(origin: Vector3, instrument: Vector3) -> void:
+	var ray := sight_direction()
+	var terrain: Dictionary
+	if instrument.is_finite():
+		# The mission has already accepted this contact. Keep the ember bound to
+		# that spot even if the switch moves or a creature crosses the path.
+		ray = origin.direction_to(instrument)
+		terrain = {"distance": origin.distance_to(instrument), "surface": "equipment"}
+	else:
+		terrain = _static_stop(origin, ray)
+	volleys.append({"origin": origin, "ray": ray, "basis": Basis.looking_at(ray), "distance": 0.0,
+		"limit": terrain.distance, "surface": terrain.surface, "ammo": weapon, "rank": weapon_rank})
+	events.append({"type": "shot", "at": origin + ray * terrain.distance, "rank": weapon_rank})
 
 
 func _advance_rounds(dt: float) -> void:
 	for i in range(volleys.size() - 1, -1, -1):
 		var volley := volleys[i]
-		var ammo: Dictionary = volley["ammo"]
-		var stride := float(ammo["round_speed"]) * dt
-		var origin: Vector3 = volley["origin"]
-		var traveled: float = volley["distance"]
-		var rounds: Array = volley["rounds"]
-		var impacts := []
-		for j in range(rounds.size() - 1, -1, -1):
-			var round_data: Dictionary = rounds[j]
-			var ray: Vector3 = round_data["ray"]
-			var remaining := float(round_data["limit"]) - traveled
-			var trace := _enemy_trace(origin + ray * traveled, ray, minf(stride, remaining), float(ammo.get("round_radius", 0.0)))
-			if trace["target"].is_empty():
-				if remaining > stride:
-					continue
-				trace["surface"] = round_data["surface"]
-			rounds.remove_at(j)
-			if round_data["port"] >= 3:
-				trace["power"] = ammo["spark_share"]
-			impacts.append(trace)
-		volley["distance"] = traveled + stride
-		if not impacts.is_empty():
-			_resolve_impacts(impacts, origin, ammo)
-		if rounds.is_empty():
-			volleys.remove_at(i)
+		var ammo: Dictionary = volley.ammo
+		var stride := float(ammo.round_speed) * dt
+		var origin: Vector3 = volley.origin
+		var ray: Vector3 = volley.ray
+		var traveled: float = volley.distance
+		var remaining: float = volley.limit - traveled
+		var trace: Dictionary
+		if volley.surface == "equipment":
+			trace = {"target": {}, "at": origin + ray * volley.limit, "ray": ray}
+		else:
+			trace = _enemy_trace(origin + ray * traveled, ray, minf(stride, remaining), float(ammo.get("round_radius", 0.0)))
+		if trace.target.is_empty():
+			if remaining > stride:
+				volley.distance += stride
+				continue
+			trace.surface = volley.surface
+		volleys.remove_at(i)
+		_resolve_impact(trace, origin, ammo)
 
 
-func _resolve_impacts(traces: Array, origin: Vector3, ammo: Dictionary) -> void:
-	var hits := {}
-	for trace: Dictionary in traces:
-		var target: Dictionary = trace["target"]
-		if target.is_empty():
-			if trace["surface"] != "":
-				events.append({"type": "miss", "surface": trace["surface"], "at": trace["at"] - trace["ray"] * 0.035})
+func _resolve_impact(trace: Dictionary, origin: Vector3, ammo: Dictionary) -> void:
+	if trace.surface == "":
+		return
+	if trace.target.is_empty() and trace.surface != "equipment":
+		events.append({"type": "miss", "surface": trace.surface, "at": trace.at - trace.ray * 0.035})
+	if not ammo.has("bloom_radius"):
+		if not trace.target.is_empty():
+			_hit(trace, origin, ammo)
+		return
+	# Start just outside the struck surface so a floor or wall doesn't occlude
+	# its own bloom. A range expiry in open space has no surface to bloom on.
+	var center: Vector3 = trace.at - trace.ray * 0.035
+	var radius: float = ammo.bloom_radius
+	events.append({"type": "bloom", "at": center, "radius": radius, "ray": trace.ray, "surface": trace.surface})
+	# Snapshot everyone before applying knockback or removing defeated creatures.
+	var nearby := {}
+	for enemy in enemies:
+		if enemy == trace.target:
 			continue
-		if not hits.has(target["id"]):
-			hits[target["id"]] = []
-		hits[target["id"]].append(trace)
-	for group: Array in hits.values():
-		if group[0]["target"]["hp"] > 0.0:
-			_hit(group, origin, ammo)
+		var point := level.on_floor(enemy.pos, aim_height(enemy))
+		var delta := point - center
+		# Count contact with the creature's body even if its center is just outside the petals.
+		var reach: float = radius + enemy.radius
+		if delta.length_squared() > reach * reach:
+			continue
+		var distance := delta.length()
+		var direction := delta.normalized()
+		if distance > 0.01 and _static_stop(center, direction, distance).distance < distance - 0.01:
+			continue
+		nearby[enemy.id] = {"target": enemy, "at": point, "ray": direction, "splash": true}
+	if not trace.target.is_empty():
+		_hit(trace, origin, ammo, nearby)
+	for secondary: Dictionary in nearby.values():
+		_hit(secondary, origin, ammo)
 
 
-func _hit(traces: Array, origin: Vector3, ammo: Dictionary) -> void:
-	var trace: Dictionary = traces[0]
+func _hit(trace: Dictionary, origin: Vector3, ammo: Dictionary, nearby := {}) -> void:
 	var target: Dictionary = trace["target"]
 	var height := hit_height(target)
 	var vital_height := aim_height(target, 0.7)
@@ -987,16 +997,13 @@ func _hit(traces: Array, origin: Vector3, ammo: Dictionary) -> void:
 	var base_damage := float(ammo["damage"])
 	if rule_is("armored") and Vector2(origin.x, origin.z).distance_to(target["pos"]) > float(rule["range"]):
 		base_damage *= float(rule["mult"])
-	var crit := false
-	var shielded := false
-	var dealt := 0.0
-	for bolt: Dictionary in traces:
-		var ray: Vector3 = bolt["ray"]
-		var weak := (vital - ray * maxf(0.0, vital.dot(ray))).length() <= weak_radius
-		var damage := base_damage * float(bolt.get("power", 1.0)) * (float(ammo["weak_mult"]) if weak else 1.0)
-		shielded = _damage(target, damage, weak) or shielded
-		crit = crit or weak
-		dealt += damage
+	var splash: bool = trace.get("splash", false)
+	var path: Vector3 = trace.ray
+	var crit := not splash and (vital - path * maxf(0.0, vital.dot(path))).length() <= weak_radius
+	var dealt := base_damage * (float(ammo.weak_mult) if crit else 1.0)
+	if splash:
+		dealt *= float(ammo.bloom_share)
+	var shielded := _damage(target, dealt, crit)
 	target["flash"] = 0.1
 	target["awake"] = true
 	target["hits"] += 1
@@ -1016,8 +1023,8 @@ func _hit(traces: Array, origin: Vector3, ammo: Dictionary) -> void:
 		target["rush_ready"] = float(rush["every"])
 		target["hits"] = 0
 		events.append({"type": "rush", "id": target["id"]})
-	events.append({"type": "hit", "id": target["id"], "at": trace["at"], "crit": crit, "shielded": shielded})
-	if rule_is("conductive") or ammo.has("arc_share"):
+	events.append({"type": "hit", "id": target["id"], "at": trace["at"], "crit": crit, "shielded": shielded, "splash": splash})
+	if not splash and (rule_is("conductive") or ammo.has("arc_share")):
 		# One jump per hit. A conductive province carries a forked round a little farther.
 		var next = null
 		var best := float(ammo.get("arc_range", 0.0))
@@ -1027,7 +1034,7 @@ func _hit(traces: Array, origin: Vector3, ammo: Dictionary) -> void:
 			share = maxf(share, float(rule["share"]))
 		for e in enemies:
 			var gap: float = e["pos"].distance_to(target["pos"])
-			if e != target and gap < best and level.line_of_sight(e["pos"], target["pos"]):
+			if e != target and not nearby.has(e.id) and gap < best and level.line_of_sight(e["pos"], target["pos"]):
 				best = gap
 				next = e
 		if next != null:

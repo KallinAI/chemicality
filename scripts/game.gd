@@ -1016,6 +1016,8 @@ func points(type_id: String) -> int:
 
 const PREFS_PATH := "user://prefs.cfg"
 var _look_speed := -1.0
+## Camera choice lasts for the session, independently of campaign saves.
+var field_third_person := true
 
 
 ## Mouse look speed for scavenge runs, as a multiple of the default. A device preference, kept apart

@@ -80,7 +80,7 @@ func _ready() -> void:
 	if not rule.is_empty():
 		add_child(UI.place(UI.wrap_label("%s  ·  %s" % [rule["name"], rule["tip"]], 265, 7, UI.WARN), 298, 236, 265, 16))
 	UI.rule(self, 77, 268, 486, UI.BORDER)
-	add_child(UI.place(UI.label("WASD move   /   Mouse aim & fire   /   Space dash   /   Esc pause", 7, UI.DIM), 78, 278, 294, 14))
+	add_child(UI.place(UI.label("WASD move · Click fire · Space dash · Esc pause", 7, UI.DIM), 78, 278, 165, 14))
 	add_child(UI.place(UI.button("Back", back.emit, 9), 77, 302, 82, 23))
 	companions.add_theme_font_size_override("font_size", 8)
 	companions.tooltip_text = "Your companion guides you, calms wild creatures and repairs nearby equipment automatically."
@@ -135,7 +135,7 @@ func _flight_deck() -> void:
 	add_child(UI.place(UI.wrap_label("MARA   /   I can’t see a ship down there. Pull up! The wind’s pushing us into the ridge!", 350, 12, UI.TEXT), 58, 157, 350, 70))
 	field_status = UI.label("", 8, UI.DIM)
 	add_child(UI.place(field_status, 58, 239, 400, 16))
-	add_child(UI.place(UI.label("WASD   Move      /      Mouse   Look & fire      /      Esc   Pause", 8, UI.TEXT), 58, 274, 336, 20))
+	add_child(UI.place(UI.label("WASD move    /    Mouse look & fire    /    Esc pause", 8, UI.TEXT), 58, 274, 244, 20))
 	deploy = UI.primary(UI.button("", launch.emit, 10))
 	add_child(UI.place(deploy, 437, 266, 145, 29))
 	UI.rule(self, 58, 313, 524, UI.BORDER)
@@ -242,7 +242,7 @@ func _draw_plate() -> void:
 	for y in range(6, 108, 12):
 		plate.draw_line(Vector2(159, y), Vector2(268, y), Color(col, 0.07), 0.7)
 	var model: Dictionary = Art.MODELS[chosen["id"]]
-	var tex: Texture2D = model["texture"]
+	var tex := Art.picture(model)
 	var src := Rect2(Vector2.ZERO, Vector2(tex.get_width(), tex.get_height() * 0.77))
 	var scale_factor := minf(103.0 / src.size.x, 101.0 / src.size.y)
 	var extent := src.size * scale_factor
