@@ -9,8 +9,11 @@ func _initialize() -> void:
 
 func check_presentation() -> void:
 	check_resolution()
+	check_field_gear()
+	check_weapon_cycles()
 	await check_preparation_draw()
 	await check_briefing()
+	await check_field_directions()
 	print("PRESENTATION CHECKS failures=", failures)
 	quit(int(failures > 0))
 
@@ -42,6 +45,88 @@ func sample_frames(field: Control, count: int, delta: float) -> void:
 		field._track_frame_pacing(delta)
 
 
+func check_field_gear() -> void:
+	var game = root.get_node("Game")
+	var art = load("res://scripts/scavenge/weapon_art.gd")
+	for weapon: Dictionary in game.scavenge.weapons:
+		var field = load("res://scripts/screens/scavenge.gd").new()
+		var model: Dictionary = art.MODELS[weapon.id]
+		field.weapon_model = model
+		var view = art.new(model, field._weapon_size(), Color(weapon.color), Vector2.ZERO)
+		field.held_art = view
+		field.add_child(view)
+		var rest: Transform2D = field._weapon_pose()
+		for i in 8:
+			view.advance(1.0/60.0, Vector2(0.035 * i, 0.0), true, 0.5, 1.0, 0.5)
+		var running: Transform2D = field._weapon_pose()
+		check(rest.origin.distance_to(running.origin) > 4.0, weapon.id + " carries weight into a turn and dash")
+		if weapon.has("capacity"):
+			var swap: Transform2D = view.reload_pose(rest, 0.6)
+			check(swap.origin.distance_to(rest.origin) > 10.0 and view.reload_pose(rest, 1.0).is_equal_approx(rest),
+				weapon.id + " presents the socket and returns to the original sight line")
+		else:
+			field.vent = 1.0
+			field.recoil = field.RECOIL_TIME
+			var open: Transform2D = field._weapon_pose()
+			view.present(open, 0.0, 1.0, 0.6, 0.0, 0.5)
+			var aim: Vector2 = open.basis_xform((model.muzzle - model.rear) * view.size).normalized()
+			check(aim.dot(open.origin.direction_to(field.CROSSHAIR)) > 0.9999 and (view.position + view.pivot_offset).is_equal_approx(open.origin),
+				weapon.id + " keeps the effects registered during recovery")
+		field.vent = 0.0
+		field.recoil = 0.0
+		for tick in 120:
+			view.advance(1.0/60.0, Vector2(0.245, 0.0), false, 0.0, 0.0, 0.0)
+		check(rest.is_equal_approx(field._weapon_pose()), weapon.id + " settles without drift")
+		field.free()
+
+
+func check_weapon_cycles() -> void:
+	var cfg: Dictionary = root.get_node("Game").scavenge.duplicate()
+	const STEP := 1.0 / 60.0
+	for weapon: Dictionary in cfg.weapons:
+		cfg.weapons = [weapon]
+		var sim = load("res://scripts/scavenge/sim.gd").new(cfg, 43)
+		sim.enemies.clear()
+		var name := String(weapon.id)
+		var capacity := int(weapon.get("capacity", 0))
+		if name == "ferrite" or name == "cinder":
+			check(capacity == (8 if name == "ferrite" else 6) and sim.ammo_left == capacity, name + " issues a full pack")
+			sim.shoot()
+			for frame in 90:
+				sim.step(STEP, Vector2.ZERO)
+			sim._upgrade_rounds()
+			check(sim.ammo_left == capacity - 1 and sim.can_fire(), name + " preserves a partial pack through idle time and a relay")
+			var shots := 1
+			for frame in 420:
+				sim.step(STEP, Vector2.ZERO, 0, 0, true)
+				for ev in sim.events:
+					shots += int(ev.type == "shot")
+				if sim.reload_left > 0.0:
+					break
+			check(shots == capacity and sim.ammo_left == 0 and not sim.overheated and not sim.shoot()
+				and sim.events.any(func(ev): return ev.type == "reload"), name + " starts a reload exactly on empty")
+			for frame in floori(weapon.reload_time / STEP) - 1:
+				sim.step(STEP, Vector2.ZERO, 0, 0, true)
+			sim._upgrade_rounds()
+			check(sim.ammo_left == 0 and sim.reload_progress() > 0.95 and not sim.can_fire(),
+				name + " stays empty through a held trigger and an upgrade until the pack seats")
+			sim.step(2.0 * STEP, Vector2.ZERO)
+			check(sim.can_fire() and sim.ammo_left == capacity and sim.events.any(func(ev): return ev.type == "reloaded"),
+				name + " automatically restores the full count")
+			sim.rule = cfg.region_rules.transition
+			check(is_equal_approx(sim.reload_duration(), weapon.reload_time * sim.rule.reload_mult),
+				name + " reloads more slowly in a magnetic region")
+		else:
+			for frame in 360:
+				sim.step(STEP, Vector2.ZERO, 0, 0, true)
+				if sim.overheated:
+					break
+			check(sim.overheated and sim.reload_left == 0.0 and not sim.can_fire(), name + " uses a heat cycle")
+			for frame in 120:
+				sim.step(STEP, Vector2.ZERO)
+			check(sim.heat == 0.0 and sim.can_fire(), name + " recovers without a reload")
+
+
 func check_preparation_draw() -> void:
 	var preparation = load("res://scripts/scavenge/field_preparation.gd").new()
 	root.add_child(preparation)
@@ -69,6 +154,9 @@ func check_briefing() -> void:
 	var game = root.get_node("Game")
 	game.persist = false
 	game.new_game(["Pip", "Rivet", "Moss"], ["Li", "Na", "Ne"])
+	game.save.field_companion = game.save.machines[0].id
+	var story: String = game.field_message(game.scavenge.campaign_missions[-1].report)
+	check(story.contains("Pip") and not story.contains("{partner}"), "the last field report remembers the companion")
 	var armory = load("res://scripts/scavenge/field_armory.gd").new()
 	armory.weapons = game.scavenge.weapons
 	armory.weapon = armory.weapons[0]
@@ -94,6 +182,57 @@ func check_briefing() -> void:
 	check(armory.mission_brief == null, "Escape returns to the armory")
 	check(armory.deploy.disabled, "reading a briefing cannot bypass field preparation")
 	armory.queue_free()
+	await process_frame
+
+
+func check_field_directions() -> void:
+	var game = root.get_node("Game")
+	var main = load("res://scenes/main.tscn").instantiate()
+	root.add_child(main)
+	await process_frame
+	game.new_game(["Pip", "Rivet", "Moss"], ["Li", "Na", "Ne"])
+	game.save.route = ["nw", "n"]
+	game.save.field_missions["n3b"] = true
+	game.save.survivor_home = true
+	await main.goto("scavenge", {"seed":2064, "region":"n", "field_mission":"n3b", "wild":""})
+	var field = main.current
+	while field.overlay.deploy.disabled:
+		await process_frame
+	field._begin()
+	field.set_process(false)
+	var sim = field.sim
+	var route = sim.fieldwork
+	var first: Vector2 = route.station()
+	check(field._route_hint(sim.pos + Vector2.RIGHT * 0.72).begins_with("Step "), "the analyser still guides the last step outside its interaction radius")
+	check(field._route_hint(sim.pos) == "On site", "reaching the marked stance ends walking directions")
+	sim.pos = first
+	route.complete(sim)
+	route.link_left = 0.1
+	field._update_hud()
+	check(field.objective.text.contains("keep the link") and field.objective_detail.text.contains("3m"), "a timed approach takes priority over an inactive contact")
+	route.advance(sim, 0.2)
+	field._update_hud()
+	check(route.needs_restart and route.station() == first and field.objective.text.contains("return to"), "an expired link names the station that can restart it")
+	route.advance(sim, 0.1)
+	field._update_hud()
+	check(not route.needs_restart and field.objective_detail.text.contains("left"), "returning to the first station automatically restores the timer")
+	sim.pos = route.station()
+	route.advance(sim, 0.1)
+	route.work = 0.4
+	field._update_hud()
+	check(field.objective.text.contains("crosshair") and field.objective_detail.text.contains("%"), "the moving target gives a reacquisition cue after losing the lock")
+	route.complete(sim)
+	sim.enemies.clear()
+	sim.pos = route.station()
+	route.advance(sim, 0.5)
+	sim.pos = sim.start_pos()
+	route.advance(sim, 0.5)
+	field._update_hud()
+	check(field.objective.text.begins_with("Return") and field.objective_detail.text.contains("m"), "leaving a partially charged defense shows a way back alongside progress")
+	main.queue_free()
+	await process_frame
+	# Fixed-step tests can quit before the audio thread retires the armory sound.
+	OS.delay_msec(120)
 	await process_frame
 
 

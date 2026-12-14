@@ -262,7 +262,7 @@ func _draw_enemy(b, e) -> void:
 
 
 func _hovering_enemy(e) -> bool:
-	var reach: float = e.radius + 3.0
+	var reach := maxf(e.radius + 3.0, EnemyView.BODY_LENGTHS[e.kind] * 0.42)
 	return e.alive and e.pos.distance_squared_to(hover_pos) <= reach * reach
 
 

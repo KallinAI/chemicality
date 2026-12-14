@@ -91,6 +91,10 @@ func run() -> void:
 	main.current.queue_free()
 	main.current = null
 	await frames(3)
+	if DisplayServer.get_name() == "headless" and not OS.get_cmdline_user_args().has("--navigation-menu-only"):
+		# Fixed-fps frames can finish before the audio mixer retires the last field voices.
+		OS.delay_msec(650)
+		await frames(1)
 	get_tree().quit(1 if failures else 0)
 
 

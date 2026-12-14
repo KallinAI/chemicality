@@ -80,6 +80,9 @@ func family(id: String) -> String:
 ## A field that never finishes preparing fails the check instead of hanging it.
 func set_out_ready(field) -> bool:
 	for frame in Patience:
+		if not is_instance_valid(field) or not is_instance_valid(field.get("overlay")) or not is_instance_valid(field.overlay.get("deploy")):
+			check(false, "the exported field and its armory load")
+			return false
 		if not field.overlay.deploy.disabled:
 			return true
 		await process_frame

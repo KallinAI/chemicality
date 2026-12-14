@@ -4,9 +4,9 @@ const SKY = preload("res://assets/art/scavenge/expedition-sky.gdshader")
 const STARS = preload("res://assets/art/scavenge/night-sky-v1.png")
 const CLOUDS = preload("res://assets/art/scavenge/field/high-clouds.jpg")
 const ELEVATION := [29.0, 39.0, 26.0, 24.0, 28.0, 33.0, 19.0, 31.0]
-const ATMOSPHERE := ["#878b9b", "#8299a1", "#96959c", "#808c99", "#7d9294", "#8b9691", "#74738c", "#96988b"]
-const HORIZON := ["#b2b5b6", "#bac3c1", "#beb9b4", "#acb5bc", "#b0bbb7", "#bac3b7", "#a2a5b8", "#bdb9ad"]
-const CLOUD_COVER := [0.29, 0.57, 0.36, 0.49, 0.64, 0.86, 0.42, 0.69]
+const ATMOSPHERE := ["#317c9c", "#4a8a9f", "#265d7b", "#373971", "#393150", "#165660", "#292255", "#31434b"]
+const HORIZON := ["#dfc5b3", "#bddee7", "#e7a171", "#c99acb", "#dc7962", "#75baa0", "#a67ac7", "#b1bc7e"]
+const CLOUD_COVER := [0.25, 0.51, 0.29, 0.32, 0.54, 0.65, 0.33, 0.47]
 const SUN_ENERGY := [1.11, 1.02, 1.19, 1.04, 0.91, 0.73, 0.82, 0.91]
 
 
@@ -21,8 +21,8 @@ static func build(scene: Node3D, climate: int, forward: Vector2) -> Environment:
 	panorama.set_shader_parameter("cloud_cover", CLOUD_COVER[climate])
 	var sun_basis := Basis.from_euler(Vector3(deg_to_rad(-ELEVATION[climate]), deg_to_rad(-37.0), 0.0))
 	panorama.set_shader_parameter("sun_direction", sun_basis * Vector3.BACK)
-	var horizon := forward.rotated([1.19, -0.72, 0.29, 1.82, -1.08, 2.13, -0.81, 1.57][climate])
-	panorama.set_shader_parameter("moon_dir", Vector3(horizon.x, 0.39, horizon.y).normalized())
+	var horizon := forward.rotated([-0.39, -0.72, 0.15, -0.26, -1.08, 2.13, 0.31, 1.57][climate])
+	panorama.set_shader_parameter("moon_dir", Vector3(horizon.x, 0.46, horizon.y).normalized())
 	var sky := Sky.new()
 	sky.radiance_size = Sky.RADIANCE_SIZE_128
 	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL if OS.has_feature("web") else Sky.PROCESS_MODE_QUALITY
@@ -32,15 +32,15 @@ static func build(scene: Node3D, climate: int, forward: Vector2) -> Environment:
 	environment.sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	environment.ambient_light_color = Color("#b5bfca")
-	environment.ambient_light_sky_contribution = 0.95
-	environment.ambient_light_energy = 0.50
+	environment.ambient_light_sky_contribution = 0.66
+	environment.ambient_light_energy = 0.70 if climate == 4 else 0.57
 	environment.tonemap_mode = Environment.TONE_MAPPER_ACES
 	environment.tonemap_exposure = 1.0
 	environment.tonemap_white = 6.0
 	environment.fog_enabled = true
 	environment.fog_light_color = Color(HORIZON[climate])
 	environment.fog_light_energy = 0.78
-	environment.fog_density = 0.0055 if climate != 5 else 0.008
+	environment.fog_density = [0.0061, 0.0075, 0.0051, 0.0069, 0.0055, 0.0085, 0.0052, 0.0064][climate]
 	environment.fog_aerial_perspective = 0.65
 	environment.fog_sky_affect = 0.0
 	environment.fog_sun_scatter = 0.12
@@ -55,7 +55,7 @@ static func build(scene: Node3D, climate: int, forward: Vector2) -> Environment:
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
 	sun.basis = sun_basis
-	sun.light_color = Color("#f8f1e8")
+	sun.light_color = Color("#ffdfbc") if climate in [0, 2, 7] else Color("#f8f1e8")
 	sun.light_energy = SUN_ENERGY[climate]
 	sun.light_specular = 0.65
 	sun.shadow_enabled = true
@@ -65,4 +65,35 @@ static func build(scene: Node3D, climate: int, forward: Vector2) -> Environment:
 	sun.shadow_normal_bias = 1.0
 	sun.shadow_opacity = 0.94
 	scene.add_child(sun)
+	_wind(scene, climate)
 	return environment
+
+
+static func _wind(scene: Node3D, climate: int) -> void:
+	var dust := MultiMeshInstance3D.new()
+	dust.name = "DriftingMinerals"
+	dust.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := ShaderMaterial.new()
+	mat.shader = preload("res://assets/art/scavenge/mineral-drift.gdshader")
+	var tints := ["ffd999", "acefff", "ff9854", "adfaff", "ff5a27", "ceff6a", "63fff6", "e6ff46"]
+	mat.set_shader_parameter("tint", Color(tints[climate]))
+	mat.set_shader_parameter("speed", [0.59, 0.31, 1.34, 0.29, 0.58, 0.28, 0.32, 0.19][climate])
+	mat.set_shader_parameter("rise", [-0.18, -0.34, 0.09, -0.07, 0.86, 0.14, 0.19, 0.29][climate])
+	mat.set_shader_parameter("luminous", climate >= 4)
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE
+	quad.material = mat
+	var motes := MultiMesh.new()
+	motes.transform_format = MultiMesh.TRANSFORM_3D
+	motes.use_custom_data = true
+	motes.mesh = quad
+	motes.instance_count = 168
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 491 + climate
+	for i in motes.instance_count:
+		motes.set_instance_transform(i, Transform3D.IDENTITY)
+		motes.set_instance_custom_data(i, Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
+	dust.multimesh = motes
+	dust.ignore_occlusion_culling = true
+	dust.custom_aabb = AABB(Vector3(-256, -20, -256), Vector3(512, 80, 512))
+	scene.add_child(dust)

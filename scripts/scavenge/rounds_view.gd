@@ -31,19 +31,21 @@ func sync(volleys: Array[Dictionary], scoped: float) -> void:
 		var launch_basis: Basis = volley["basis"]
 		for round_data: Dictionary in volley["rounds"]:
 			var ray: Vector3 = round_data["ray"]
-			var port := muzzle_offset
+			var port: Vector2 = volley.get("view_offset", muzzle_offset * (1.0 - scoped))
 			if kind == "cinder":
 				port.y += -0.048 if int(round_data["port"]) % 2 == 1 else 0.048
 			var remaining := clampf(1.0 - d / minf(3.8, maxf(0.01, round_data["limit"])), 0.0, 1.0)
-			var near_offset := Vector3(port.x, port.y, -0.56) * remaining * (1.0 - scoped)
+			var near_offset := Vector3(port.x, port.y, -0.56 * (1.0 - scoped)) * remaining
 			var center: Vector3 = volley["origin"] + ray * d + launch_basis * near_offset
 			# A scoped shot is born inside the sight. Let it clear the lens.
 			if scoped > 0.8 and d < 0.35:
 				continue
 			var roll := (d * 1.8 + float(round_data["port"]) * 2.1) if kind != "ferrite" else d * 0.38
-			var flight := Basis.looking_at(ray) * Basis(Vector3.FORWARD, roll)
-			if kind == "cinder" and rank == 0:
-				flight *= Basis(Vector3.RIGHT, d * 3.7 + float(round_data["port"]))
+			# Face the wake along the visible approach, including its initial convergence.
+			var tangent := ray
+			if remaining > 0.0:
+				tangent = (ray - launch_basis * Vector3(port.x, port.y, 0.0) / 3.8).normalized()
+			var flight := Basis.looking_at(tangent) * Basis(Vector3.FORWARD, roll)
 			var size_factor := lerpf(0.24, 1.0, smoothstep(0.0, 2.4, d))
 			if round_data["port"] >= 3:
 				size_factor *= 0.65
@@ -68,8 +70,7 @@ func _mesh() -> ArrayMesh:
 				var side := radial.cross(Vector3.BACK) * 0.020
 				for vertex in [base + side, tip, base - side, base - side, tip, base + Vector3.BACK * 0.17]:
 					s.add_vertex(vertex)
-			if rank >= 1:
-				_plume(s, Vector3.BACK * 0.14, 0.081, 0.58, Color("#ffac43"))
+			_plume(s, Vector3.BACK * 0.14, 0.081, 1.13 if rank >= 1 else 0.63, Color("#ffac43"))
 			if rank == 2:
 				_helix(s)
 		"neon":
@@ -81,16 +82,14 @@ func _mesh() -> ArrayMesh:
 					colors = [glow.lightened(0.5), glow.darkened(0.18), glow, Color("#fff1e1")]
 				_shell(s, [-0.091, -0.062, 0.0, 0.060, 0.090], [0.0, 0.065, 0.091, 0.066, 0.0],
 					colors, 12, core)
-				if rank >= 1:
-					_plume(s, core + Vector3.BACK * 0.04, 0.075, 0.39, glow)
+				_plume(s, core + Vector3.BACK * 0.04, 0.082, 0.64 if rank >= 1 else 0.39, glow)
 			_orbit(s, Vector3(1, 0.4, 0).normalized(), 0.21 if rank == 2 else 0.145, 0.95, Color("#ffb0df"))
 			_orbit(s, Vector3(-0.5, 1, 0).normalized(), 0.119, 0.86, Color("#94ffe0"))
 		"cinder":
 			# Irregular hot clinker, wider at the broken face than at the point.
 			_shell(s, [-0.122, -0.040, -0.017, 0.016, 0.072], [0.0, 0.058, 0.064, 0.052, 0.0],
 				[Color("#ffe6a0"), Color("#913c29"), Color("#fff0a2"), Color("#ff9d45")], 5)
-			if rank >= 1:
-				_plume(s, Vector3.BACK * 0.03, 0.073, 0.47, Color("#ff843b"))
+			_plume(s, Vector3.BACK * 0.03, 0.066, 0.57 if rank >= 1 else 0.32, Color("#ff843b"))
 	if _material == null:
 		_material = StandardMaterial3D.new()
 		_material.vertex_color_use_as_albedo = true
@@ -118,6 +117,16 @@ static func _shell(s: SurfaceTool, z: Array, radii: Array, colors: Array, sides:
 ## behind a round, the view the shooter gets down the sight.
 static func _plume(s: SurfaceTool, at: Vector3, radius: float, length: float, rim: Color) -> void:
 	var white_hot := rim.lightened(0.90)
+	for i in 3:
+		var section := Vector2.from_angle(i * TAU / 3.0) * radius
+		var across := Vector3(section.x,section.y,0.0)
+		var normal := Vector3(-across.y,across.x,0.0)
+		s.set_color(white_hot)
+		s.add_vertex(at + across * 0.67)
+		s.set_color(rim)
+		s.add_vertex(at + across * 1.17 + normal * 0.44 + Vector3.BACK * length * 0.36)
+		s.set_color(rim.darkened(0.29))
+		s.add_vertex(at + across * 1.38 + normal * 0.90 + Vector3.BACK * length * 0.85)
 	for i in 16:
 		for j in [i, i + 1]:
 			var edge := Vector2.from_angle(j * TAU / 16.0) * radius

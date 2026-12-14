@@ -4,7 +4,7 @@ extends Control
 signal indexed(index: int)
 signal settled
 
-const SPIN_TIME := 2.2
+const SPIN_TIME := 1.15
 const CENTER := Vector2(102, 101)
 const RADIUS := 87.0
 const BRASS := Color("#d6b87c")

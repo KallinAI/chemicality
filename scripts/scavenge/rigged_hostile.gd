@@ -135,7 +135,8 @@ func pose(enemy: Dictionary, dt: float, tension: float, recoil: float) -> void:
 	var turn := _floor_pose.basis.z.signed_angle_to(floor.basis.z, Vector3.UP) if _has_floor_pose else 0.0
 	var pace := maxf(travel.length(), absf(turn) * (0.43 if _kind == "titan" else 0.23))
 	var speed := clampf(pace / maxf(dt * float(enemy["speed"]), 0.001), 0.0, 1.0)
-	var light := 1.0 + tension * 1.45 + recoil * 1.25 + float(enemy["flash"]) * 2.0
+	var flinch := smoothstep(0.0, 0.10, float(enemy["flash"]))
+	var light := 1.0 + tension * 1.45 + recoil * 1.25 + flinch * 1.4
 	match _kind:
 		"skitter":
 			var stride := 0.73
@@ -147,10 +148,10 @@ func pose(enemy: Dictionary, dt: float, tension: float, recoil: float) -> void:
 			var load_amount := smoothstep(0.0, 1.0, tension)
 			var spring_side := signf(float(enemy["flank"]))
 			# Load the leg on the flanking side while the claws hold their contacts.
-			var roll := _skitter_bank + step * 0.035 - spring_side * 0.27 * load_amount
-			_set_body(Vector3(0.14 * load_amount - 0.22 * recoil, 0.0, roll),
+			var roll := _skitter_bank + step * 0.035 - spring_side * (0.27 * load_amount + flinch * 0.28)
+			_set_body(Vector3(0.14 * load_amount - 0.22 * recoil + 0.23 * flinch, 0.0, roll),
 				Vector3(spring_side * 0.056 * load_amount, 0.022 * absf(step) - 0.073 * load_amount
-					+ 0.037 * recoil, -0.103 * recoil))
+					+ 0.037 * recoil + 0.057 * flinch, -0.103 * recoil + 0.055 * flinch))
 			_set_appendage(0, Vector3(0.26 * load_amount - 0.10 * recoil, 0.0, -0.49 * roll))
 			_step_legs(floor, pace, speed, dt, stride, 0.54, 0.105)
 			light += load_amount * 0.493
@@ -166,9 +167,9 @@ func pose(enemy: Dictionary, dt: float, tension: float, recoil: float) -> void:
 			var load_target := 1.0 if rush else maxf(0.60 * float(primed), 0.81 * tension)
 			_brute_load = move_toward(_brute_load, load_target, dt * (5.8 if load_target > _brute_load else 3.2))
 			var bumps := sin(_lobe_travel.x * TAU / 0.48) * speed
-			_set_body(Vector3(-0.035 * _brute_load + 0.03 * tension - 0.026 * recoil, 0.0, -turn * 0.16),
+			_set_body(Vector3(-0.035 * _brute_load + 0.03 * tension - 0.026 * recoil + 0.064 * flinch, 0.0, -turn * 0.16),
 				Vector3(0.0, bumps * 0.011 - 0.016 * _brute_load, -0.018 * float(rush)))
-			var lobe_pitch := -0.079 * _brute_load + 0.052 * tension
+			var lobe_pitch := -0.079 * _brute_load + 0.052 * tension + flinch * 0.19
 			for i in _appendages.size():
 				_set_appendage(i, Vector3(lobe_pitch, 0.0, 0.0))
 			_advance_lobes(-travel.dot(floor.basis.z), turn)
@@ -210,7 +211,7 @@ func _pose_titan(enemy: Dictionary, dt: float, floor: Transform3D, pace: float, 
 		raised)
 	var pressure := maxf(smoothstep(0.0, 0.8, slam), maxf(brace, run))
 	_set_appendage(0, Vector3(-0.36 * pressure - 0.17 * dazed, 0.0, 0.0))
-	var heat := 1.0 + 1.42 * pressure + 1.26 * impact + float(enemy["flash"])
+	var heat := 1.0 + 1.42 * pressure + 1.26 * impact + 11.0 * float(enemy["flash"])
 	return lerpf(heat, 0.37 + 0.15 * sin(stagger * 61.0), dazed)
 
 

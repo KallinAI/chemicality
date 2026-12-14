@@ -84,6 +84,7 @@ func _suite_unit() -> void:
 	_check_drawn_animation()
 	_check_building_blocks()
 	_check_reactions()
+	_check_battle_cleanup()
 	_check_grid_lanes_conditions()
 	_check_upgrades()
 	_check_draft_timing()
@@ -461,9 +462,9 @@ func _check_reactions() -> void:
 	# Sodium and Chlorine covering the same stretch should set off Salt Bursts.
 	var na_cell: Vector2i = Bot.best_cell(b, b.units[0])
 	b.act("deploy", {"unit": 0, "cell": _cell_args(na_cell)})
-	b.act("deploy", {"unit": 2, "cell": _cell_args(_cell_near(b, b.placement_position(na_cell)))})
+	b.act("deploy", {"unit": 2, "cell": _cell_args(Bot.best_cell(b, b.units[2]))})
 	var t := 0
-	while not b.over and b.wave_idx < 4 and t < 60000:
+	while not b.over and b.wave_idx < b.total_waves() and t < 60000 and not b.reaction_counts.has("salt"):
 		if b.can_call_wave():
 			b.act("wave")
 		b.update(Battle.STEP)
@@ -475,6 +476,22 @@ func _check_reactions() -> void:
 		if Game.reactions_for([t2] + Game.type_order).size() > 0:
 			classes.append(t2)
 	_check(classes.size() == 8, "every class takes part in at least one reaction")
+
+
+func _check_battle_cleanup() -> void:
+	var b = Battle.new()
+	b.setup(Game.stage_by_id("nw1"), Game.bench_machines(), 777)
+	b.units[0].supporters.append(b.units[1])
+	b.units[1].supporters.append(b.units[0])
+	var target := Battle.Enemy.new()
+	b.units[0].beam_target = target
+	b.units[0].beam_targets.append(target)
+	target.residue[b.units[0].cls] = {"src": b.units[0]}
+	var supporter_ref: WeakRef = weakref(b.units[1])
+	var target_ref: WeakRef = weakref(target)
+	target = null
+	b = null
+	_check(supporter_ref.get_ref() == null and target_ref.get_ref() == null, "releasing a battle frees linked supporters and their beam targets")
 
 
 func _check_grid_lanes_conditions() -> void:
@@ -699,10 +716,12 @@ func _check_starters() -> void:
 				support += 1
 			if not (rules.get("rarities", ["common"]) as Array).has(String(cd["rarity"])):
 				bad.append("%s is %s" % [id, cd["rarity"]])
+		if Game.reactions_for(classes.keys()).is_empty():
+			bad.append("%s has no reaction" % str(t))
 		var late := t.filter(func(id): return (rules.get("late_bloomers", []) as Array).has(id)).size()
 		if t.size() != int(rules.get("count", 3)) or classes.size() != t.size() or support > int(rules.get("max_support", 1)) or late > int(rules.get("max_late_bloomers", 99)):
 			bad.append(",".join(t))
-	_check(bad.is_empty(), "random starters: %d commons of different elements, at most %d support and %d late bloomer (%s)" % [int(rules.get("count", 3)), int(rules.get("max_support", 1)), int(rules.get("max_late_bloomers", 99)), str(bad.slice(0, 3))])
+	_check(bad.is_empty(), "random starters: %d commons of different elements with a reacting pair, at most %d support and %d late bloomer (%s)" % [int(rules.get("count", 3)), int(rules.get("max_support", 1)), int(rules.get("max_late_bloomers", 99)), str(bad.slice(0, 3))])
 	_check(trios.size() > 20, "starting trios vary (%d different in 300 rolls)" % trios.size())
 	var pick := Game.roll_starters()
 	Game.new_game(["A", "B", "C"], pick)
@@ -783,9 +802,22 @@ func _check_discoveries() -> void:
 	Game.bank_scavenge({"state":"dead", "sighted":true}, "nw")
 	Game.bank_scavenge({"state":"abandoned"}, "nw")
 	_check(Game.roll_sighting("nw", repeat_seed) == "" and Game.save.sighting_rest, "seeing a creature starts a quiet outing even if the player never brought it home")
+	var caller := Game.roll_sighting("nw", 10, true)
+	_check(not caller.is_empty() and Game.roll_sighting("nw", 39, true) == caller and Game.owned_count(caller) == 0,
+		"the colony has a consistent unowned caller even on a quiet outing")
 	Game.bank_scavenge({"state":"extracted"}, "nw")
 	_check(not Game.save.sighting_rest and Game.save.dry_runs == 0, "a quiet extraction restores normal sighting odds")
-	Game.bank_scavenge({"kept": 3, "creature": "Cu"}, "nw")
+	var first: Dictionary = Game.save.machines[0]
+	_win("se1")
+	var guaranteed := true
+	for seed_value in 12:
+		var newcomer := Game.model(Game.roll_sighting("se", seed_value, false, true))
+		guaranteed = guaranteed and newcomer.get("class") == Game.region("se").type and newcomer.get("rarity") == "common"
+	_check(guaranteed, "a supply trip in an unfamiliar region has a local companion to find")
+	Game.bank_scavenge({"state": "extracted", "kept": 3, "creature": "Cu", "partner_id": first.id}, "nw")
+	_check(Game.companion_memory(first) == "Befriended " + Game.model_name("Cu") and Game.companion_memory(Game.save.machines[1]).is_empty(),
+		"only the companion that helped the newcomer remembers the trip")
+	_check(Game.roll_sighting("se", 1, false, true).is_empty(), "the quiet outing after a sighting applies to supply trips too")
 	var find := Game.pending_find()
 	_check(find.get("model") == "Cu" and find.get("region") == "nw" and bool(find.get("new", false)) and Game.has_met("Cu") and int(Game.save["dry_runs"]) == 0,
 		"a calmed creature brought to the beacon waits at camp as a new species")
@@ -816,9 +848,10 @@ func _check_discoveries() -> void:
 	_check(not x.wild.is_empty() and x.level.is_open(x.level.cell_at(x.wild["pos"])) and x.wild["pos"].distance_to(x.start_pos()) > 4.0, "the wild creature waits in a room away from the crash site")
 	x.enemies.clear()
 	x.pos = x.wild["pos"] + Vector2(0.8, 0)
-	for i in 10:
-		x.step(0.05, Vector2.ZERO)
+	x.step(0.05, Vector2.ZERO)
 	_check(x.wild["ambushed"] and x.enemies.size() == (cfg["discovery"]["ambush_pack"] as Array).size(), "getting close draws a pack out of the dark")
+	_check(x.enemies.all(func(enemy): return x.pos.distance_to(enemy.pos) > 5.0 and not x.level.line_of_sight(x.pos, enemy.pos)),
+		"wild encounters give the player warning instead of spawning a pack on the creature")
 	x.enemies.clear()
 	for i in ceili(float(cfg["discovery"]["calm_seconds"]) / 0.05) + 2:
 		x.step(0.05, Vector2.ZERO)
@@ -861,9 +894,16 @@ func _check_unlocks_and_discoveries() -> void:
 	_check(firsts.all(func(st): return Game.stage_unlocked(st)) and not Game.stage_unlocked(Game.stage_by_id("nw1b")) and not Game.stage_unlocked(finale),
 		"a new game can head in any of the 8 directions; later stages and the beacon are locked")
 	_win("nw1")
-	_check(Game.recommended_stage().get("id") == "nw1b", "the command center recommends the next stage in the active region")
-	_check(Game.current_region() == "nw" and Game.stage_unlocked(Game.stage_by_id("nw1b")) and not Game.stage_unlocked(Game.stage_by_id("ne1")) and Game.stage_unlocked(Game.stage_by_id("nw1")),
-		"clearing Rust Hollow I commits to that region: its next stage opens, other directions lock, cleared stages stay replayable")
+	_check(Game.wave_config(Game.stage_by_id("nw1")).count == 8 and Game.wave_config(Game.stage_by_id("nw1b")).count == 12
+		and Game.wave_config(Game.stage_by_id("nw2")).count == Game.waves.ring1.count, "opening, patrol and Warden defenses have distinct lengths")
+	_check(Game.pending_field_id() == "nw2" and Game.recommended_stage().get("id") == "nw2" and Game.cores() == 0,
+		"the first victory opens the rescue before a core is recovered")
+	_check(Game.current_region() == "nw" and not Game.stage_unlocked(Game.stage_by_id("nw1b")) and not Game.stage_unlocked(Game.stage_by_id("ne1")) and Game.stage_unlocked(Game.stage_by_id("nw1")),
+		"the signal holds the next defense until Mara is safe and keeps cleared defenses replayable")
+	_check(Game.unlock_hint(Game.stage_by_id("nw1b")).contains("Ridge Rescue"), "the next defense points to Mara's rescue")
+	Game.save.erase("ridge_region")
+	Game.adopt_save(Game.save_text())
+	_check(Game.ridge_waiting("nw") and Game.pending_field_id() == "nw2", "a pre-core save resumes at the first signal")
 	_check(Game.unlock_hint(Game.stage_by_id("ne1")).contains(String(Game.region("nw")["name"])), "a locked direction says which region to finish (%s)" % Game.unlock_hint(Game.stage_by_id("ne1")))
 	_check(not Game.stage_unlocked(Game.stage_by_id("nw2")), "stages inside a region still unlock in order")
 	var per_region := {}
@@ -873,8 +913,6 @@ func _check_unlocks_and_discoveries() -> void:
 	var tw: Array = Game.econ["tier_waves"]
 	_check(Game.wave_key(Game.stage_by_id("nw3b")) == String(tw[0]) and tw.size() == Game.regions.size(), "the first region uses the first wave set throughout, even its Behemoth stage (%s)" % Game.wave_key(Game.stage_by_id("nw3b")))
 	_check(Game.scavenge["campaign_missions"].size() == 16, "two field orders for each campaign region")
-	_win("nw1b")
-	_check(Game.stage_unlocked(Game.stage_by_id("nw2")), "the Warden opens before the first field mission")
 	for rid in ["nw", "se", "n", "sw", "e", "w", "s", "ne"]:
 		if rid != "nw":
 			_win(rid + "1")
@@ -884,7 +922,8 @@ func _check_unlocks_and_discoveries() -> void:
 				_win(rid + "2b")
 				_win(rid + "3")
 			var id: String = rid + suffix
-			_win(id)
+			if id != "nw2":
+				_win(id)
 			var stage := Game.stage_by_id(id)
 			var chapter := Game.field_mission(id)
 			var expected := Game.regions_completed() * 2 + (1 if suffix == "2" else 2)
@@ -895,8 +934,18 @@ func _check_unlocks_and_discoveries() -> void:
 				_check(Game.current_region() == rid and not Game.region_complete(rid) and not Game.stage_unlocked(finale), "3B alone cannot secure the region or open the finale")
 			Game.bank_scavenge({"state":"dead", "field_mission":id}, rid)
 			_check(Game.field_mission_available(stage), "a failed extraction leaves the chapter pending")
-			Game.bank_scavenge({"state":"extracted", "field_mission":id, "survivor":expected == 1}, rid)
-			_check(not Game.field_mission_available(stage), "chapter completion is saved")
+			var result := {"state":"extracted", "field_mission":id, "survivor":expected == 1, "kept":9}
+			var before := Game.cells()
+			var banked := Game.bank_scavenge(result, rid)
+			var reserve := Game.stage_cost(finale) if expected == 16 else 2 * Game.stage_cost(_first_stage(rid))
+			_check(banked == 9 + reserve and Game.cells() == before + banked and not Game.field_mission_available(stage), "a chapter banks its cells and signal reserve once")
+			_check(Game.bank_scavenge(result, rid) == 9, "replays bank only the cells actually gathered")
+			if expected == 1:
+				_check(Game.recommended_stage().get("id") == "nw1b" and Game.stage_unlocked(Game.stage_by_id("nw1b")), "rescuing Mara opens stage 1B")
+				_win("nw1b")
+				_check(Game.stage_unlocked(stage), "the first Warden opens after 1B")
+				_win(id)
+				_check(Game.pending_field_id().is_empty() and Game.cores() == 1, "the first core does not ask for a second rescue")
 		_check(Game.region_complete(rid), "region secured after the post-3B extraction")
 	_check(Game.stage_unlocked(finale) and Game.recommended_stage() == finale, "chapter 16 opens the Beacon")
 	# A pre-chapter save keeps every region already visited. Its last 3B still needs a field ending.
@@ -1328,10 +1377,11 @@ func _suite_campaign() -> void:
 				stuck = true
 				break
 			for attempt in 5:
-				if not Game.field_mission_available(st):
+				var pending := Game.pending_field_id()
+				if pending == "":
 					break
-				_campaign_scavenge(st, String(st["id"]))
-			if Game.field_mission_available(st):
+				_campaign_scavenge(Game.stage_by_id(pending), pending)
+			if Game.pending_field_id() != "":
 				stuck = true
 				break
 	if not stuck:
@@ -1399,26 +1449,35 @@ func _campaign_scavenge(stage: Dictionary, field_id := "") -> void:
 	if rid == "":
 		rid = Game.scavenge_region()
 	var seed_value := 9000 + _scav_runs
-	var wild := Game.roll_sighting(rid, seed_value)
 	var mission := Game.field_mission(field_id)
+	var wild := Game.roll_sighting(rid, seed_value, mission.get("mission_layout") == "listening_yard", mission.is_empty())
 	var sim = ScavengeSim.new(Game.scavenge, seed_value, String(Game.region(rid)["type"]),
 		Game.region_tier(rid), wild, mission.get("goal") == "surveyor", mission)
 	sim.mission_id = field_id
-	if not mission.is_empty():
-		sim.companion = Game.save["machines"][0]
-		sim.companion_at = sim.start_pos()
+	var partner: Dictionary = Game.save.machines[0]
+	if not _scav_found.is_empty():
+		for member: Dictionary in Game.save.machines:
+			if member.model == _scav_found.back():
+				partner = member
+				break
+	Game.save.field_companion = partner.id
+	sim.companion = partner
+	var flank: Vector2 = sim.companion_flank()
+	sim.companion_at = flank if flank.is_finite() else sim.start_pos()
 	var bot = ScavengeBot.new(sim)
 	while sim.state == "playing" and sim.time < (480.0 if not mission.is_empty() else 400.0):
 		bot.step(1.0 / 30.0)
 	if sim.state == "playing":
 		sim.abandon()
 	var res: Dictionary = sim.result()
-	Game.bank_scavenge(res, rid)
+	var banked := Game.bank_scavenge(res, rid)
+	if not mission.is_empty():
+		print("  chapter %02d  %s with %s  %.1fs  %s" % [mission.chapter, mission.name, partner.model, sim.time, res.state])
 	_scav_runs += 1
 	var found := String(res["creature"])
 	if found != "":
 		_scav_found.append(found)
-	print("  scavenge %-16s %-9s +%3d cells -> %3d%s" % [Game.region(rid)["name"], res["state"], int(res["kept"]), Game.cells(),
+	print("  scavenge %-16s %-9s +%3d cells -> %3d%s" % [Game.region(rid)["name"], res["state"], banked, Game.cells(),
 		("   found %s (%s)" % [Game.model_name(found), Game.model(found)["rarity"]]) if found != "" else (("   %s got away" % Game.model_name(wild)) if wild != "" else "")])
 	_recruit_all()
 
@@ -1596,7 +1655,7 @@ const TYPE_CYCLE := ["alkali", "alkaline", "transition", "metalloid", "carbon", 
 func _check_scavenge() -> void:
 	var cfg: Dictionary = Game.scavenge
 	var escort := ScavengeSim.new(cfg, 42, "transition")
-	escort.companion = {"model":"Li"}
+	escort.companion = {"model":"Li", "type":"alkali"}
 	escort.companion_at = escort.pos
 	escort.enemies.clear()
 	var foe := escort._spawn("crawler", escort.pos + escort.forward() * 1.5, true)
@@ -1628,8 +1687,13 @@ func _check_scavenge() -> void:
 	for tick in 60:
 		escort._update_companion(1.0 / 60.0)
 	var offset := escort.companion_at - escort.pos
-	_check(offset.dot(escort.forward()) < -2.8 and offset.dot(escort.forward().orthogonal()) > 1.6,
-		"the equipped companion falls in behind the player's shoulder")
+	_check(offset.dot(escort.forward()) > 2.2 and offset.dot(escort.forward().orthogonal()) > 1.4,
+		"the equipped companion leads in view on the left, clear of center")
+	_check(escort._clear_path(escort.pos, escort.companion_at, 0.25), "the companion takes a clear shoulder")
+	var old_pos := escort.companion_at
+	escort.yaw += PI
+	escort._update_companion(1.0 / 60.0)
+	_check(escort.companion_at.distance_to(old_pos) < 0.25, "turning around never teleports the companion")
 	escort.mission = cfg["campaign_missions"][4]
 	escort.mission_id = "nw2"
 	escort.pos = escort.exit_pos()
@@ -1639,11 +1703,19 @@ func _check_scavenge() -> void:
 	escort._update_extraction(0.02)
 	_check(escort.state == "extracted", "meeting the courier objective enables pickup")
 	var maps_ok := true
+	var pack_spacing_ok := true
 	var relays_ok := true
 	for seed_value in range(1, 41) + [84, 136]:
 		var province: String = Game.regions[seed_value % Game.regions.size()]["type"]
 		var s = ScavengeSim.new(cfg, seed_value, province, 0)
 		var lv = s.level
+		var occupied := {lv.exit: true}
+		for pickup in lv.pickups:
+			occupied[pickup.cell] = true
+		for pack in lv.packs:
+			for cell in pack.cells:
+				pack_spacing_ok = pack_spacing_ok and not occupied.has(cell) and lv.rooms[pack.room].has_point(cell)
+				occupied[cell] = true
 		var dist: PackedInt32Array = lv.distances(lv.start)
 		var reachable: bool = lv.rooms.all(func(r: Rect2i): return dist[r.get_center().y * lv.size + r.get_center().x] >= 0)
 		var spread: int = dist[lv.exit.y * lv.size + lv.exit.x]
@@ -1661,8 +1733,10 @@ func _check_scavenge() -> void:
 			print("    seed %d: %d rooms, reachable %s, exit %d steps away, placed %s" % [seed_value, lv.rooms.size(), reachable, spread, placed])
 			maps_ok = false
 	_check(maps_ok, "42 scavenge maps across all provinces have connected rooms, an open route around the lander, and a distant exit")
+	_check(pack_spacing_ok, "room packs start clear of each other, supply cases and the beacon on all 42 maps")
 	_check(relays_ok, "both relays are reachable on all 42 maps, with time to cross their actual walking route")
 	_check_weapon_relays(cfg)
+	_check_field_calls(cfg)
 	_check_ridge_rescue(cfg)
 	_check_scavenge_placement(cfg)
 	_check_fieldwork(cfg)
@@ -1686,6 +1760,15 @@ func _check_scavenge() -> void:
 		"the lander blocks movement and charge previews even on completely open ground")
 	_check(apron._clear_path(from + Vector2.DOWN * 4, to + Vector2.DOWN * 4, 0.4),
 		"a creature can pass the same lander on its open apron")
+
+	var corner := ScavengeSim.new(cfg, 7431, "metalloid", 4, "", false, cfg.campaign_missions[9])
+	corner.pos = Vector2(50.00041, 28.97965)
+	corner.yaw = -0.275625
+	var clear_hull := true
+	for frame in 15:
+		corner._walk(1.0 / 30.0, Vector2.DOWN)
+		clear_hull = clear_hull and not corner._blocked(corner.pos, float(cfg.player.radius))
+	_check(clear_hull and corner.pos.x > 51.0, "a glancing walk follows the diagonal hull past its corner on chapter 10 seed 7431")
 
 	var s = ScavengeSim.new(cfg, 7, "alkali", 0)
 	s.weapon = cfg["weapons"][0]
@@ -1825,15 +1908,57 @@ func _check_scavenge() -> void:
 	_check_stage_costs(stake)
 
 
+func _check_field_calls(cfg: Dictionary) -> void:
+	var sim := ScavengeSim.new(cfg, 42, "transition")
+	sim.enemies.clear()
+	sim.step(0.02, Vector2.ZERO)
+	_check(sim.calls_used == 0, "a run without a partner cannot trigger a call")
+	for element: String in Game.type_order:
+		_check(ScavengeSim.FIELD_SKILLS.has(ScavengeSim.field_skill(element)), element + " has a field skill")
+	sim.companion = {"type":"carbon"}
+	sim.companion_at = sim.pos
+	sim.dash_ready = 1.5
+	sim._update_call(1.0, Vector2.UP)
+	_check(sim.calls_used == 0, "a short step back does not waste Rush")
+	sim._update_call(1.3, Vector2.DOWN)
+	sim._update_call(0.1, Vector2.DOWN)
+	_check(sim.active_skill == "Rush" and sim.calls_used == 1 and sim.dash_ready == 0.0, "running refreshes the dash once")
+	sim._update_call(7.0)
+	sim._update_call(1.5, Vector2.DOWN)
+	_check(sim.active_skill == "" and sim.calls_used == 1, "continuous running respects the cooldown")
+	sim._update_call(11.0)
+	sim.companion.type = "alkaline"
+	var hp_before := sim.hp
+	sim._hurt(10.0, sim.pos)
+	_check(sim.calls_used == 2 and sim.hp == hp_before - 4.0, "Guard protects against the first hit")
+	sim._update_call(18.0)
+	sim.companion.type = "halogen"
+	sim.hp = 90.0
+	sim._update_call(1.0)
+	_check(sim.calls_used == 2, "Mend waits for a meaningful injury")
+	sim.hp = 50.0
+	sim._update_call(1.0)
+	sim._update_call(6.5)
+	_check(sim.hp == 74.0, "Mend heals for at most six seconds across a long frame")
+	sim.hp = sim.max_hp
+	sim._update_call(18.0)
+	sim.companion.type = "noble"
+	var enemy := sim._spawn("crawler", sim.pos + sim.forward() * 3.0, true)
+	enemy.cooldown = 1.0
+	var before := sim.time
+	sim.step(0.04, Vector2.ZERO)
+	_check(is_equal_approx(enemy.cooldown, 0.98) and is_equal_approx(sim.time - before, 0.04), "Stillness slows hostiles while the mission clock runs normally")
+
+
 func _check_ridge_rescue(cfg: Dictionary) -> void:
 	var before := Game.save
 	Game.new_game(["A", "B", "C"])
 	_check(Game.ridge_region().is_empty() and ScavengeSim.new(cfg, 7).rescue == ScavengeSim.Rescue.ABSENT,
-		"the ridge is quiet before a first core")
+		"the ridge is quiet before the first defense")
 	_win("nw2")
 	_win("n2")
 	_win("nw2")
-	_check(Game.ridge_waiting("nw") and not Game.ridge_waiting("n"), "later cores and replays leave the lamp in the first Warden's region")
+	_check(Game.ridge_waiting("nw") and not Game.ridge_waiting("n"), "later cores and replays leave the lamp in the opening region")
 	Game.save.erase("ridge_region")
 	Game.adopt_save(Game.save_text())
 	_check(Game.ridge_waiting("nw"), "a save from before the encounter finds the signal from its route and installed cores")
@@ -1901,6 +2026,7 @@ func _check_ridge_rescue(cfg: Dictionary) -> void:
 			break
 		sim._update_survivor(0.04)
 	_check(sim.rescue == ScavengeSim.Rescue.TRANSMIT and sim.enemies.size() >= 4, "the surveyor reaches the radio and the call brings interceptors")
+	sim.companion = {"type":"alkali"}
 	sim.enemies.front()["pos"] = sim.radio_at
 	sim._update_survivor(0.5)
 	_check(sim.radio_contested and sim.radio_progress == 0.0, "hostiles at the radio interrupt the transmission")
@@ -1909,6 +2035,8 @@ func _check_ridge_rescue(cfg: Dictionary) -> void:
 	sim._update_survivor(0.5)
 	_check(sim.radio_progress == 0.0, "leaving radio range cannot advance the rescue")
 	sim.pos = sim.radio_at + Vector2.RIGHT
+	sim._update_survivor(0.5)
+	_check(sim.radio_progress == 0.75, "a companion boosts the radio only while it is safe and in range")
 	for frame in 240:
 		sim._update_survivor(0.04)
 	_check(sim.rescue == ScavengeSim.Rescue.EVACUATE, "covering the radio sends the pickup coordinates")
@@ -2607,7 +2735,7 @@ func _check_stage_costs(stake: int) -> void:
 	res = Game.apply_results({"stage": first, "victory": false, "rows": [], "leftover": 0,
 		"points": {}, "core_hp": 0, "core_max": 20, "waves_cleared": 9, "waves_total": 10})
 	var high := int(res["refund"])
-	_check(low > 0 and high > low and high < cost and Game.cells() == banked - 2 * cost + low + high, "a lost stage hands back part of its cost, more the longer the reactor held")
+	_check(low > 0 and high > low and high == cost and Game.cells() == banked - 2 * cost + low + high, "a loss returns part of the stake and a last-wave loss returns it all")
 	var before := Game.cells()
 	Game.pay_stage(first)
 	res = _win("nw1")
@@ -2782,6 +2910,24 @@ func _check_light_enemy_pressure(cfg: Dictionary) -> void:
 	run._update_enemies(0.01)
 	_check(run.projectiles.size() == 1 and run.projectiles[0].vel.y > 0.0,
 		"crawler shots lead lateral movement instead of trailing the player's previous position")
+	run.enemies.clear()
+	var skitter := run._spawn("skitter", run.pos + Vector2.RIGHT, true)
+	var flank: float = skitter.flank
+	skitter.cooldown = 0.0
+	run._update_enemies(0.01)
+	var pounce: float = skitter.windup
+	run.pos -= Vector2(3, 0)
+	run._update_enemies(pounce + 0.01)
+	_check(pounce > 0.0 and pounce < cfg.windup and skitter.flank == -flank, "a skitter that misses its quick pounce tries the other flank")
+	var gap := run.pos.distance_to(skitter.pos)
+	skitter.hp = 1.0
+	run._update_enemies(0.02)
+	_check(run.pos.distance_to(skitter.pos) < gap, "an injured skitter keeps closing the distance")
+	run.enemies.clear()
+	var brute := run._spawn("brute", run.pos + Vector2.RIGHT, true)
+	brute.cooldown = 0.0
+	run._update_enemies(0.01)
+	_check(brute.windup > cfg.windup, "a heavy swipe gives the player more warning than a quick pounce")
 
 
 func _check_scavenge_armory(cfg: Dictionary) -> void:

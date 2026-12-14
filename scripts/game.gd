@@ -259,7 +259,13 @@ func wave_key(stage: Dictionary, tier: int = -1) -> String:
 
 
 func wave_config(stage: Dictionary, tier: int = -1) -> Dictionary:
-	return waves[wave_key(stage, tier)]
+	var base: Dictionary = waves[wave_key(stage, tier)]
+	if stage.get("boss") != "titan":
+		return base
+	var patrol := base.duplicate()
+	var first := (tier if tier >= 0 else region_tier(String(stage["region"]))) == 0 and not stage.has("requires")
+	patrol["count"] = base["opening_count"] if first else base["patrol_count"]
+	return patrol
 
 
 ## The ring (1-3) of the wave set a stage uses now; it sets how many conditions roll and the opening
@@ -365,13 +371,24 @@ func stage_unlocked(stage: Dictionary) -> bool:
 	var req := String(stage.get("requires", ""))
 	if req != "" and not cleared.has(req):
 		return false
-	if req != "" and field_mission_available(stage_by_id(req)):
+	if _chapter_after(req) != "":
 		return false
 	var cur := current_region()
 	return cur == "" or cur == String(stage["region"])
 
 
-## A field slot belongs to a cleared milestone. Its chapter follows the saved route.
+# The rescue keeps the original chapter key for saves, even though the signal now
+# arrives as soon as the player holds the wreck in their first region.
+func _chapter_after(previous: String) -> String:
+	if previous == "":
+		return ""
+	var rid := current_region()
+	if rid != "" and previous == rid + "1" and region_tier(rid) == 0:
+		previous = rid + "2"
+	return previous if field_mission_available(stage_by_id(previous)) else ""
+
+
+## A field slot identifies one of the two chapters assigned to this region.
 func field_slot(stage: Dictionary) -> bool:
 	var rid := String(stage.get("region", ""))
 	return rid != "" and stage.get("id") in [rid + "2", rid + "3b"]
@@ -391,12 +408,26 @@ func field_mission(id: String) -> Dictionary:
 	return mission
 
 
+func companion_memory(m: Dictionary) -> String:
+	var friend := String(m.get("field_friend", ""))
+	if friend == "Mara":
+		return "Brought Mara home"
+	return "Befriended " + model_name(friend) if models.has(friend) else ""
+
+
+func field_message(text: String) -> String:
+	var partner := machine_by_id(int(save.get("field_companion", -1)))
+	return text.replace("{partner}", partner.get("name", "One of the creatures"))
+
+
 func field_mission_available(stage: Dictionary) -> bool:
 	if not field_slot(stage) or current_region() != stage["region"]:
 		return false
 	var id := String(stage["id"])
 	var done: Dictionary = save.get("field_missions", {})
-	return save["cleared"].has(id) and not done.has(id) and (id.ends_with("2") or done.has(String(stage["region"]) + "2"))
+	var rid := String(stage["region"])
+	var anchor := rid + "1" if id == rid + "2" and region_tier(rid) == 0 else id
+	return save["cleared"].has(anchor) and not done.has(id) and (id == rid + "2" or done.has(rid + "2"))
 
 
 func pending_field_id() -> String:
@@ -409,8 +440,8 @@ func pending_field_id() -> String:
 
 
 func unlock_hint(stage: Dictionary) -> String:
-	var previous := String(stage.get("requires", ""))
-	if previous != "" and field_mission_available(stage_by_id(previous)):
+	var previous := _chapter_after(String(stage.get("requires", "")))
+	if previous != "":
 		return "Complete %s in Scavenge." % field_mission(previous)["name"]
 	if stage.get("finale", false):
 		return "Secure all 8 regions to power the beacon (%d/8)." % regions_completed()
@@ -488,7 +519,7 @@ func ridge_waiting(rid: String) -> bool:
 
 
 func mark_camp_seen() -> void:
-	var visit := 2 if save.get("survivor_home", false) else int(cores() > 0)
+	var visit := 2 if save.get("survivor_home", false) else int(ridge_region() != "")
 	if visit > int(save.get("camp_seen", 0)):
 		save["camp_seen"] = visit
 		save_game()
@@ -651,6 +682,8 @@ func _normalize() -> void:
 			if has_core(String(region(rid).get("type", ""))):
 				save["ridge_region"] = rid
 				break
+	if ridge_region() == "" and not save["route"].is_empty():
+		save["ridge_region"] = save["route"][0]
 	if not save.has("field_story_version"):
 		var done := {}
 		for rid: String in save["route"]:
@@ -811,6 +844,8 @@ func roll_starters() -> Array:
 				continue
 			if is_late and late >= int(starter_rules.get("max_late_bloomers", 99)):
 				continue
+			if count > 1 and picks.size() == count - 1 and reactions_for(classes + [cd["class"]]).is_empty():
+				continue
 			picks.append(String(id))
 			classes.append(cd["class"])
 			support += 1 if is_support else 0
@@ -855,7 +890,7 @@ func new_game(starter_names: Array, picks: Array = []) -> void:
 	var companions := String(starter_names[0])
 	if starter_names.size() > 1:
 		companions = "%s and %s" % [", ".join(starter_names.slice(0, -1)), starter_names[-1]]
-	add_log("Day 1. The survey ship is a crater. The crust here is thick with elements, and the crash woke the creatures that live in it. %s followed the beacon signal to camp. Next: find the element cores and power a beacon." % companions)
+	add_log("Day 1. I followed a distress signal into a canyon and crashed. Three taps woke me. %s pulled me free. My surveyor is missing. We’ll find her and bring eight cores back to power the Beacon." % companions)
 	save_game()
 
 
@@ -1032,6 +1067,8 @@ func stage_refund(stage: Dictionary, waves_cleared: int, waves_total: int) -> in
 	if String(paid.get("stage", "")) != String(stage["id"]):
 		return 0
 	var c: Dictionary = scavenge["stage_cost"]
+	if waves_total > 1 and waves_cleared >= waves_total - 1:
+		return int(paid["cells"])
 	var held := clampf(float(waves_cleared) / maxf(1.0, float(waves_total)), 0.0, 1.0)
 	return roundi(float(paid["cells"]) * lerpf(float(c["refund_min"]), float(c["refund_max"]), held))
 
@@ -1040,18 +1077,26 @@ func stage_refund(stage: Dictionary, waves_cleared: int, waves_total: int) -> in
 ## brought home from `rid` waits at camp for a name. A sighting is followed by one quiet extraction.
 func bank_scavenge(result: Dictionary, rid := "") -> int:
 	var id := String(result.get("field_mission", ""))
+	var reserve := 0
+	var found := String(result.get("creature", ""))
 	if result.get("state") == "extracted":
+		var partner := machine_by_id(int(result.get("partner_id", -1)))
 		if result.get("survivor", false) and ridge_waiting(rid):
 			save["survivor_home"] = true
+			if not partner.is_empty():
+				partner["field_friend"] = "Mara"
+		elif models.has(found) and not partner.is_empty() and not partner.has("field_friend"):
+			partner["field_friend"] = found
 		var stage := stage_by_id(id)
 		if stage.get("region") == rid and field_mission_available(stage):
 			var chapter := field_mission(id)
 			if chapter["goal"] != "surveyor" or result.get("survivor", false):
 				save["field_missions"][id] = true
-				add_log("Chapter %d · %s. %s" % [chapter["chapter"], chapter["name"], chapter["report"]])
+				# Restoring the signal powers the next two regular defenses, or the final launch.
+				reserve = stage_cost(stage_by_id("beacon")) if region_complete(rid) and regions_completed() == regions.size() else 2 * stage_cost(stage_by_id(rid + "1"))
+				add_log("Chapter %d · %s. %s" % [chapter["chapter"], chapter["name"], field_message(chapter["report"])])
 				if region_complete(rid):
 					add_log("%s secured (%d/8)." % [region(rid)["name"], regions_completed()])
-	var found := String(result.get("creature", ""))
 	if found != "" and models.has(found):
 		queue_find(found, rid if rid != "" else String(homes_of(found)[0]))
 	if result.get("sighted", false) or found != "":
@@ -1062,7 +1107,7 @@ func bank_scavenge(result: Dictionary, rid := "") -> int:
 			save["sighting_rest"] = false
 		else:
 			save["dry_runs"] = int(save.get("dry_runs", 0)) + 1
-	var kept := int(result.get("kept", 0))
+	var kept := int(result.get("kept", 0)) + reserve
 	save["cells"] = cells() + kept
 	save["scavenges"] = int(save.get("scavenges", 0)) + 1
 	save_game()
@@ -1086,14 +1131,21 @@ func scavenge_regions() -> Array:
 
 ## Roll a sighting, then a rarity and eligible build. Picking a rarity first keeps the size of
 ## the roaming pool from making Rare and Legendary sightings more common than intended.
-func roll_sighting(rid: String, seed_value: int) -> String:
-	if save.get("sighting_rest", false):
+func roll_sighting(rid: String, seed_value: int, story_encounter := false, supply := false) -> String:
+	if not story_encounter and save.get("sighting_rest", false):
 		return ""
 	var d: Dictionary = scavenge["discovery"]
 	var r := RandomNumberGenerator.new()
-	r.seed = hash([seed_value, "wild"])
+	# The caller waiting in the colony is the same individual on a retry.
+	r.seed = hash([rid, "echo"]) if story_encounter else hash([seed_value, "wild"])
 	var chance := float(d["chance"]) + float(d["pity_step"]) * int(save.get("dry_runs", 0))
-	if r.randf() >= minf(chance, float(d["max_chance"])):
+	chance = minf(chance, float(d["max_chance"]))
+	# The shorter route leaves fewer supply trips. Reserve the first encounter
+	# in an unfamiliar habitat for a local species before rolling roamers.
+	var local_intro := supply and region_cleared(rid) > 0 and guide_met_count(region_residents(rid)) == 0
+	if supply:
+		chance = 1.0 if local_intro else maxf(chance, float(d["supply_chance"]))
+	if not story_encounter and r.randf() >= chance:
 		return ""
 	var waiting: Array = (save.get("finds", []) as Array).map(func(f): return String(f["model"]))
 	var pools := {}
@@ -1106,6 +1158,8 @@ func roll_sighting(rid: String, seed_value: int) -> String:
 	var choices := []
 	var weights := PackedFloat32Array()
 	for rarity in RARITY_ORDER:
+		if (story_encounter or local_intro) and is_roaming(rarity) and (pools.has("common") or pools.has("uncommon")):
+			continue
 		var weight := float(d["weights"].get(rarity, 0.0))
 		if pools.has(rarity) and weight > 0.0:
 			choices.append(rarity)
@@ -1249,12 +1303,16 @@ func apply_results(sum: Dictionary) -> Dictionary:
 			best = float(rows[i]["damage"])
 			mvp_idx = i
 
+	# A shorter patrol still needs to prepare the squad for the full Warden fight.
+	var training := 1.0
+	if victory and stage.get("boss") == "titan":
+		training = float(waves[wave_key(stage)]["count"]) / float(wave_config(stage)["count"])
 	var out_rows := []
 	for i in rows.size():
 		var r: Dictionary = rows[i]
 		var m: Dictionary = r["m"]
 		var before := int(m["level"])
-		var xp := float(r["xp"]) + share
+		var xp := (float(r["xp"]) + share) * training
 		var gained := add_xp(m, xp)
 		m["kills"] = int(m["kills"]) + int(r["kills"])
 		m["damage"] = float(m["damage"]) + float(r["damage"])
@@ -1289,6 +1347,8 @@ func apply_results(sum: Dictionary) -> Dictionary:
 		var rid := String(stage.get("region", ""))
 		if rid != "" and not (save.get("route", []) as Array).has(rid):
 			save["route"] = save.get("route", []) + [rid]
+			if ridge_region() == "":
+				save["ridge_region"] = rid
 		if rid != "" and region_complete(rid):
 			add_log("%s is secured (%d/8). Choose the next direction." % [region(rid)["name"], regions_completed()])
 	if victory:
@@ -1296,8 +1356,6 @@ func apply_results(sum: Dictionary) -> Dictionary:
 		save["best"][stage["id"]] = maxi(int(save["best"].get(stage["id"], 0)), health)
 	var core := ""
 	if victory and stage.get("boss_stage", false) and not has_core(stage_type(stage)):
-		if cores() == 0:
-			save["ridge_region"] = stage["region"]
 		core = stage_type(stage)
 		save["cores"][core] = true
 	var ending: bool = victory and stage.get("finale", false) and first_clear

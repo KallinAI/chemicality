@@ -6,6 +6,16 @@ from build import FIELD_MODELS, ROOT, creature_artwork
 
 
 class CreatureArtworkTests(unittest.TestCase):
+    def test_field_shaders_ship_with_web_preset(self):
+        preset = (ROOT / "export_presets.cfg").read_text()
+        references = set()
+        for path in (ROOT / "scripts").rglob("*.gd"):
+            references.update(re.findall(r'res://assets/art/scavenge/[\w-]+\.gdshader\b', path.read_text()))
+        self.assertTrue(references)
+        for reference in sorted(references):
+            with self.subTest(shader=reference):
+                self.assertIn(json.dumps(reference), preset)
+
     def test_fixed_field_models_cover_runtime_references(self):
         references = set()
         for path in (ROOT / "scripts").rglob("*.gd"):

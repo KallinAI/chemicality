@@ -18,7 +18,10 @@ var journal_button: Button
 var guide_button: Button
 var mission_button: Button
 var scavenge_button: Button
-var camp_button: Button
+var map_tab: Button
+var camp_button: Button:
+	get:
+		return camp.map_button if camp and camp.visible else map_tab
 var camp: RidgeCamp
 var map_heading: Label
 var map_hint: Label
@@ -63,8 +66,8 @@ func _build() -> void:
 	add_child(UI.place(UI.button("Menu", func(): main.goto("title"), 8), 580, 6, 48, 20))
 	map_heading = UI.label("PLANETARY SURVEY", 8, UI.ACCENT)
 	add_child(UI.place(map_heading, 18, 48, 132, 12))
-	camp_button = UI.button("Camp", func(): _show_camp(not camp.visible), 7)
-	_update_camp_tab(false)
+	map_tab = UI.button("Camp", func(): _show_camp(not camp.visible), 7)
+	_update_camp_tab()
 	add_child(UI.place(camp_button, 166, 46, 69, 18))
 	# Scavenge runs: the survivor goes out on foot for reactor cells.
 	scavenge_button = UI.primary(UI.button("SCAVENGE  /  %d CELLS" % Game.cells(), _set_out, 7), UI.CHARGE)
@@ -86,7 +89,13 @@ func _build() -> void:
 	_squad_strip()
 	_core_tooltips()
 	camp = RidgeCamp.new()
-	add_child(UI.place(camp, 13, 79, 350, 251))
+	add_child(UI.place(camp, 0, 0, 640, 360))
+	camp.survey_requested.connect(_show_camp.bind(false))
+	camp.squad_requested.connect(_open_stage.bind(next_stage))
+	camp.journal_requested.connect(func(): main.goto("journal"))
+	camp.guide_requested.connect(func(): main.goto("guide"))
+	camp.menu_requested.connect(func(): main.goto("title"))
+	camp.scavenge_requested.connect(_set_out)
 	camp.set_out.connect(_start_camp_mission)
 	_scavenge_tip()
 	camp_button.disabled = survey.delivery != "" and survey.delivery_age < SurveyMap.INSTALL_AT
@@ -101,7 +110,7 @@ func _camp_on_arrival(_cls := "") -> void:
 	if survey.delivery != "" and survey.delivery_age < SurveyMap.INSTALL_AT:
 		return
 	camp_button.disabled = false
-	var visit := 2 if Game.save.get("survivor_home", false) else int(Game.cores() > 0)
+	var visit := 2 if Game.save.get("survivor_home", false) else int(Game.ridge_waiting(Game.ridge_region()) or Game.cores() > 0)
 	if (params.get("show_camp", false) or int(Game.save.get("camp_seen", 0)) < visit) and not camp.visible and Game.pending_find().is_empty():
 		_show_camp(true)
 
@@ -112,9 +121,10 @@ func _show_camp(on: bool) -> void:
 		camp.open()
 	else:
 		camp.close()
-	for button in stage_buttons.values() + guide_buttons.values():
-		button.visible = not on
-	_update_camp_tab(on)
+	for control in get_children():
+		if control is CanvasItem and control != camp:
+			control.visible = not on
+	_update_camp_tab()
 	map_heading.text = "WRECK CAMP" if on else "PLANETARY SURVEY"
 	map_hint.text = survey_hint
 	if on:
@@ -122,10 +132,10 @@ func _show_camp(on: bool) -> void:
 	_scavenge_tip()
 
 
-func _update_camp_tab(open: bool) -> void:
+func _update_camp_tab() -> void:
 	var pending := Game.pending_field_id() != "" or Game.ridge_waiting(Game.ridge_region())
-	camp_button.text = "Survey map" if open else ("Camp · Mission" if pending else "Camp")
-	camp_button.add_theme_color_override("font_color", UI.WARN if pending and not open else UI.TEXT)
+	map_tab.text = "Camp · Mission" if pending else "Camp"
+	map_tab.add_theme_color_override("font_color", UI.WARN if pending else UI.TEXT)
 
 
 func _departure_region() -> String:
@@ -225,7 +235,7 @@ func _mission_card() -> void:
 		var field: Dictionary = Game.field_mission(id)
 		add_child(UI.place(UI.label("CHAPTER %d OF 16  /  SCAVENGE" % field["chapter"], 7, UI.CHARGE), 388, 48, 232, 10))
 		add_child(UI.place(UI.label(field["name"], 12, col.lightened(0.3)), 388, 62, 232, 18))
-		var brief := String(field["brief"])
+		var brief := String(field["order"]) + "."
 		add_child(UI.place(UI.wrap_label(brief, 232, 8, UI.TEXT), 388, 86, 232, 36))
 		mission_button = UI.primary(UI.button("START FIELD MISSION", _open_field.bind(id), 9), UI.CHARGE)
 		add_child(UI.place(mission_button, 388, 130, 232, 20))
@@ -272,16 +282,18 @@ func _region_progress() -> void:
 	add_child(UI.place(UI.label(title.to_upper(), 8, UI.ACCENT), 388, 172, 178, 12))
 	var route := []
 	var completed := Game.region_cleared(rid)
+	var first_slot := rid + ("1" if Game.region_tier(rid) == 0 else "2")
 	for st: Dictionary in chain:
 		var id := String(st["id"])
 		route.append({"id":id, "label":"%d%s" % [int(st["ring"]), "B" if id.ends_with("b") else "A"],
 			"action":_open_stage.bind(st), "open":Game.stage_unlocked(st), "done":Game.save["cleared"].has(id), "tip":_stage_tip(st)})
-		if Game.field_slot(st):
-			var done: bool = Game.save.get("field_missions", {}).has(id)
+		if id == first_slot or id == rid + "3b":
+			var field_id := rid + "2" if id == first_slot else id
+			var done: bool = Game.save.get("field_missions", {}).has(field_id)
 			completed += int(done)
-			route.append({"id":"field_" + id, "label":"F1" if st["ring"] == 2 else "F2",
-				"action":_open_field.bind(id), "open":done or Game.field_mission_available(st),
-				"done":done, "tip":Game.field_mission(id).get("name", "Scavenge after " + String(st["name"]))})
+			route.append({"id":"field_" + field_id, "label":"F1" if id == first_slot else "F2",
+				"action":_open_field.bind(field_id), "open":done or Game.field_mission_available(Game.stage_by_id(field_id)),
+				"done":done, "tip":Game.field_mission(field_id).get("name", "Scavenge after " + String(st["name"]))})
 	var count := UI.label("%d/%d" % [completed, route.size()], 8, UI.DIM)
 	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(UI.place(count, 576, 172, 44, 12))
@@ -304,7 +316,7 @@ func _region_progress() -> void:
 	add_child(UI.place(core_note, 388, 214, 232, 10))
 
 
-## Local discoveries and a shortcut to scavenge in the current region.
+## Local discoveries in the region selected by the scavenge shortcut.
 func _discovery_card() -> void:
 	discovery_region = Game.scavenge_region()
 	var reg := Game.region(discovery_region)
@@ -321,9 +333,9 @@ func _discovery_card() -> void:
 	add_child(UI.place(portrait, 388, 260, 36, 36))
 	add_child(UI.place(UI.label("%d of %d met" % [Game.guide_met_count(residents), residents.size()], 10, Game.type_color(cls).lightened(0.3)), 434, 258, 140, 14))
 
-	var go := UI.primary(UI.button("SCAVENGE", func(): main.goto("scavenge", {"region": discovery_region}), 7), UI.CHARGE)
-	go.tooltip_text = "Wild creatures turn up on scavenge runs. Calm one and bring it to the beacon."
-	add_child(UI.place(go, 434, 285, 80, 13))
+	var find := UI.button("Find a companion", func(): main.goto("scavenge", {"region": discovery_region}), 8)
+	find.tooltip_text = "Scavenge for wild creatures. Calm one and bring it back to camp."
+	add_child(UI.place(find, 434, 278, 115, 18))
 
 
 func _squad_strip() -> void:
@@ -439,7 +451,9 @@ func _find_dialog() -> void:
 	p.add_theme_stylebox_override("panel", UI.sb(Color("#14232d"), col.darkened(0.25)))
 	layer.add_child(UI.place(p, 80, 48, 480, 264))
 	layer.add_child(UI.place(UI.label(home.to_upper(), 8, col.lightened(0.32)), 96, 60, 448, 12))
-	var origin := "A local creature approached after %s." % String(stage["name"]) if not stage.is_empty() else "It followed you back to camp."
+	var origin := "It followed you back to camp. Choose it in the armory and it will help you in the field."
+	if not stage.is_empty():
+		origin = "A local creature approached after %s." % String(stage["name"])
 	layer.add_child(UI.place(UI.label(origin, 8, UI.DIM), 96, 77, 448, 12))
 	UI.rule(layer, 96, 94, 448, Color(col, 0.48))
 

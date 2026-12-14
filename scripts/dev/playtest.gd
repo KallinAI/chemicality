@@ -50,7 +50,8 @@ func _run() -> void:
 	await click(edit.position + edit.size / 2.0)
 	edit.text = "Sparky"
 	await click(Vector2(450, 302)) # BEGIN
-	check(_screen() == "hub", "BEGIN goes to hub")
+	check(_screen() == "scavenge" and main.current.touchdown, "a new game starts in the falling survey ship")
+	await _crash_landing()
 	var starters := Game.bench_machines()
 	var picks: Array = starters.map(func(m): return String(m["model"]))
 	var classes := {}
@@ -263,7 +264,7 @@ func _run() -> void:
 			await key(KEY_SPACE)
 		# Select a deployed creature on the map and use its active with Q.
 		for u in b.units:
-			if u.deployed and u.active_cd <= 0.0 and b.charge >= b.active_cost(u) + reserve and Bot._enemies_in_range(b, u) >= 3:
+			if u.deployed and u.active_cd <= 0.0 and b.charge >= b.active_cost(u) + reserve and Bot.active_has_targets(b, u, 3):
 				await _select(st, u)
 				if not used_active:
 					check(st.selected == u, "clicking a creature on the map selects it")
@@ -296,7 +297,7 @@ func _run() -> void:
 			shots_taken["elite"] = true
 			await _cancel(st)
 			await shot("elite")
-		if b.wave_idx == 15 and _has_boss(b) and not shots_taken.has("boss"):
+		if b.wave_idx == b.total_waves() and _has_boss(b) and not shots_taken.has("boss"):
 			shots_taken["boss"] = true
 			await _cancel(st)
 			await shot("boss")
@@ -327,11 +328,14 @@ func _run() -> void:
 	# Stage clears no longer bring creatures; a creature brought back from scavenging opens its reveal.
 	var hub = main.current
 	check(Game.pending_find().is_empty() and hub.find_keep == null, "clearing a stage brings no creature to camp")
-	await click(hub.camp_button.global_position + hub.camp_button.size / 2.0)
 	check(hub.camp.exhibits.size() == 1 and hub.camp.exhibits[0].defenses == PackedStringArray([Game.stage_by_id("nw1").name])
-		and hub.map_hint.text.contains("1 defense "), "the first defense has a pennant and a named record before the first core")
+		and hub.map_hint.text.contains("1 defense "), "the first defense appears in the camp record before the first core")
 	await click(hub.camp.record_button.global_position + hub.camp.record_button.size / 2.0)
 	check(hub.camp.record_panel != null and hub.camp.record_panel.is_visible_in_tree(), "the camp record opens from the vista")
+	await click(hub.camp.record_button.global_position + hub.camp.record_button.size / 2.0)
+	await _ridge_trip()
+	hub = main.current
+	hub.camp._process(2.0)
 	await click(hub.camp_button.global_position + hub.camp_button.size / 2.0)
 	check(hub.guide_buttons.has("nw"), "Rust Hollow shows its creature progress and a guide shortcut")
 	Game.bank_scavenge({"kept": 0, "creature": "Cu"}, "nw")
@@ -578,6 +582,47 @@ func _has_boss(b) -> bool:
 	return false
 
 
+func _crash_landing() -> void:
+	var run = main.current
+	var board = run.overlay
+	await _wait_for_deployment(board)
+	check(not board.deploy.disabled and not board.wheel.is_processing(), "the cockpit is ready without an armory spin")
+	await click(board.deploy.global_position + board.deploy.size / 2.0)
+	var sim = run.sim
+	check(run.flight != null and not run.landing_hull.visible and not run.hud.visible, "the opening fall hides the wreck and combat overlays")
+	await shot("descent")
+	await key(KEY_ESCAPE)
+	var stopped: float = run.flight.elapsed
+	await frames(4)
+	check(stopped == run.flight.elapsed, "pausing freezes the descent")
+	await key(KEY_ESCAPE)
+	run.set_process(false)
+	for i in 120:
+		if run.flight == null:
+			break
+		run._process(1.0 / 30)
+	check(run.hud.visible and run.landing_hull.visible and run.objective.text.contains("power pack"), "impact reveals the wreck and first objective")
+	await shot("crash")
+	var reserve := Game.cells()
+	for step in 600:
+		if sim.state != "playing":
+			break
+		var target: Vector2 = run._mission_target()
+		if not sim.level.line_of_sight(sim.pos, target):
+			target = sim.level.downhill(sim.level.cell_at(sim.pos), sim.level.distances(sim.level.cell_at(target)))
+		var turn := angle_difference(sim.yaw, sim.pos.angle_to_point(target))
+		if not sim.extracting:
+			sim.look(clampf(turn, -0.11, 0.11), 0.0)
+		run.keys[KEY_W] = not sim.extracting and absf(turn) < 0.5
+		run._process(1.0 / 30)
+	check(sim.caches == 1 and sim.state == "extracted" and Game.cells() == reserve + sim.cells, "walking over the pack and staying by the radio restores emergency power")
+	check(Game.save.cleared.is_empty() and Game.save.field_missions.is_empty() and Game.save.route.is_empty(), "the landing leaves all eight starting routes open")
+	await click(Vector2(396, 252))
+	check(_screen() == "hub" and main.current.camp.visible and main.current.camp.defense_button.visible, "the pilot returns to an unpowered camp ready to defend the wreck")
+	var camp = main.current.camp
+	await click(camp.map_button.global_position + camp.map_button.size / 2.0)
+
+
 func _reactor_and_core_recovery() -> void:
 	var before := Game.save.duplicate(true)
 	await main.goto("stage", {"stage": Game.stage_by_id("nw3"), "seed": 904})
@@ -623,7 +668,8 @@ func _reactor_and_core_recovery() -> void:
 	await frames(55)
 	check(docked == ["transition"] and Game.has_core("transition"), "the ship lights the new socket once the transfer arrives")
 	await shot("ship_core_docked")
-	await _ridge_trip()
+	main.current._show_camp(true)
+	check(main.current.camp.powered and main.current.camp.settled and main.current.camp.exhibits[0].core, "the first core powers the camp where Mara is already waiting")
 	await main.goto("stage", {"stage": warden, "seed": 905})
 	await frames(2)
 	main.current.battle.finish(true)
@@ -636,12 +682,13 @@ func _reactor_and_core_recovery() -> void:
 
 func _ridge_trip() -> void:
 	var hub = main.current
-	check(hub.camp.visible and hub.camp.first_turn and hub.stage_buttons["beacon"].visible == false,
-		"the first core opens the camp vista after docking")
+	check(hub.camp.visible and hub.camp.first_turn and Game.cores() == 0 and not hub.stage_buttons["beacon"].visible,
+		"the first successful defense automatically opens the camp signal before any core")
 	hub.camp._process(4.8)
 	check(Game.save.get("camp_seen") == 1, "the dish has time to turn and receive the answering flashes")
 	await click(hub.camp_button.global_position + hub.camp_button.size / 2.0)
-	check(not hub.camp.visible and hub.stage_buttons["nw2"].visible and hub.camp_button.text.contains("Mission"),
+	check(not hub.camp.visible and hub.stage_buttons["nw2"].visible and hub.camp_button.text.contains("Mission")
+		and hub.progress_buttons["field_nw2"].position.x < hub.progress_buttons["nw1b"].position.x and hub.progress_buttons["nw1b"].disabled,
 		"the campaign map keeps the available camp mission visible after viewing it")
 	await click(hub.camp_button.global_position + hub.camp_button.size / 2.0)
 	await click(hub.camp.mission_button.global_position + hub.camp.mission_button.size / 2.0)
@@ -710,8 +757,14 @@ func _ridge_trip() -> void:
 	check(_screen() == "hub" and main.current.camp.visible and main.current.camp.settled and not main.current.camp.mission_button.visible,
 		"returning from the joint extraction opens camp with the recovered parachute")
 	var camp = main.current.camp
+	check(Game.companion_memory(Game.machine_by_id(Game.save.field_companion)) == "Brought Mara home", "the rescuing companion keeps the memory of the ridge")
+	var helper: int = camp.vista.crew.find_custom(func(member): return member.m.id == Game.save.field_companion)
+	check(helper >= 0, "the companion that returned from the ridge is at the fire")
+	if helper >= 0:
+		await click(camp.global_position + camp.vista.RESTS[helper] - Vector2(0, 25))
+	check(camp.pet_name.visible and camp.pet_name.text.contains("Brought Mara home"), "camp shows the companion's own rescue story")
 	check(camp.recovered_kit.size() == 1 and camp.recovered_kit[0].keepsake == "Surveyor’s field pack"
-		and camp.exhibits.any(func(e): return e.type == "transition" and e.core), "the chapter brings home its equipment beside the installed Warden core")
+		and camp.exhibits.any(func(e): return e.type == "transition" and not e.core), "the rescue brings home equipment while the Warden core is still missing")
 	await click(camp.global_position + camp._kit_position(0) - Vector2(0,4))
 	check(camp.record_panel != null and camp.exhibits[camp.record_page].type == "transition", "selecting a recovered item opens its region in the camp record")
 	await click(camp.record_button.global_position + camp.record_button.size / 2.0)
@@ -791,12 +844,16 @@ func _scavenge_run() -> void:
 	var tracer: Vector3 = (run.shot_at - sim.eye_position()).normalized()
 	check(tracer.distance_to(sim.sight_direction()) < 0.001, "the visible shot lands along the crosshair ray")
 	await shot("scavenge_play")
+	await frames(4)
+	check(run.call_trail.multimesh.visible_instance_count > 0 and not run.call_label.text.contains("[F]"),
+		"the selected partner lights the route without input")
 	sim.cells = 9
 	await key(KEY_ESCAPE)
 	check(run.overlay != null, "Esc pauses the run")
 	var held: float = sim.time
+	var call_before: float = sim.call_left
 	await frames(5)
-	check(sim.time == held, "the run holds still while paused")
+	check(sim.time == held and sim.call_left == call_before, "pausing holds the run and companion timers")
 	await click(Vector2(408, 252)) # RESUME
 	check(run.overlay == null and sim.weapon == issued, "resuming keeps the issued weapon")
 	check(run.pad_label.text.contains("PAD I") and run.map_trail.size() > 1, "the minimap routes to the first weapon pad before the player upgrades")
@@ -951,7 +1008,9 @@ func wait_for_screen(name: String, max_frames: int) -> void:
 	for i in max_frames:
 		if not main.navigating and _screen() == name:
 			return
-		await get_tree().process_frame
+		# A fixed-fps test can consume the whole frame allowance while a resource
+		# is still loading in real time. Let pending navigation finish first.
+		await frames(1)
 
 
 func hover(pos: Vector2) -> void:

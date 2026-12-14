@@ -258,6 +258,17 @@ var _attack_kills := 0
 var _burst_queue: Array = []
 
 
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_PREDELETE:
+		return
+	# Supporters can point to each other. A beam target can also hold the
+	# attacker in its residue. These links outlive a battle even without a UI.
+	for unit in units:
+		unit.supporters.clear()
+		unit.beam_targets.clear()
+		unit.beam_target = null
+
+
 # --- Setup ------------------------------------------------------------------
 
 ## `tier_override` < 0 uses the region's saved wave set; replays pass its logged tier.

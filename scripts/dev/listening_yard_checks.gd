@@ -76,9 +76,17 @@ func _visual_checks(sim) -> void:
 
 func run_checks() -> void:
 	var cfg: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/scavenge.json"))
+	var early = Sim.new(cfg, 2038, "transition", 0, "Ti", false, cfg.campaign_missions[1])
+	_fire(early, early.level.on_floor(Mission.FEED, 1.45))
+	var colony = early.fieldwork.authored_operation()
+	check(colony.feed_cut and not colony.entered, "the filament is reachable before entering the yard")
+	early.events.clear()
+	early.pos = Mission.FEED + Vector2.DOWN * 4.0
+	early.fieldwork.advance(early, 0.1)
+	check(early.events.is_empty() and colony.caller_waiting, "crossing the threshold after an early cut keeps the caller cue")
 	for region in ["transition", "noble"]:
-		for route in ["protected", "direct"]:
-			var sim = Sim.new(cfg, 2038, region, 0, "", false, cfg.campaign_missions[1])
+		for route in ["protected", "direct", "caller"]:
+			var sim = Sim.new(cfg, 2038, region, 0, "Ti" if route == "caller" else "", false, cfg.campaign_missions[1])
 			var field = sim.fieldwork
 			var mission = field.authored_operation()
 			check(sim.level.mission_layout == "listening_yard", region + " uses authored yard")
@@ -96,7 +104,19 @@ func run_checks() -> void:
 			check(mission.feed_cut and mission.beat == 1, "shooting the ringing filament silences lure")
 			field.advance(sim, 60.0)
 			check(mission.alarm_pulses == 0 and mission.beat == 1, "cut carrier cancels alarm and idle time cannot advance objectives")
-			if route == "protected":
+			if route == "caller":
+				check(mission.caller_waiting and mission.station() == Mission.CALLER and sim.wild.pos == Mission.CALLER, "the wild caller is the marked third route")
+				sim.pos = Mission.CALLER + Vector2.DOWN
+				sim.companion = {"type":"transition"}
+				sim.call_cooldown = 12.0
+				var defenders: int = sim.enemies.size()
+				sim._update_wild(1.5)
+				field.advance(sim, 0.1)
+				check(sim.wild.calmed and sim.call_cooldown == sim.call_left, "a companion halves the time to earn trust and refreshes its skill")
+				check(mission.choice == route and mission.beat == 2 and not sim.mission_ready(), "the caller opens the colony without skipping delivery")
+				check(sim._clear_path(Vector2(41, 40), Vector2(41, 35), 0.35) and sim._clear_path(Vector2(39, 30), Vector2(39, 26), 0.35), "the caller opens both passages")
+				check(sim.enemies.size() == defenders and not sim.enemies.any(func(e): return e.get("mission_group") == "breach" and e.awake), "singing keeps the flank reserve dormant and summons no ambush")
+			elif route == "protected":
 				sim.pos = Mission.SERVICE + Vector2(1.7, 0)
 				_face(sim, sim.level.on_floor(Mission.SERVICE, 1.35))
 				field.advance(sim, 0.1)
@@ -130,9 +150,12 @@ func run_checks() -> void:
 			sim.pos = Mission.UPLINK + Vector2(0, 1)
 			field.advance(sim, 0.1)
 			check(not field.active() and mission.completed, "physical delivery completes without a hidden hold or kill requirement")
+			if route == "caller":
+				sim.state = "abandoned" if region == "transition" else "extracted"
+				check(sim.result().creature == ("" if sim.state == "abandoned" else "Ti"), "the caller only comes home on extraction")
 	if OS.get_cmdline_user_args().has("--bot"):
-		for route in ["protected", "direct"]:
-			var sim = Sim.new(cfg, 2038, "transition", 0, "", false, cfg.campaign_missions[1])
+		for route in ["protected", "direct", "caller"]:
+			var sim = Sim.new(cfg, 2038, "transition", 0, "Ti" if route == "caller" else "", false, cfg.campaign_missions[1])
 			var bot := Bot.new(sim, false)
 			bot.listening_route = route
 			var damage := 0.0
@@ -145,7 +168,7 @@ func run_checks() -> void:
 					if event.type == "hurt":
 						damage += float(event.get("damage", 0.0))
 			print("BOT ", route, " state=", sim.state, " time=", snappedf(sim.time, 0.1), " hp=", snappedf(sim.hp, 0.1), " damage=", damage, " pos=", sim.pos, " beat=", sim.fieldwork.authored[0].beat, " kills=", sim.kills)
-			check(not sim.working_route() and sim.state == "playing", route + " bot completes authored route using ordinary inputs")
+			check(not sim.working_route() and sim.state == "playing" and sim.fieldwork.authored[0].choice == route, route + " bot completes authored route using ordinary inputs")
 	if OS.get_cmdline_user_args().has("--reckless"):
 		for route in ["protected", "direct"]:
 			var sim = Sim.new(cfg, 2038, "transition", 0, "", false, cfg.campaign_missions[1])

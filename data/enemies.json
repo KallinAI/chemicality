@@ -62,7 +62,7 @@
     },
     "colossus": {
       "name": "Colossus",
-      "hp": 6000,
+      "hp": 3200,
       "speed": 11,
       "armor": 5,
       "charge": 200,

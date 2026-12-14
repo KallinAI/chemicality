@@ -21,7 +21,15 @@ const EYE_HEIGHT := 1.15
 const MAX_PITCH := PI * 0.29
 
 var cfg: Dictionary
-var weapon: Dictionary
+var weapon: Dictionary:
+	set(issued):
+		# A relay changes the stats on an existing tool. Keep its partially spent pack.
+		if issued.id != weapon.get("id"):
+			ammo_left = int(issued.get("capacity", 0))
+			reload_left = 0.0
+			heat = 0.0
+			overheated = false
+		weapon = issued
 var weapon_rank := 0
 ## Two optional weapon relays. The first keeps its upgrade even if the timed leg expires.
 var relays: Array[Vector2] = []
@@ -54,6 +62,20 @@ var companion: Dictionary = {}
 var companion_at := Vector2.ZERO
 var companion_target := Vector2.INF
 var companion_cooldown := 0.0
+const CALL_DURATION := 6.0
+const CALL_COOLDOWN := 18.0
+const BONDED_COOLDOWN := 12.0
+const FIELD_SKILLS := {
+	"Rush": "Run to gain speed and refresh your dash",
+	"Guard": "Blocks 60% of damage when you’re hit",
+	"Mend": "Heals up to 24 HP when you’re hurt",
+	"Stillness": "Slows nearby threats as they approach",
+}
+var call_left := 0.0
+var call_cooldown := 0.0
+var calls_used := 0
+var active_skill := ""
+var running_time := 0.0
 var time := 0.0
 ## "playing", then "extracted", "dead" or "abandoned".
 var state := "playing"
@@ -65,8 +87,8 @@ var shot_cooldown := 0.0
 var spool := 0.0
 ## Player volleys keep their original sight line and the distance to static cover.
 var volleys: Array[Dictionary] = []
-## The weapon heats with every shot and cools when it rests; at 1.0 it overheats and vents,
-## firing nothing until it has cooled all the way.
+var ammo_left := 0
+var reload_left := 0.0
 var heat := 0.0
 var overheated := false
 var _since_shot := 99.0
@@ -182,7 +204,7 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 		if rule_is("swarm") and not pack["cells"].is_empty():
 			_spawn(String(rule["extra"]), level.center_of(pack["cells"][0]) + Vector2(rng.randf_range(-0.5, 0.5), rng.randf_range(-0.5, 0.5)), false)
 	var guard := String(cfg.get("guardian", ""))
-	if guard != "":
+	if guard != "" and (not story.get("pickup_exit", false) or story.goal == "guardian" or ridge_waiting):
 		var g := _spawn(guard, exit_pos() + Vector2(1.28, 1.28), false)
 		g["guardian"] = true
 		# The guardian is a fight of its own already; region shields stay on the smaller creatures.
@@ -211,7 +233,14 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 
 func _begin_fieldwork(story: Dictionary) -> void:
 	mission = story
-	fieldwork = Fieldwork.new(level, story["fieldwork"], PackedVector2Array(relays))
+	var occupied := PackedVector2Array()
+	for enemy in enemies:
+		occupied.append(enemy.pos)
+	for pickup in pickups:
+		occupied.append(pickup.pos)
+	if not wild.is_empty():
+		occupied.append(wild.pos)
+	fieldwork = Fieldwork.new(level, story["fieldwork"], PackedVector2Array(relays), occupied)
 	if fieldwork.authored_operation() != null:
 		fieldwork.authored_operation().populate(self)
 	rescue_mission = story["goal"] == "surveyor"
@@ -285,12 +314,12 @@ func _place_field_radio() -> void:
 			radio_at = at
 
 
-## Pick successive chambers about a third and two thirds of the way out, preferring
-## short detours. Use walking distance around the lander and walls for the clock.
+## Put optional pads earlier on the longer chapter routes, before timed objectives.
 func _place_relays() -> void:
 	var from := level.distances(level.start)
 	var to_exit := level.distances(level.exit)
 	var remaining := from[level.exit.y * level.size + level.exit.x]
+	var parts := 5.0 if mission.has("fieldwork") and not mission.fieldwork.is_empty() and level.mission_layout != "listening_yard" else 3.0
 	for leg in 2:
 		var best := INF
 		var chosen := Vector2i(-1, -1)
@@ -300,7 +329,7 @@ func _place_relays() -> void:
 			if cell == level.start or cell == level.exit or from[index] <= 0 or to_exit[index] < 0:
 				continue
 			var detour := from[index] + to_exit[index] - remaining
-			var cost := absf(from[index] - remaining / (3.0 - leg)) + detour
+			var cost := absf(from[index] - remaining / (parts - leg)) + detour
 			if cost < best:
 				best = cost
 				chosen = cell
@@ -321,6 +350,9 @@ func _place_relays() -> void:
 ## Puts the wild creature in a room away from the crash site and the beacon (a random one, so finding
 ## it takes some exploring).
 func _place_wild(model_id: String) -> void:
+	if level.mission_layout == "listening_yard":
+		_wild_at(model_id, Fieldwork.ListeningOperation.CALLER)
+		return
 	var options: Array[Rect2i] = []
 	var reachable := level.distances(level.start)
 	for r in level.rooms:
@@ -333,7 +365,11 @@ func _place_wild(model_id: String) -> void:
 	if options.is_empty():
 		return
 	var room: Rect2i = options[rng.randi_range(0, options.size() - 1)]
-	wild = {"model": model_id, "pos": level.center_of(room.get_center()) + Vector2(0.3, -0.2), "calm": 0.0,
+	_wild_at(model_id, level.center_of(room.get_center()) + Vector2(0.3, -0.2))
+
+
+func _wild_at(model_id: String, at: Vector2) -> void:
+	wild = {"model": model_id, "pos": at, "calm": 0.0,
 		"calmed": false, "seen": false, "ambushed": false}
 
 
@@ -388,7 +424,7 @@ func _spawn(kind: String, at: Vector2, awake: bool) -> Dictionary:
 		"awake": awake, "cooldown": rng.randf_range(0.0, 0.6), "windup": 0.0, "stagger": 0.0, "flash": 0.0,
 		"stagger_ready": 0.0,
 		"speed": float(k["speed"]), "damage": float(k["damage"]) * damage_mult, "attack_every": float(k["attack_every"]),
-		"reach": float(k["reach"]), "cells": roundi(int(k["cells"]) * cell_mult), "height": float(k["height"]), "radius": float(k["radius"]),
+		"strike_delay": float(k.get("windup", cfg["windup"])), "reach": float(k["reach"]), "cells": roundi(int(k["cells"]) * cell_mult), "height": float(k["height"]), "radius": float(k["radius"]),
 		"spit": k.get("spit", {}), "spit_timer": rng.randf_range(0.5, 1.5), "spit_lane": null, "guardian": false,
 		# Heavy creatures shrug off shots: no stagger, and a hit doesn't spoil their wind-up.
 		"poise": bool(k.get("poise", false)), "slam": k.get("slam", {}), "slamming": false,
@@ -418,10 +454,11 @@ func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false, req
 		return
 	time += dt
 	look(turn, lift)
+	_update_call(dt, move)
 	if request_dash:
 		dash(move)
 	shot_cooldown = maxf(0.0, shot_cooldown - dt)
-	_cool(dt)
+	_advance_weapon(dt)
 	if weapon.has("spin_up"):
 		if fire and not overheated:
 			spool = move_toward(spool, 1.0, dt / float(weapon["spin_up"]))
@@ -435,8 +472,9 @@ func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false, req
 		_advance_rounds(dt)
 	if fire:
 		shoot()
-	_update_enemies(dt)
-	_update_projectiles(dt)
+	var hostile_dt := dt * 0.5 if active_skill == "Stillness" else dt
+	_update_enemies(hostile_dt)
+	_update_projectiles(hostile_dt)
 	_update_hazards(dt)
 	_collect()
 	if not extracting:
@@ -646,6 +684,8 @@ func _walk(dt: float, move: Vector2) -> void:
 	var f := forward()
 	var right := Vector2(-f.y, f.x)
 	var desired := (f * move.y + right * move.x) * float(player["speed"])
+	if active_skill == "Rush":
+		desired *= 1.35
 	if dash_time > 0.0:
 		# A dash overrides steering, then hands back at walking speed.
 		dash_time = maxf(0.0, dash_time - dt)
@@ -659,10 +699,8 @@ func _walk(dt: float, move: Vector2) -> void:
 	var previous := pos
 	pos = _slide(pos, attempted, radius)
 	walk_delta = pos - previous
-	if not is_equal_approx(walk_delta.x, attempted.x):
-		velocity.x = 0.0
-	if not is_equal_approx(walk_delta.y, attempted.y):
-		velocity.y = 0.0
+	if dt > 0.0 and not walk_delta.is_equal_approx(attempted):
+		velocity = walk_delta / dt
 	# Slide around the beacon without adding to the stride or pushing through a wall.
 	var off := pos - exit_pos()
 	var clear := BEACON_RADIUS + radius
@@ -690,6 +728,11 @@ func _slide(from: Vector2, delta: Vector2, radius: float) -> Vector2:
 		p.x += delta.x
 	if not _blocked(p + Vector2(0, delta.y), radius):
 		p.y += delta.y
+	# Both world axes can point into a sloped hull even on a glancing approach.
+	if p == from and delta != Vector2.ZERO and level.lander_blocks(from + delta, radius):
+		var along := from + delta.project(level.hull_tangent(from, radius))
+		if not _blocked(along, radius):
+			return along
 	return p
 
 
@@ -697,9 +740,22 @@ func _blocked(p: Vector2, radius: float) -> bool:
 	return not level.footprint_open(p, radius) or level.lander_blocks(p,radius)
 
 
-## Heat bleeds off once the weapon has rested a moment; an overheated weapon vents faster but stays
-## locked until it is cold.
-func _cool(dt: float) -> void:
+func reload_duration() -> float:
+	return float(weapon.reload_time) * float(rule.get("reload_mult", 1.0))
+
+
+func reload_progress() -> float:
+	return 1.0 - reload_left / reload_duration() if reload_left > 0.0 else 0.0
+
+
+func _advance_weapon(dt: float) -> void:
+	if weapon.has("capacity"):
+		if reload_left > 0.0:
+			reload_left = maxf(0.0, reload_left - dt)
+			if reload_left == 0.0:
+				ammo_left = int(weapon.capacity)
+				events.append({"type": "reloaded"})
+		return
 	_since_shot += dt
 	if overheated:
 		heat = maxf(0.0, heat - float(weapon.get("vent_rate", 0.6)) * dt)
@@ -712,7 +768,7 @@ func _cool(dt: float) -> void:
 
 ## Whether pulling the trigger now would fire.
 func can_fire() -> bool:
-	return state == "playing" and shot_cooldown <= 0.0 and not overheated
+	return state == "playing" and shot_cooldown <= 0.0 and not overheated and reload_left <= 0.0
 
 
 ## The first visible surface or hostile along the same ray the camera uses.
@@ -809,8 +865,6 @@ func shoot() -> bool:
 	if not can_fire():
 		return false
 	shot_cooldown = lerpf(float(weapon.get("cold_cooldown", weapon["cooldown"])), float(weapon["cooldown"]), spool)
-	heat = minf(1.0, heat + float(weapon["heat_per_shot"]) * (float(rule["heat_mult"]) if rule_is("magnetic") else 1.0))
-	_since_shot = 0.0
 	var origin := eye_position()
 	var trace := {}
 	var instrument := Vector3.INF
@@ -823,10 +877,18 @@ func shoot() -> bool:
 	else:
 		trace = trace_shot()
 		events.append({"type": "shot", "at": trace["at"], "rank": weapon_rank})
-	if heat >= 0.999:
-		heat = 1.0
-		overheated = true
-		events.append({"type": "overheat"})
+	if weapon.has("capacity"):
+		ammo_left -= 1
+		if ammo_left == 0:
+			reload_left = reload_duration()
+			events.append({"type": "reload"})
+	else:
+		_since_shot = 0.0
+		heat += float(weapon.heat_per_shot) * float(rule.get("heat_mult", 1.0))
+		if heat >= 0.999:
+			heat = 1.0
+			overheated = true
+			events.append({"type": "overheat"})
 	# Gunfire wakes creatures that can see the survivor.
 	for e in enemies:
 		if not e["awake"] and not e.get("mission_reserve", false) and pos.distance_to(e["pos"]) < float(cfg["sight"]) * 0.6 and level.line_of_sight(pos, e["pos"]):
@@ -890,7 +952,7 @@ func _resolve_impacts(traces: Array, origin: Vector3, ammo: Dictionary) -> void:
 		var target: Dictionary = trace["target"]
 		if target.is_empty():
 			if trace["surface"] != "":
-				events.append({"type": "miss", "at": trace["at"] - trace["ray"] * 0.035})
+				events.append({"type": "miss", "surface": trace["surface"], "at": trace["at"] - trace["ray"] * 0.035})
 			continue
 		if not hits.has(target["id"]):
 			hits[target["id"]] = []
@@ -1007,6 +1069,10 @@ func _hurt(amount: float, from: Vector2, hazard := false) -> void:
 	if dodging() and not hazard:
 		events.append({"type": "dodged", "from": from})
 		return
+	if not companion.is_empty() and call_cooldown <= 0.0 and field_skill(companion.type) == "Guard":
+		_start_skill("Guard")
+	if active_skill == "Guard":
+		amount *= 0.4
 	hp -= amount
 	if hazard:
 		_hazard_tick -= amount
@@ -1091,6 +1157,8 @@ func _update_enemies(dt: float) -> void:
 				elif dist <= reach + 0.25 and level.line_of_sight(e["pos"], pos):
 					_hurt(e["damage"], e["pos"])
 				else:
+					if e["kind"] == "skitter":
+						e["flank"] = -float(e["flank"])
 					events.append({"type": "whiff", "id": e["id"]})
 			continue
 		var sees := level.line_of_sight(at, pos)
@@ -1102,7 +1170,7 @@ func _update_enemies(dt: float) -> void:
 				continue
 		elif dist <= reach and sees:
 			if e["cooldown"] <= 0.0:
-				e["windup"] = float(cfg.get("windup", 0.3))
+				e["windup"] = e["strike_delay"]
 				events.append({"type": "windup", "id": e["id"], "kind": e["kind"]})
 			continue
 		var enemy_radius: float = e["radius"]
@@ -1185,6 +1253,9 @@ func _update_enemies(dt: float) -> void:
 		var speed: float = e["speed"]
 		if e["rush_time"] > 0.0:
 			speed *= float(e["rush"]["speed_mult"])
+		elif clear and e["kind"] == "skitter":
+			# A short pounce as the skitter straightens out of its flanking arc.
+			speed *= 1.0 + 0.18 * (1.0 - smoothstep(1.6, 3.6, dist))
 		var next := _slide(at, advance * speed * dt, radius)
 		if next.distance_to(at) < speed * dt * 0.32:
 			next = _slide(at, at.direction_to(goal) * speed * dt, radius)
@@ -1393,6 +1464,8 @@ func send_field_wave(pack: Array, station: Vector2, station_index: int, wave_ind
 	var approach := level.distances(level.cell_at(station))
 	var entry := Vector2.INF
 	var best := -INF
+	var second := Vector2.INF
+	var second_best := -INF
 	var previous := Vector2.from_angle(float(wave_index) * PI)
 	for cell_index in approach.size():
 		var distance := approach[cell_index]
@@ -1401,17 +1474,25 @@ func send_field_wave(pack: Array, station: Vector2, station_index: int, wave_ind
 		var candidate := level.center_of(Vector2i(cell_index % level.size, cell_index / level.size))
 		if candidate.distance_to(pos) < 6.0 or _blocked(candidate, 0.6) or level.line_of_sight(pos, candidate):
 			continue
-		var score := -absf(distance - 5) + previous.dot(station.direction_to(candidate)) * 3.0
+		var bearing := previous.dot(station.direction_to(candidate))
+		var score := -absf(distance - 5) + bearing * 3.0
 		if score > best:
 			best = score
 			entry = candidate
+		# Let the faster flank arrive a little later, without appearing in the player's view.
+		var reverse := -absf(distance - 7) - bearing * 4.0
+		if reverse > second_best:
+			second_best = reverse
+			second = candidate
 	if not entry.is_finite():
 		return 0
-	for kind: String in pack:
+	for i in pack.size():
+		var kind: String = pack[i]
+		var origin := second if i == pack.size() - 1 and i > 0 else entry
 		var offset := Vector2(rng.randf_range(-0.4, 0.4), rng.randf_range(-0.4, 0.4))
-		var at := entry + offset
+		var at := origin + offset
 		if _blocked(at, float(cfg.kinds[kind].radius)) or level.line_of_sight(pos, at):
-			at = entry
+			at = origin
 		var hostile := _spawn(kind, at, true)
 		hostile["field_station"] = station_index
 		if saboteurs:
@@ -1470,25 +1551,87 @@ func _follow(wpos: Vector2, dt: float, offset: float) -> Vector2:
 	return _slide(wpos, step - wpos, 0.25)
 
 
-## Follow one shoulder behind the player. Try the other side beside a wall.
+## The left shoulder keeps the companion opposite the held tool. Narrow passages
+## can borrow the other shoulder or put it back in single file with the rescue.
 func companion_flank() -> Vector2:
 	var ahead := forward()
-	var rear := pos - ahead * 3.0
-	var shoulder := ahead.orthogonal() * 1.9
-	if _clear_path(pos, rear + shoulder, 0.25):
-		return rear + shoulder
-	if _clear_path(pos, rear - shoulder, 0.25):
-		return rear - shoulder
+	var left := ahead.orthogonal()
+	var work := companion_work()
+	if work.is_finite():
+		var beside := work + left * 1.45
+		if (beside - pos).dot(left) > 1.25 and _clear_path(pos, beside, 0.25) and _clear_path(beside, work, 0.1):
+			return beside
+	var lead := 3.35 if call_left > 0.0 else 3.05
+	var front := pos + ahead * lead
+	var spot := front + left * 1.68
+	if _clear_path(pos, spot, 0.25):
+		return spot
+	spot = pos + ahead * 2.55 + left * 1.43
+	if _clear_path(pos, spot, 0.25):
+		return spot
+	spot = front - left * 2.3
+	return spot if _clear_path(pos, spot, 0.25) else Vector2.INF
+
+
+func companion_work() -> Vector2:
+	if fieldwork != null:
+		var op = fieldwork.operation()
+		if op != null and op.companion_repair:
+			return op.at
 	return Vector2.INF
+
+
+static func field_skill(element_class: String) -> String:
+	match element_class:
+		"alkali", "carbon": return "Rush"
+		"alkaline", "transition": return "Guard"
+		"metalloid", "halogen": return "Mend"
+		"noble", "radioactive": return "Stillness"
+	return ""
+
+
+func _start_skill(skill: String) -> void:
+	active_skill = skill
+	call_left = CALL_DURATION
+	call_cooldown = BONDED_COOLDOWN if wild.get("calmed", false) else CALL_COOLDOWN
+	calls_used += 1
+	if skill == "Rush":
+		dash_ready = 0.0
+	events.append({"type":"companion_call", "skill":skill})
+
+
+func _update_call(dt: float, move := Vector2.ZERO) -> void:
+	if companion.is_empty():
+		return
+	call_cooldown = maxf(0.0, call_cooldown - dt)
+	if call_cooldown <= 0.0 and call_left <= 0.0:
+		var skill := field_skill(companion.type)
+		match skill:
+			"Rush":
+				running_time = running_time + dt if move.y > 0.5 and not firing else 0.0
+				if running_time >= 1.25:
+					_start_skill(skill)
+					running_time = 0.0
+			"Mend":
+				if hp <= max_hp - 16.0:
+					_start_skill(skill)
+			"Stillness":
+				for enemy: Dictionary in enemies:
+					if enemy.awake and enemy.pos.distance_squared_to(pos) < 64.0 and level.line_of_sight(pos, enemy.pos):
+						_start_skill(skill)
+						break
+	if active_skill == "Mend":
+		hp = minf(max_hp, hp + 4.0 * minf(dt, call_left))
+	call_left = maxf(0.0, call_left - dt)
+	if call_left <= 0.0:
+		active_skill = ""
 
 
 func _update_companion(dt: float) -> void:
 	if companion.is_empty() or state != "playing":
 		return
 	var flank := companion_flank()
-	var offset := companion_at - pos
-	var in_front := offset.dot(forward()) > 0.0 and absf(offset.dot(forward().orthogonal())) < 1.6
-	if not in_front and flank.is_finite() and _clear_path(companion_at, flank, 0.25):
+	if flank.is_finite() and _clear_path(companion_at, flank, 0.25):
 		var step := companion_at.move_toward(flank, float(cfg["player"]["speed"]) * 1.35 * dt)
 		companion_at = _slide(companion_at, step - companion_at, 0.25)
 	else:
@@ -1518,7 +1661,7 @@ func _update_companion(dt: float) -> void:
 	var impact := level.on_floor(companion_target, hit_height(target) * 0.5)
 	var shielded := _damage(target, 6.0, false)
 	var downed: bool = target["hp"] <= 0
-	events.append({"type":"companion_shot", "from":muzzle, "to":impact, "kind":target["kind"],
+	events.append({"type":"companion_shot", "id":target["id"], "from":muzzle, "to":impact, "kind":target["kind"],
 		"shielded":shielded, "downed":downed})
 	if downed:
 		_kill(target, true)
@@ -1556,20 +1699,17 @@ func _update_wild(dt: float) -> void:
 	if not wild["seen"] and d < float(cfg["sight"]) and level.line_of_sight(pos, wpos) and forward().dot((wpos - pos).normalized()) > 0.5:
 		wild["seen"] = true
 		events.append({"type": "wild_seen"})
-	if d <= float(_disc("calm_radius", 2.2)):
-		if not wild["ambushed"]:
-			# The commotion draws a pack out of the dark beyond the creature.
+	if d <= float(_disc("calm_radius", 2.2)) and level.line_of_sight(pos, wpos):
+		# The colony already has a finite set of defenders around the trapped caller.
+		if not wild["ambushed"] and level.mission_layout != "listening_yard":
 			wild["ambushed"] = true
-			var away := (wpos - pos).normalized() if d > 0.01 else Vector2.RIGHT
-			var at := wpos + away * 2.0
-			if not level.is_open(level.cell_at(at)):
-				at = wpos
-			for kind in _disc("ambush_pack", []):
-				_spawn(String(kind), at + Vector2(rng.randf_range(-0.6, 0.6), rng.randf_range(-0.6, 0.6)), true)
-			events.append({"type": "ambush"})
-		wild["calm"] = float(wild["calm"]) + dt
+			if send_field_wave(_disc("ambush_pack", []), wpos, -1, 0) > 0:
+				events.append({"type": "ambush"})
+		wild["calm"] = float(wild["calm"]) + dt * (2.0 if not companion.is_empty() else 1.0)
 		if float(wild["calm"]) >= float(_disc("calm_seconds", 3.0)):
 			wild["calmed"] = true
+			call_cooldown = call_left
+			wild["seen"] = true
 			events.append({"type": "calmed", "model": wild["model"]})
 	else:
 		wild["calm"] = maxf(0.0, float(wild["calm"]) - dt * 0.5)
@@ -1623,7 +1763,7 @@ func _update_survivor(dt: float) -> void:
 		Rescue.TRANSMIT:
 			radio_contested = _hostiles_at(radio_at)
 			if not radio_contested and pos.distance_to(radio_at) <= float(cfg["rescue"]["cover_radius"]):
-				radio_progress += dt
+				radio_progress += dt * (1.5 if not companion.is_empty() else 1.0)
 				if radio_progress >= float(cfg["rescue"]["transmit_seconds"]):
 					rescue = Rescue.EVACUATE
 					events.append({"type": "radio_sent"})
@@ -1718,5 +1858,5 @@ func result() -> Dictionary:
 	var kept := cells if state == "extracted" else floori(cells * float(cfg["death_keep"]))
 	var found := String(wild["model"]) if not wild.is_empty() and wild["calmed"] and state == "extracted" else ""
 	var home := state == "extracted" and rescue == Rescue.EVACUATE and surveyor_at.distance_to(exit_pos()) <= float(cfg["extraction"]["hold_radius"]) + 1.5
-	return {"field_mission": mission_id if state == "extracted" and not mission.is_empty() and mission_ready() else "", "state": state, "cells": cells, "kept": kept, "kills": kills, "time": time, "creature": found, "survivor": home,
+	return {"partner_id": int(companion.get("id", -1)), "field_mission": mission_id if state == "extracted" and not mission.is_empty() and mission_ready() else "", "state": state, "cells": cells, "kept": kept, "kills": kills, "time": time, "creature": found, "survivor": home,
 		"wild": String(wild.get("model", "")), "sighted": bool(wild.get("seen", false)), "calmed": bool(wild.get("calmed", false))}

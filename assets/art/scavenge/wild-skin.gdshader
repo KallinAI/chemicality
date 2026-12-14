@@ -20,7 +20,11 @@ void vertex() {
 void fragment() {
 	// A bonded animal crossing the view dissolves before it clips the lens.
 	if (companion) {
-		float coverage = smoothstep(1.65, 2.8, length(VERTEX));
+		float coverage = smoothstep(equipped_partner ? 1.12 : 1.65, equipped_partner ? 1.75 : 2.8, length(VERTEX));
+		if (equipped_partner) {
+			vec2 center = (SCREEN_UV - vec2(0.5)) * VIEWPORT_SIZE / VIEWPORT_SIZE.y;
+			coverage *= smoothstep(0.095, 0.235, length(center));
+		}
 		float threshold = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
 		if (coverage <= threshold) { discard; }
 	}

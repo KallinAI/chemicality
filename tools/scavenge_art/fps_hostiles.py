@@ -23,6 +23,14 @@ ROCK = "555e58"
 SHALE = "72796d"
 CHALK = "8e9382"
 MICA = "b7b8a6"
+# Pigment follows the layers through the limbs as well as the carapace.
+STRATA = {
+    "crawler": ("172b30", "235255", "468881", "88b8a3", "d4ead1"),
+    "skitter": ("331e29", "723435", "b6472b", "e8a852", "fff1c4"),
+    "brute": ("2a1e27", "5b3030", "974634", "dda567", "ffe1ad"),
+    "titan": ("151928", "292844", "504767", "968497", "d0c5dc"),
+}
+VEINS = {"crawler": "ff9c38", "skitter": "ffdc67", "brute": "ff6336", "titan": "68eff0"}
 
 
 def add(a, b):
@@ -67,6 +75,7 @@ def load_glb(path):
 class Organism:
     def __init__(self, kind):
         self.kind = kind
+        self.palette = dict(zip((DARK, ROCK, SHALE, CHALK, MICA), STRATA[kind]))
         version = 2 if kind == "crawler" else 3
         self.original, self.source_buffer = load_glb(ART / f"{kind}-v{version}.glb")
         self.joints = self.original["skins"][0]["joints"]
@@ -87,7 +96,7 @@ class Organism:
             points = list(reversed(points))
             normal = mul(normal, -1)
         normals = [norm(lerp(normal, norm(sub(p, center)), softness)) if center is not None else normal for p in points]
-        pigment = mul(linear(color), self.rng.uniform(.92, 1.04))
+        pigment = mul(linear(self.palette.get(color, color)), self.rng.uniform(.92, 1.04))
         self.parts[self.mesh, material].append((points, normals, (*pigment, exposure), self.bones[self.bone]))
 
     def stone(self, center, half, color=ROCK, material=BASALT, axis=(0, 1, 0), lean=.0, sides=11, layers=6, cleft=.0):
@@ -143,7 +152,7 @@ class Organism:
     def seam(self, points, width=.006):
         previous = self.mesh
         self.mesh = 1
-        self.fiber(points, width, "c1ad83", SEAM, 5)
+        self.fiber(points, width, "ffecd1", SEAM, 5)
         self.mesh = previous
 
     def lamina(self, center, half, color=SHALE, tilt=(0,1,0), layers=3):
@@ -195,15 +204,17 @@ class Organism:
                "skins":copy.deepcopy(self.original["skins"]),"meshes":[],"materials":[],"bufferViews":[],"accessors":[]}
         binary = bytearray()
 
-        def accessor(rows,component,kind,bounds=False):
+        def accessor(rows,component,kind,bounds=False,normalized=False):
             while len(binary)%4: binary.append(0)
             count = len(rows)
             flat = [v for row in rows for v in row] if kind != "SCALAR" else rows
-            packed = struct.pack("<"+str(len(flat))+{5126:"f",5123:"H",5125:"I"}[component],*flat)
+            packed = struct.pack("<"+str(len(flat))+{5126:"f",5123:"H",5121:"B"}[component],*flat)
             view = len(doc["bufferViews"])
             doc["bufferViews"].append({"buffer":0,"byteOffset":len(binary),"byteLength":len(packed)})
             binary.extend(packed)
             a = {"bufferView":view,"componentType":component,"count":count,"type":kind}
+            if normalized:
+                a["normalized"] = True
             if bounds:
                 a["min"] = list(map(min,zip(*rows)))
                 a["max"] = list(map(max,zip(*rows)))
@@ -215,8 +226,8 @@ class Organism:
             material = {"name": name, "pbrMetallicRoughness": {
                 "baseColorFactor": [1, 1, 1, 1], "metallicFactor": 0, "roughnessFactor": rough}}
             if "seam" in name:
-                material["emissiveFactor"] = list(linear("a68a61"))
-                material["pbrMetallicRoughness"]["baseColorFactor"] = [*linear("9c927a"), 1]
+                material["emissiveFactor"] = list(linear(VEINS[self.kind]))
+                material["pbrMetallicRoughness"]["baseColorFactor"] = [*linear(VEINS[self.kind]), 1]
             doc["materials"].append(material)
         mesh_count = 3 if self.kind == "brute" else 2
         statistics=[]
@@ -228,14 +239,15 @@ class Organism:
                 for points,face_normals,color,bone in faces:
                     start=len(positions)
                     for p,normal in zip(points,face_normals):
-                        positions.append(p); normals.append(normal); colors.append(color)
-                        joints.append((bone,0,0,0)); weights.append((1,0,0,0))
+                        positions.append(p); normals.append(normal)
+                        colors.append(tuple(round(min(v, 1) * 65535) for v in color))
+                        joints.append((bone,0,0,0)); weights.append((255,0,0,0))
                     for i in range(1,len(points)-1): indices.extend((start,start+i,start+i+1))
-                attributes={"POSITION":accessor(positions,5126,"VEC3",True),"NORMAL":accessor(normals,5126,"VEC3"),"COLOR_0":accessor(colors,5126,"VEC4")}
+                attributes={"POSITION":accessor(positions,5126,"VEC3",True),"NORMAL":accessor(normals,5126,"VEC3"),"COLOR_0":accessor(colors,5123,"VEC4",normalized=True)}
                 if mesh < 2:
-                    attributes["JOINTS_0"]=accessor(joints,5123,"VEC4")
-                    attributes["WEIGHTS_0"]=accessor(weights,5126,"VEC4")
-                primitives.append({"attributes":attributes,"indices":accessor(indices,5125,"SCALAR"),"material":material})
+                    attributes["JOINTS_0"]=accessor(joints,5121,"VEC4")
+                    attributes["WEIGHTS_0"]=accessor(weights,5121,"VEC4",normalized=True)
+                primitives.append({"attributes":attributes,"indices":accessor(indices,5123,"SCALAR"),"material":material})
                 statistics.append({"mesh":mesh,"material":material,"triangles":len(indices)//3,"vertices":len(positions)})
             doc["meshes"].append({"name":["Lithic organism", "Living stress seams", "Locomotor lobe"][mesh_index],"primitives":primitives})
         original_accessor=self.original["accessors"][self.original["skins"][0]["inverseBindMatrices"]]
@@ -258,12 +270,21 @@ def crawler():
     m.stone((0,.46,.03),(.29,.11,.40),DARK,sides=13)
     # Offset shale scales overlap tailward; the split prow opens around the spit aperture.
     for i,(z,w,y) in enumerate([(.28,.24,.53),(.12,.29,.60),(-.05,.28,.63),(-.22,.23,.61)]):
-        m.lamina(((-1)**i*.025,y,z),(w,.072,.19),[ROCK,SHALE,"898c80",SHALE][i],(.10,1,.18),3)
+        m.lamina(((-1)**i*.025,y,z),(w,.072,.19),[ROCK,SHALE,CHALK,SHALE][i],(.10,1,.18),3)
     m.lamina((-.087,.565,-.38),(.145,.064,.20),SHALE,(-.25,1,-.25),3)
     m.lamina((.11,.548,-.40),(.12,.056,.18),ROCK,(.35,1,-.16),2)
     m.stone((-.015,.50,-.43),(.089,.047,.105),DARK,sides=9,layers=4)
-    m.seam([(-.074,.533,-.513),(-.031,.544,-.534),(.002,.527,-.544),(.038,.536,-.524)],.005)
-    m.seam([(-.15,.626,-.29),(-.12,.642,-.26),(-.105,.645,-.23)],.003)
+    # Branching amber pores trace the split where the spitting sac opens.
+    for s in [-1,1]:
+        m.stone((s*.095,.535,-.54),(.09,.066,.059),DARK,axis=(s*.24,1,.12),sides=8,layers=4)
+        m.seam([(s*.024,.523,-.58),(s*.078,.554,-.598),(s*.138,.558,-.581)],.026)
+        m.seam([(s*.052,.53,-.58),(s*.058,.499,-.587),(s*.085,.485,-.572)],.012)
+        for i in range(3):
+            z = -.25 + i*.165
+            m.stone((s*(.19+i*.03),.59,z),(.058,.135,.069),CHALK if i==0 else SHALE,SLATE,
+                    (s*.6,1,1.3),sides=7,layers=4,cleft=.09)
+            m.seam([(s*.08,.66,z-.055),(s*.175,.659,z),(s*.23,.606,z+.03)],.010)
+    m.seam([(-.04,.64,-.42),(-.012,.69,-.28),(.03,.712,-.09),(.002,.68,.105)],.012)
     m.inclusions((.02,.671,-.03),7,(.17,.012,.10),.014)
     for s in [-1,1]:
         for i in range(4):
@@ -276,10 +297,14 @@ def crawler():
 def skitter():
     m = Organism("skitter")
     m.stone((.015,.345,.01),(.14,.085,.30),DARK,sides=11)
-    m.lamina((-.05,.425,-.095),(.115,.084,.29),"939585",(-.36,1,-.12),3)
+    m.lamina((-.05,.425,-.095),(.115,.084,.29),CHALK,(-.36,1,-.12),3)
     m.lamina((.073,.386,.035),(.082,.056,.23),ROCK,(.45,1,.20),2)
     m.stone((-.022,.423,-.30),(.076,.071,.103),SHALE,SLATE,(-.35,1,-.3),.34,sides=9,layers=5)
-    m.seam([(-.062,.428,-.373),(-.038,.437,-.393),(-.012,.423,-.391),(.016,.416,-.375)],.004)
+    for s in [-1,1]:
+        # Forked sensory whiskers cup the ground on each stride.
+        m.fiber([(s*.045,.45,-.325),(s*.15,.51,-.34),(s*.235,.58,-.24)],.022,DARK)
+        m.seam([(s*.108,.5,-.35),(s*.161,.535,-.332),(s*.24,.59,-.233)],.014)
+        m.seam([(s*.012,.451,-.402),(s*.065,.446,-.386),(s*.085,.414,-.351)],.019)
     for i in range(3):
         m.leg(i,.84 if i==2 else 1.02)
     m.bone = "Dorsal"
@@ -287,6 +312,10 @@ def skitter():
     m.lamina((-.058,.52,.14),(.066,.055,.245),SHALE,(-.68,1,.50),3)
     m.lamina((-.104,.583,.22),(.047,.032,.145),CHALK,(-.78,1,.63),2)
     m.fiber([(.02,.425,.15),(-.05,.49,.24),(-.10,.59,.31)],.018,ROCK)
+    for s in [-1,1]:
+        m.stone((s*.106,.531,.074),(.049,.242,.078),SHALE,SLATE,(s*.43,.78,1),sides=8,layers=5)
+        m.stone((s*.154,.602,.177),(.041,.124,.06),"ffdc99",QUARTZ,(s*.44,.8,1),sides=7,layers=4)
+        m.seam([(s*.126,.54,.01),(s*.16,.612,.095),(s*.19,.664,.188)],.011)
     m.inclusions((-.08,.59,.17),4,(.027,.012,.07),.011)
     return m
 
@@ -298,18 +327,23 @@ def brute():
         m.stone((s*.32,.50,.05),(.25,.27,.50),ROCK,lean=s*.15,sides=13,layers=7,cleft=.07)
         for i in range(4):
             m.lamina((s*(.27+.025*math.sin(i)),.65+.03*math.sin(i),.37-i*.24),(.25,.09,.23),SHALE if i%2 else ROCK,(s*.32,1,.1),2)
-    m.lamina((-.025,.79,.16),(.32,.10,.37),"8b8a7c",(.14,1,.18),3)
+    m.lamina((-.025,.79,.16),(.32,.10,.37),CHALK,(.14,1,.18),3)
     m.lamina((.055,.84,-.12),(.24,.075,.25),SHALE,(-.17,1,-.2),2)
     # Feeding lobes are low cleaved roots; their pivots preserve the existing charge brace.
     for s in [-1,1]:
         m.bone = "PlowL" if s<0 else "PlowR"
         m.stone((s*.28,.39,-.54),(.23,.21,.25),ROCK,axis=(s*.35,1,.35),sides=12,layers=6,cleft=.09)
+        m.stone((s*.318,.49,-.70),(.172,.112,.154),SHALE,SLATE,(s*.68,1,-.28),sides=11,layers=5)
+        m.stone((s*.42,.426,-.74),(.081,.222,.085),MICA,QUARTZ,(s*.62,1,.1),sides=8,layers=5,cleft=.13)
+        m.seam([(s*.105,.49,-.67),(s*.21,.52,-.827),(s*.314,.50,-.863),(s*.40,.451,-.81)],.022)
         m.lamina((s*.30,.265,-.66),(.23,.092,.20),CHALK,(s*.2,1,-.55),3)
         for j in range(3):
             m.stone((s*(.18+j*.095),.15,-.68-j*.02),(.065,.073,.12),SHALE,SLATE,axis=(s*.25,1,-.3),sides=8,layers=4)
     m.bone = m.body
-    m.seam([(-.17,.64,-.506),(-.103,.675,-.535),(-.035,.65,-.551),(.023,.672,-.543)],.006)
-    m.seam([(.052,.675,-.528),(.10,.659,-.539),(.145,.679,-.514)],.004)
+    for s in [-1,1]:
+        m.stone((s*.188,.65,-.466),(.202,.135,.16),CHALK,SLATE,(s*.41,1,-.22),sides=11,layers=5)
+        m.seam([(s*.015,.567,-.597),(s*.108,.60,-.626),(s*.188,.596,-.629),(s*.33,.656,-.58)],.027)
+        m.seam([(s*.22,.72,-.471),(s*.295,.782,-.31),(s*.373,.75,-.21)],.016)
     m.inclusions((-.025,.861,.05),8,(.22,.02,.23),.022)
     m.mesh = 2
     m.stone((0,.035,0),(.158,.079,.122),ROCK,sides=10,layers=5,cleft=.10)
@@ -326,7 +360,7 @@ def titan():
             z = -.14+j*.29
             m.lamina((side*(.28+.05*math.sin(j)),1.73+.08*math.sin(j),z),(.29,.16,.34),
                      ROCK if j%2 else SHALE,(side*.64,1,.28),3)
-    m.lamina((-.12,1.98,.12),(.42,.16,.51),"777d6e",(-.25,1,.25),3)
+    m.lamina((-.12,1.98,.12),(.42,.16,.51),CHALK,(-.25,1,.25),3)
     m.lamina((.16,1.91,.40),(.30,.12,.39),ROCK,(.45,1,.45),2)
     # Cleavage crosses the front diagonally; there is no symmetric brow, mouth, or jaw.
     m.lamina((-.19,1.67,-.31),(.33,.25,.24),SHALE,(-.65,1,-.2),3)
@@ -335,8 +369,17 @@ def titan():
     m.stone((.045,1.56,.12),(.20,.30,.15),DARK,sides=12,layers=7,cleft=.12)
     m.fiber([(-.12,1.23,-.10),(-.09,1.43,-.08),(.08,1.64,-.06),(.12,1.76,.02)],.019,ROCK)
     m.fiber([(.25,1.24,-.03),(.18,1.41,-.09),(.08,1.50,-.04)],.017,ROCK)
-    m.seam([(.07,1.45,-.048),(.115,1.52,-.07),(.086,1.58,-.077),(.14,1.64,-.06)],.008)
-    m.seam([(-.31,1.75,-.405),(-.26,1.79,-.427),(-.23,1.82,-.41)],.004)
+    # The fault carries light diagonally up through the overhanging plates.
+    m.seam([(-.17,1.258,-.34),(-.034,1.414,-.502),(.103,1.542,-.523),
+            (.145,1.705,-.521),(.251,1.843,-.356),(.324,1.93,-.208)],.043)
+    m.seam([(.104,1.54,-.535),(.201,1.601,-.499),(.334,1.612,-.496),(.443,1.71,-.405)],.022)
+    m.seam([(-.042,1.418,-.518),(-.203,1.527,-.539),(-.31,1.561,-.56),(-.42,1.686,-.481)],.023)
+    for s in [-1,1]:
+        for i in range(3):
+            x, y, z = s*(.405+.029*i), 1.69+.062*i, -.085+.279*i
+            m.stone((x,y,z),(.112,.307,.161),SHALE if i!=1 else CHALK,SLATE,
+                    (s*.58,1,.42),sides=8,layers=5,cleft=.13)
+            m.seam([(x+s*.09,y,z-.104),(x+s*.14,y+.126,z-.052),(x+s*.135,y+.205,z+.021)],.017)
     m.inclusions((-.12,2.09,.04),8,(.23,.015,.27),.021)
     for i in range(4):
         m.leg(i,2.25 if i<2 else 1.9,True)

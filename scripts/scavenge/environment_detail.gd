@@ -65,10 +65,6 @@ static func populate(scene: Node3D, level: Level, seed_value: int, rock: Materia
 		if not await prep.checkpoint():
 			return
 		_commit(scene, st, rock, prep, "TalusAndGravel")
-	var metal := ShaderMaterial.new()
-	metal.shader = ALLOY
-	metal.set_shader_parameter("wear", WEAR)
-	metal.set_shader_parameter("plates", PLATING)
 	var wreck := _surface()
 	_wreck(wreck, level)
 	var lander := Node3D.new()
@@ -78,8 +74,17 @@ static func populate(scene: Node3D, level: Level, seed_value: int, rock: Materia
 	scene.add_child(lander)
 	# RidgeView attaches the home relay in the lander's original local frame.
 	# Screen preparation traces these children once after that attachment.
-	var hull := _commit(lander, wreck, metal, prep, "KestrelDescentWreck", false)
+	var hull := _commit(lander, wreck, alloy(), prep, "KestrelDescentWreck", false)
 	hull.transform = lander.transform.affine_inverse()
+
+
+static func alloy(portable := false) -> ShaderMaterial:
+	var metal := ShaderMaterial.new()
+	metal.shader = ALLOY
+	metal.set_shader_parameter("wear", WEAR)
+	metal.set_shader_parameter("plates", PLATING)
+	metal.set_shader_parameter("portable", portable)
+	return metal
 
 
 static func _surface() -> SurfaceTool:
@@ -189,15 +194,50 @@ static func _stone(st: SurfaceTool, frame: Transform3D, size: Vector3, rng: Rand
 		_tri(st, frame, top[0], top[i], top[i+1], color)
 
 
+static func _exhaust(st: SurfaceTool, frame: Transform3D) -> void:
+	# The survey ship's single flared exhaust was driven back into the shell.
+	# Its outer rim must remain inside the grounded stern (z = -1.37).
+	var soot := Color("#110e14")
+	var graphite := Color("#303234")
+	var steel := Color("#73746a")
+	var copper := Color("#d56029")
+	var collar := frame.translated_local(Vector3(0.0, 0.758, 0.0))
+	var profile := [Vector2(0.51,-1.135), Vector2(0.505,-1.271), Vector2(0.472,-1.326),
+		Vector2(0.394,-1.339), Vector2(0.373,-1.316), Vector2(0.289,-1.272), Vector2(0.269,-1.289), Vector2(0.115,-1.274)]
+	var finishes := [graphite, steel, graphite, steel, soot, Color("#ad542c", 0.73), soot]
+	for j in 16:
+		var angle := j * TAU / 16.0
+		var a := Vector3(cos(angle), sin(angle), 0)
+		var b := Vector3(cos(angle + TAU / 16.0), sin(angle + TAU / 16.0), 0)
+		for i in range(profile.size() - 1):
+			var p: Vector2 = profile[i]
+			var q: Vector2 = profile[i+1]
+			var color: Color = finishes[i]
+			if i == 1 and j % 4 == 1:
+				color = copper
+			var v := Vector3.BACK * p.y
+			var w := Vector3.BACK * q.y
+			_quad(st, collar, v + a * p.x, v + b * p.x, w + b * q.x, w + a * q.x, color)
+		var hub := Vector3.FORWARD * 1.274
+		_tri(st, collar, hub, hub + b * 0.115, hub + a * 0.115, graphite)
+		_tri(st, collar, hub + a * 0.12, hub + b * 0.125, Vector3.FORWARD * 1.295 + b * 0.254, steel.darkened(0.34))
+		_beam(st, collar, a * 0.391 + Vector3.FORWARD * 1.34, a * 0.47 + Vector3.FORWARD * 1.33, 0.018, soot)
+		_beam(st, collar, a * 0.286 + Vector3.FORWARD * 1.28, a * 0.355 + Vector3.FORWARD * 1.319, 0.017, graphite)
+		if j % 2 == 0:
+			_beam(st, collar, a * 0.506 + Vector3.FORWARD * 1.16, a * 0.489 + Vector3.FORWARD * 1.29, 0.06, steel)
+			var rivet := a * 0.437
+			_tube(st, collar, rivet + Vector3.FORWARD * 1.33, rivet + Vector3.FORWARD * 1.356, 0.016, steel)
+
+
 static func _wreck(st: SurfaceTool, level: Level) -> void:
 	var bow := level.lander_bow
 	var side := Vector2(bow.y,-bow.x)
 	var basis := Basis(Vector3(side.x,0,side.y),Vector3.UP,Vector3(bow.x,0,bow.y))
 	var frame := Transform3D(level.floor_basis(level.lander_at)*basis, level.on_floor(level.lander_at))
-	var skin := Color("#707269")
+	var skin := Color("#c5b69d")
 	var edge := Color("#4a5351")
 	var burnt := Color("#303a3b")
-	var ceramic := Color("#9a9686")
+	var ceramic := Color("#efddc2")
 	# The crushed cabin follows the same narrowing footprint as lander_blocks.
 	var stations := [Vector3(-1.25,1.12,1.15),Vector3(-0.70,1.10,1.52),Vector3(0.42,0.69,1.25),Vector3(1.43,0.24,0.57)]
 	for j in range(stations.size()-1):
@@ -212,7 +252,12 @@ static func _wreck(st: SurfaceTool, level: Level) -> void:
 			var q := Vector3(cos(theta_next)*a.y,0.28+sin(theta_next)*a.z,a.x)
 			var r := Vector3(cos(theta_next)*b.y,0.28+sin(theta_next)*b.z,b.x)
 			var s := Vector3(cos(theta)*b.y,0.28+sin(theta)*b.z,b.x)
-			_quad(st,frame,p,s,r,q,ceramic if i > 8 else skin)
+			var panel := ceramic if i > 8 else skin
+			if j == 0 and i in [1, 2, 8, 9, 10]:
+				panel = Color("#ec621f")
+			elif j == 2 and i in [3, 4, 5, 6, 7, 8]:
+				panel = Color("#173748")
+			_quad(st,frame,p,s,r,q,panel)
 			if i % 2 == 0:
 				_beam(st,frame,p,s,0.025,edge)
 		for i in 16:
@@ -230,7 +275,6 @@ static func _wreck(st: SurfaceTool, level: Level) -> void:
 		_beam(st,frame,Vector3(x,0.36,-1.05),Vector3(x,1.3,-1.05),0.04,ceramic)
 	var bulkhead := frame * Transform3D(Basis.IDENTITY,Vector3(0,0.86,-1.23))
 	_plate(st,bulkhead,Vector2(0.82,1.12),skin.darkened(0.17))
-	_box(st,frame,Vector3(0.12,0.86,-1.26),Vector3(0.055,0.30,0.065),edge)
 	_box(st,frame,Vector3(0,0.68,1.43),Vector3(0.38,0.40,0.045),burnt)
 	for x in [-0.20,0.20]:
 		_beam(st,frame,Vector3(x,0.49,1.45),Vector3(x*0.7,0.86,1.45),0.025,ceramic)
@@ -250,13 +294,76 @@ static func _wreck(st: SurfaceTool, level: Level) -> void:
 			var z := -1.10+i*0.20
 			var width := lerpf(1.09,0.83,float(i)/6)
 			_tube(st,frame,Vector3(sign_value*(width-0.025),0.49,z),Vector3(sign_value*(width+0.005),0.49,z),0.018,ceramic)
-	# Low torn skin and two skid furrows explain how the wreck arrived here.
-	for i in 9:
-		var z := -1.5 - i*0.39
-		var at := level.lander_at + bow*z
-		if not level.is_open(level.cell_at(at)):
+	_exhaust(st, frame)
+	var canopy := Color("#153646")
+	var copper := Color("#e95c1f")
+	# Crushed glazing and the matching broken wing roots echo the camp ship.
+	for hand: float in [-1.0, 1.0]:
+		var corner := Vector3(hand * 0.59, 0.98, 0.43)
+		var cheek := Vector3(hand * 0.21, 0.66, 1.48)
+		var crest := Vector3(0, 1.56, 0.42)
+		var ridge := Vector3(0, 0.89, 1.48)
+		var split := corner.lerp(cheek, 0.45)
+		var header := crest.lerp(ridge, 0.45)
+		_quad(st, frame, split, cheek, ridge, header, canopy)
+		if hand > 0:
+			_quad(st, frame, corner, split, header, crest, canopy.lightened(0.063))
+		else:
+			_tri(st, frame, corner, split, split.lerp(header, 0.43), canopy)
+		_beam(st, frame, corner, cheek, 0.041, ceramic)
+		_beam(st, frame, split, header, 0.031, edge)
+		_beam(st, frame, cheek, ridge, 0.034, ceramic)
+		var tip := Vector3(hand * 0.143, 0.47, 1.84)
+		var keel := Vector3(0, 0.58, 1.84)
+		_quad(st, frame, cheek, tip, keel, ridge, copper)
+		_quad(st, frame, cheek, tip, tip - Vector3.UP * 0.24, Vector3(hand * 0.215, 0.23, 1.44), skin)
+		_tri(st, frame, tip, tip - Vector3.UP * 0.24, keel, burnt)
+		var wing := frame * Transform3D(Basis.from_euler(Vector3(-0.24, 0.0, hand * 0.47)), Vector3(hand * 0.793, 0.71, -1.225))
+		_plate(st, wing, Vector2(0.40, 0.58), ceramic)
+		_box(st, wing, Vector3(0, 0.092, -0.021), Vector3(0.39, 0.123, 0.023), copper)
+		for j in 3:
+			_box(st, wing, Vector3(0, -0.067 - j * 0.064, -0.028), Vector3(0.27, 0.038, 0.041), burnt)
+	_beam(st, frame, Vector3(0, 1.56, 0.42), Vector3(0, 0.89, 1.48), 0.046, ceramic)
+	_box(st, frame, Vector3(0, 0.39, 1.817), Vector3(0.25, 0.258, 0.055), burnt)
+	_box(st, frame, Vector3(0, 0.407, 1.848), Vector3(0.15, 0.111, 0.014), edge)
+	var hot := Color("#ff9b3a", 0.08)
+	# The interrupted rescue stripe continues onto the pieces sheared off on impact.
+	for hand: float in [-1.0, 1.0]:
+		for j in range(stations.size() - 1):
+			var a: Vector3 = stations[j]
+			var b: Vector3 = stations[j+1]
+			var low := Vector3(hand * a.y, 0.34, a.x)
+			var high := Vector3(hand * b.y, 0.34, b.x)
+			var left := Vector3(hand * (a.y - 0.023), 0.56, a.x)
+			var right := Vector3(hand * (b.y - 0.023), 0.56, b.x)
+			_quad(st, frame, low, high, right, left, copper)
+			_beam(st, frame, left, right, 0.018, ceramic)
+		for j in 3:
+			var p := Vector3(hand * 1.118, 0.63 + 0.088 * j, -1.01)
+			_beam(st, frame, p, p + Vector3(0.0, 0.0, 0.23), 0.054, burnt)
+			_beam(st, frame, p + Vector3.RIGHT * hand * 0.027, p + Vector3(hand * 0.027, 0, 0.19), 0.022, hot)
+		# Bent conduit drops under the torn lip. Both bends stay within the wreck footprint.
+		var cable := Vector3(hand * 0.83, 1.12, -0.56)
+		for j in range(1, 8):
+			var t := j / 7.0
+			var next := Vector3(hand * (0.83 - 0.21*t), 1.12 - 0.43*t - 0.37*sin(PI*t), -0.56 + 0.87*t)
+			_tube(st, frame, cable, next, 0.025, copper if hand < 0.0 else burnt)
+			cable = next
+	# Flat fragments have the same curvature as the tracks in the ground shader.
+	for i in 14:
+		var d := 1.65 + i * 0.54
+		var s := -1.0 if i % 2 else 1.0
+		var bend := (d - 1.0) * (d - 1.0) * 0.019
+		var p := level.lander_at - bow * d + side * (bend + s * (1.05 + 0.48 * sin(i * 4.1)))
+		if not level.is_open(level.cell_at(p)):
 			continue
-		for x in [-0.77,0.77]:
-			var p: Vector2 = at + side*x
-			var strip := Transform3D(level.floor_basis(p)*basis,level.on_floor(p,0.006))
-			_box(st,strip,Vector3.ZERO,Vector3(0.10,0.008,0.36),Color("#39352e"))
+		var pose := Transform3D(level.floor_basis(p) * basis * Basis(Vector3.UP, i * 1.76), level.on_floor(p, 0.011))
+		var w := 0.43 if i in [1, 4] else 0.09 + 0.035 * (i % 5)
+		var a := Vector3(-w, 0.0, -w * 0.7)
+		var b := Vector3(w, 0.0, -w * 0.54)
+		var c := Vector3(w * 0.4, 0.013, w * 1.26)
+		var torn := Vector3(-w * 0.64, 0.022, w * 0.42)
+		_quad(st, pose, a, b, c, torn, ceramic if i % 3 else burnt)
+		var stripe := pose.translated_local(Vector3.UP * 0.004)
+		_quad(st, stripe, a.lerp(torn, 0.18), b.lerp(c, 0.18), b.lerp(c, 0.44), a.lerp(torn, 0.44), copper)
+		_beam(st, pose, a, torn, 0.016, edge)

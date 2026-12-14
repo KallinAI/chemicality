@@ -11,6 +11,12 @@ var cliff_phase := 0.0
 var grade_axis := Vector2.RIGHT
 var grade_offset := 0
 const LANDER_BOUND := 2.4
+const STERN := -1.37
+const BOW := 1.95
+const TAPER_START := -0.65
+const TAPER_LENGTH := 2.5
+const BEAM_HALF := 1.30
+const NOSE_HALF := 0.18
 var lander_at := Vector2.INF
 var lander_bow := Vector2.RIGHT
 var lander_cells := {}
@@ -88,6 +94,8 @@ func _build(cfg: Dictionary, seed_value: int) -> void:
 	start = _center(rooms[order[0]])
 	# The way out is the room farthest from the crash site on foot.
 	var dist := distances(start)
+	if cfg.get("mission_layout") == "" and _shorten_detour(dist, seed_value):
+		dist = distances(start)
 	var far := 0
 	for i in rooms.size():
 		if dist[_index(_center(rooms[i]))] > dist[_index(_center(rooms[far]))]:
@@ -108,6 +116,58 @@ func _build(cfg: Dictionary, seed_value: int) -> void:
 	_clear_beacon_cell(rooms[far])
 	if cfg.get("mission_layout", "") == "listening_yard":
 		preload("res://scripts/scavenge/listening_yard.gd").build(self)
+	else:
+		_separate_room_packs()
+
+
+## In a long horseshoe two nearby rooms can be a full lap apart. A single
+## sheltered cut lets the player take the short way back after clearing the loop.
+func _shorten_detour(dist: PackedInt32Array, seed_value: int) -> bool:
+	var best := 26.0
+	var entrance := Vector2i.ZERO
+	var mouth := Vector2i.ZERO
+	for room in rooms:
+		var end := room.get_center()
+		var reach := dist[_index(end)] * cell_size
+		if reach < 116.0:
+			continue
+		for other in rooms:
+			var near := other.get_center()
+			var span := (near - end).abs()
+			var shortcut := (span.x + span.y) * cell_size
+			var saving := reach - dist[_index(near)] * cell_size - shortcut
+			if saving > best and shortcut <= 44.0:
+				best = saving
+				entrance = near
+				mouth = end
+	if entrance == mouth:
+		return false
+	var cuts := RandomNumberGenerator.new()
+	cuts.seed = seed_value + 3989
+	_corridor(entrance, mouth, cuts, 1)
+	return true
+
+
+func _separate_room_packs() -> void:
+	# Preserve the original map and loot rolls. Move only conflicting sleepers
+	# to the closest free cell in their own room.
+	var occupied := {exit: true}
+	for pickup: Dictionary in pickups:
+		occupied[pickup.cell] = true
+	for pack: Dictionary in packs:
+		var room: Rect2i = rooms[pack.room]
+		for i in pack.cells.size():
+			var at: Vector2i = pack.cells[i]
+			if occupied.has(at):
+				var best := INF
+				for y in range(room.position.y, room.end.y):
+					for x in range(room.position.x, room.end.x):
+						var cell := Vector2i(x, y)
+						var distance := at.distance_squared_to(cell)
+						if distance < best and not occupied.has(cell):
+							best = distance
+							pack.cells[i] = cell
+			occupied[pack.cells[i]] = true
 
 
 static func _angle(r: Rect2i, mid: Vector2) -> float:
@@ -435,10 +495,22 @@ func lander_blocks(p: Vector2, radius: float) -> bool:
 		return false
 	var fore := delta.dot(lander_bow)
 	var across := absf(delta.cross(lander_bow))
-	if fore < -1.37-radius or fore > 1.95+radius:
+	if fore < STERN - radius or fore > BOW + radius:
 		return false
-	var half_width := lerpf(1.30,0.18,clampf((fore+0.65)/2.5,0.0,1.0))
+	var half_width := lerpf(BEAM_HALF, NOSE_HALF, clampf((fore - TAPER_START) / TAPER_LENGTH, 0.0, 1.0))
 	return across < half_width+radius
+
+
+func hull_tangent(from: Vector2, radius: float) -> Vector2:
+	var offset := from - lander_at
+	var fore := offset.dot(lander_bow)
+	var lateral := lander_bow.orthogonal()
+	if fore < STERN - radius or fore > BOW + radius:
+		return lateral
+	if fore <= TAPER_START or fore >= TAPER_START + TAPER_LENGTH:
+		return lander_bow
+	var slope := (NOSE_HALF - BEAM_HALF) / TAPER_LENGTH
+	return lander_bow + lateral * signf(offset.dot(lateral)) * slope
 
 
 ## Level alluvial shelves linked by two continuous ramps. Breaks land on cell edges.

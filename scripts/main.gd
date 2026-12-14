@@ -187,6 +187,10 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 		var asset := Visuals.ROOT + file
 		if not assets.has(asset):
 			assets.append(asset)
+	if screen == "scavenge":
+		# The field script is large enough to block a frame if compiled synchronously.
+		assets.append(path)
+	var slice_start := Time.get_ticks_usec()
 	for index in assets.size():
 		var asset: String = assets[index]
 		loading_progress.value = float(index) / maxf(1, assets.size()) * 100.0
@@ -204,6 +208,7 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 			resource_requests[asset] = true
 		while ResourceLoader.load_threaded_get_status(asset) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 			await get_tree().process_frame
+			slice_start = Time.get_ticks_usec()
 		if resource_cache.has(asset):
 			if request != navigation_id:
 				return false
@@ -225,9 +230,12 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 			var shader_started := Time.get_ticks_usec()
 			resource_cache[asset].get_shader_uniform_list()
 			Perf.elapsed("navigation.shader_ready", shader_started, {"path": asset, "screen": screen})
-		await get_tree().process_frame
-		if request != navigation_id:
-			return false
+		# Several small resources can finish inside one input frame.
+		if screen != "scavenge" or Time.get_ticks_usec() - slice_start >= 3500:
+			await get_tree().process_frame
+			if request != navigation_id:
+				return false
+			slice_start = Time.get_ticks_usec()
 	Perf.mark("navigation.script", {"screen": screen})
 	var script_start := Time.get_ticks_usec()
 	if not resource_cache.has(path):

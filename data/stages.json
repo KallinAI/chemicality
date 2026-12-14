@@ -691,8 +691,8 @@
       "waves": "finale",
       "hp_mult": 1.8,
       "finale": true,
-      "blurb": "All eight cores are in. The beacon needs time to transmit, and every native on the planet is coming for the crash site.",
-      "log": "The beacon is transmitting. Every native on the planet came for it, and every creature held. Someone is going to hear this.",
+      "blurb": "Hold the Beacon with your companions until Kestrel lands at the wreck.",
+      "log": "I switch off the Beacon so no one else will follow our echo. Three taps on Kestrel’s hull. The same little faces, waiting for me at the top of the ramp. I tap back.",
       "path": [[-1, 1], [22, 1], [22, 5], [1, 5], [1, 9], [22, 9], [22, 13], [1, 13], [1, 15]]
     }
   ]

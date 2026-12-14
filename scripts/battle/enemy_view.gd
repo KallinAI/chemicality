@@ -4,14 +4,15 @@ extends RefCounted
 
 const Icons = preload("res://scripts/icons.gd")
 const ATLAS = preload("res://assets/art/expedition/td-mineral-hostiles-v1.png")
-const CELL := 96.0
-const BODY_PIXELS := 80.0
-const FRAMES := 16
-const ROWS := {"crawler": 0, "skitter": 1, "brute": 2, "titan": 3, "warden": 4, "behemoth": 5, "colossus": 6}
-const STRIDES := {"crawler": 10.0, "skitter": 15.0, "brute": 15.0, "titan": 18.0, "warden": 20.0, "behemoth": 14.0, "colossus": 19.0}
-const BODY_LENGTHS := {"warden": 20.0, "behemoth": 21.0, "colossus": 22.0}
-const ASPECTS := {"crawler": 432.0 / 400.0, "skitter": 291.0 / 360.0, "brute": 274.0 / 360.0,
-	"titan": 1118.0 / 1141.0, "warden": 488.0 / 490.0, "behemoth": 378.0 / 626.0, "colossus": 596.0 / 517.0}
+const CELL := 56.0
+const BODY_PIXELS := 48.0
+const FRAMES := 12
+const DIRECTIONS := 8
+const SPECIES := {"crawler": 0, "skitter": 1, "brute": 2, "titan": 3, "warden": 4, "behemoth": 5, "colossus": 6}
+const STRIDES := {"crawler": 9.0, "skitter": 15.0, "brute": 9.0, "titan": 14.0,
+	"warden": 20.0, "behemoth": 14.0, "colossus": 19.0}
+const BODY_LENGTHS := {"crawler": 29.0, "skitter": 27.0, "brute": 30.0, "titan": 34.0,
+	"warden": 33.0, "behemoth": 34.0, "colossus": 37.0}
 
 
 static func heading(b, e) -> Vector2:
@@ -25,24 +26,29 @@ static func heading(b, e) -> Vector2:
 
 static func draw(c: CanvasItem, b, e, hovered: bool) -> void:
 	var direction := heading(b, e)
-	var turn := direction.angle() - PI / 2.0
 	var p: Vector2 = e.pos
-	var r: float = e.radius
 	var heavy: bool = e.boss or e.elite
-	var length: float = BODY_LENGTHS.get(e.kind, maxf(14.0, r * 2.0))
-	var aspect: float = ASPECTS[e.kind]
-	var footprint := Vector2(minf(1.0, aspect), minf(1.0, 1.0 / aspect)) * length
-	# The atlas already contains each species' proportions; only its transparent gutter expands.
+	var length: float = BODY_LENGTHS[e.kind] + (2.0 if e.elite else 0.0)
+	# From south through east, each heading has a separate view of the same walking rig.
+	var view := posmod(roundi(direction.angle_to(Vector2.DOWN) * DIRECTIONS / TAU), DIRECTIONS)
+	var row := (int(SPECIES[e.kind]) * DIRECTIONS + view) >> 1
 	var body_size := Vector2.ONE * length * CELL / BODY_PIXELS
 	var body := Rect2(-body_size / 2.0, body_size)
 	var distance: float = e.dist
 	var phase_offset := float(e.uid % 13) * 0.47
-	var tint := Color.WHITE.lerp(Color("#fff4de"), clampf(e.flash * 3.5, 0.0, 0.6))
+	var flinch := clampf(e.flash / 0.06, 0.0, 1.0)
+	var tint := Color.WHITE.lerp(Color(1.85, 1.53, 1.25), flinch)
 
 	var drift := sin(distance * 0.27 + phase_offset) * 0.8 if e.kind == "skitter" else 0.0
-	c.draw_set_transform(p + direction.orthogonal() * drift, turn)
+	var center := p + direction.orthogonal() * drift - direction * flinch * (0.4 if heavy else 0.85)
 	var frame := floori(fposmod(distance / float(STRIDES[e.kind]) + phase_offset / TAU, 1.0) * FRAMES)
-	var source := Rect2(Vector2(frame, int(ROWS[e.kind])) * CELL, Vector2.ONE * CELL)
+	# Rows pair a straight heading with the shorter sequence used during turns.
+	var column := FRAMES + (frame >> 1) if view % 2 else frame
+	var source := Rect2(Vector2(column, row) * CELL, Vector2.ONE * CELL)
+	var shadow := Vector2(0.04, 0.18) * length
+	c.draw_set_transform(center + shadow, 0.0, Vector2(0.94, 0.46))
+	c.draw_texture_rect_region(ATLAS, body, source, Color(0.02, 0.015, 0.03, 0.72))
+	c.draw_set_transform(center, 0.0, Vector2(1.0 + 0.05 * flinch, 1.0 - 0.08 * flinch))
 	c.draw_texture_rect_region(ATLAS, body, source, tint)
 
 	c.draw_set_transform(Vector2.ZERO)
@@ -52,7 +58,8 @@ static func draw(c: CanvasItem, b, e, hovered: bool) -> void:
 		c.draw_arc(p, radius, -PI / 2.0, TAU - PI / 2.0, 40, Color("#193b50"), 1.6, true)
 		c.draw_arc(p, radius, -PI / 2.0, TAU * charge - PI / 2.0, maxi(2, ceili(40 * charge)), Color("#83d9ff"), 1.25, true)
 	# Use a stable screen-space anchor so the readout stays clear of feet and mineral shells as they turn.
-	_draw_readouts(c, e, p - Vector2(0, footprint.length() / 2.0 + 3.0), length, heavy, hovered)
+	var top := length * (0.34 if e.kind == "crawler" or e.kind == "brute" else 0.45)
+	_draw_readouts(c, e, p - Vector2(0, top + 3.0), length, heavy, hovered)
 
 
 static func _draw_readouts(c: CanvasItem, e, anchor: Vector2, length: float, heavy: bool, hovered: bool) -> void:

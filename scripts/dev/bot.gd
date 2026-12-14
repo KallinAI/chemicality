@@ -48,7 +48,7 @@ static func step(b) -> void:
 	# Actives when there is Charge to spare beyond the next deployment.
 	for u in b.units:
 		if u.deployed and u.active_cd <= 0.0 and b.charge >= b.active_cost(u) + reserve:
-			if _enemies_in_range(b, u) >= 2:
+			if active_has_targets(b, u):
 				b.act("active", {"unit": u.uid})
 	# Upgrades: each creature pushes one path to tier 4 (path = uid % 2), then the other to tier 2.
 	# Cheapest affordable upgrade first, keeping Charge for the next deploy.
@@ -87,14 +87,27 @@ static func _dps(b, u) -> float:
 	return b.stat_damage(u) * b.stat_rate(u) * n
 
 
-## Open ground covering the most path across every lane. Sample lanes once per search.
+## Reactions need the same enemy to pass through both fields. Count shared path
+## samples once, even where several partners overlap.
 static func best_cell(b, u) -> Vector2i:
 	var radius_squared: float = b.stat_range(u) * b.stat_range(u)
+	var partners: Array = []
+	for other in b.units:
+		if other.deployed and not Game.reaction_for(u.cls, other.cls).is_empty():
+			partners.append([other.pos, pow(b.stat_range(other), 2)])
 	var samples: Array[Vector2] = []
+	var shared := PackedByteArray()
 	for lane in b.lanes.size():
 		var d := 0.0
 		while d < b.lane_len(lane):
-			samples.append(b.pos_at(d, lane))
+			var sample: Vector2 = b.pos_at(d, lane)
+			samples.append(sample)
+			var overlap := 0
+			for partner in partners:
+				if sample.distance_squared_to(partner[0]) <= partner[1]:
+					overlap = 1
+					break
+			shared.append(overlap)
 			d += 4.0
 	var best := Vector2i(-1, -1)
 	var best_score := -1
@@ -103,19 +116,21 @@ static func best_cell(b, u) -> Vector2i:
 			continue
 		var score := 0
 		var pos: Vector2 = b.placement_position(cell)
-		for sample in samples:
-			if sample.distance_squared_to(pos) <= radius_squared:
-				score += 1
+		for i in samples.size():
+			if samples[i].distance_squared_to(pos) <= radius_squared:
+				score += 2 + shared[i]
 		if score > best_score:
 			best_score = score
 			best = cell
 	return best
 
 
-static func _enemies_in_range(b, u) -> int:
+static func active_has_targets(b, u, group_size := 2) -> bool:
 	var n := 0
 	var r: float = b.stat_range(u)
 	for e in b.enemies:
 		if e.alive and u.pos.distance_to(e.pos) <= r:
 			n += 1
-	return n
+			if e.boss or n >= group_size:
+				return true
+	return false

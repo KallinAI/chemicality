@@ -5,6 +5,7 @@ signal back
 signal change_region(region: String)
 signal sound(clip: String, volume: float)
 const UI = preload("res://scripts/ui.gd")
+const Sim = preload("res://scripts/scavenge/sim.gd")
 const Wheel = preload("res://scripts/scavenge/armory_wheel.gd")
 const Art = preload("res://scripts/scavenge/weapon_art.gd")
 
@@ -13,8 +14,10 @@ var weapon: Dictionary
 var region: String
 var rule: Dictionary
 var rescue_mission := false
+var touchdown := false
 var mission: Dictionary = {}
 var companions := OptionButton.new()
+var skill_hint := UI.label("", 8, Color("#84e6cb"))
 var elapsed_at_entry := 0.0
 var wheel := Wheel.new()
 var deploy: Button
@@ -32,9 +35,15 @@ var mission_brief: Control
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	if touchdown:
+		_flight_deck()
+		return
 	add_child(UI.place(UI.rect(Color("#060c14cc")), 0, 0, 640, 360))
 	add_child(UI.place(UI.panel(), 59, 22, 522, 316))
-	add_child(UI.place(UI.label(String(mission.get("name", "Ridge rescue" if rescue_mission else "Scavenge armory")), 12 if not mission.is_empty() else 17, UI.TEXT), 77, 33, 226, 27))
+	var title := String(mission.get("name", "Scavenge armory"))
+	if mission.has("chapter"):
+		title = "%02d  /  %s" % [mission.chapter, title]
+	add_child(UI.place(UI.label(title, 12 if not mission.is_empty() else 17, UI.TEXT), 77, 33, 226, 27))
 	var reg := Game.region(region)
 	var province := UI.label(String(reg.get("name", "The wilds")).to_upper(), 9, Game.type_color(reg.get("type", "")).lightened(0.35))
 	province.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -62,28 +71,30 @@ func _ready() -> void:
 	plate.add_child(UI.place(gun_name, 11, 27, 171, 24))
 	details = UI.wrap_label("", 141, 8, UI.DIM)
 	plate.add_child(UI.place(details, 11, 56, 141, 43))
-	var brief := "Step onto the gold weapon pad I to change your rounds. Reach pad II before the link expires for the final upgrade. Defend the exit to keep all cells."
-	if not mission.is_empty() and not rescue_mission:
+	var brief := "Bring reactor cells back to the wreck. Stand beside a wild creature to earn its trust, then hold the beacon to get you both home."
+	if not mission.is_empty():
 		brief = String(mission["order"]) + "."
-	elif rescue_mission:
-		brief = "Clear the guards at the lit pod. Cover the surveyor at the field radio, then defeat the beacon guardian and hold the landing zone together."
-	add_child(UI.place(UI.wrap_label(brief, 265, 8, UI.TEXT), 298, 188, 265, 39))
+	add_child(UI.place(UI.wrap_label(brief, 265, 8, UI.TEXT), 298, 186, 265, 40))
 	if not rule.is_empty():
-		add_child(UI.place(UI.wrap_label("%s  ·  %s" % [rule["name"], rule["tip"]], 265, 7, UI.WARN), 298, 229, 265, 30))
+		add_child(UI.place(UI.wrap_label("%s  ·  %s" % [rule["name"], rule["tip"]], 265, 7, UI.WARN), 298, 228, 265, 26))
 	UI.rule(self, 77, 268, 486, UI.BORDER)
 	add_child(UI.place(UI.label("WASD move   /   Mouse aim & fire   /   Space dash   /   Esc pause", 7, UI.DIM), 78, 278, 294, 14))
 	add_child(UI.place(UI.button("Back", back.emit, 9), 77, 302, 82, 23))
 	companions.add_theme_font_size_override("font_size", 8)
-	companions.tooltip_text = "Choose a companion to follow you and fire at nearby enemies."
+	companions.tooltip_text = "Your companion guides you, calms wild creatures and repairs nearby equipment automatically."
 	for m in Game.save.get("machines", []):
 		companions.add_item("%s · %s" % [m["name"], Game.model_name(m["model"])], int(m["id"]))
 		if int(Game.save.get("field_companion", -1)) == int(m["id"]):
 			companions.select(companions.item_count - 1)
 	add_child(UI.place(UI.label("Companion", 8, UI.TEXT), 165, 299, 65, 12))
 	add_child(UI.place(companions, 225, 296, 207, 19))
+	companions.item_selected.connect(_show_skill)
+	skill_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	add_child(UI.place(skill_hint, 162, 317, 277, 15))
+	_show_skill(companions.selected)
 	field_status = UI.label("Preparing field…", 8, UI.DIM)
 	field_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	add_child(UI.place(field_status, 165, 317, 267, 15))
+	add_child(UI.place(field_status, 295, 250, 268, 15))
 	deploy = UI.primary(UI.button("SET OUT", launch.emit, 10))
 	add_child(UI.place(deploy, 442, 301, 121, 25))
 	wheel.configure(weapons, weapon, elapsed_at_entry)
@@ -95,6 +106,53 @@ func _ready() -> void:
 	wheel.settled.connect(func():
 		_set_state(true)
 		sound.emit("armory_latch", 0.78))
+
+
+func _flight_deck() -> void:
+	wheel.hide()
+	add_child(wheel)
+	wheel.set_process(false)
+	var sky := TextureRect.new()
+	sky.texture = preload("res://assets/art/scavenge/night-sky-v1.png")
+	sky.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	sky.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	add_child(UI.place(sky, 0, 0, 640, 360))
+	add_child(UI.place(UI.rect(Color("#05122175")), 0, 0, 640, 360))
+	var ship := TextureRect.new()
+	ship.texture = preload("res://assets/art/expedition/survey-ship-v1.png")
+	ship.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	ship.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	ship.texture_filter = TEXTURE_FILTER_LINEAR
+	ship.pivot_offset = Vector2(90, 61)
+	ship.rotation = -0.12
+	ship.modulate = Color("#ffd7be")
+	add_child(UI.place(ship, 413, 103, 181, 121))
+	UI.rule(self, 58, 74, 524, UI.WARN)
+	add_child(UI.place(UI.label("SURVEY FLIGHT   08      /      ENGINE FAILURE", 9, UI.WARN), 58, 48, 520, 19))
+	add_child(UI.place(UI.label("Going down", 34, UI.TEXT), 55, 89, 524, 56))
+	add_child(UI.place(UI.wrap_label("MARA   /   That signal’s coming from under the rock. I’ve got no reading on the ship that sent it.", 350, 12, UI.TEXT), 58, 157, 350, 70))
+	field_status = UI.label("", 8, UI.DIM)
+	add_child(UI.place(field_status, 58, 239, 400, 16))
+	add_child(UI.place(UI.label("WASD   Move      /      Mouse   Look & fire      /      Esc   Pause", 8, UI.TEXT), 58, 274, 336, 20))
+	deploy = UI.primary(UI.button("", launch.emit, 10))
+	add_child(UI.place(deploy, 437, 266, 145, 29))
+	UI.rule(self, 58, 313, 524, UI.BORDER)
+	skill_hint.hide()
+	add_child(skill_hint)
+	companions.hide()
+	add_child(companions)
+	for member: Dictionary in Game.save.machines:
+		companions.add_item(member.name, member.id)
+	_set_state(true)
+
+
+func _show_skill(index: int) -> void:
+	if index >= 0:
+		var partner := Game.machine_by_id(companions.get_item_id(index))
+		var memory := Game.companion_memory(partner)
+		skill_hint.tooltip_text = "%s  ·  %s" % [partner.name, memory] if not memory.is_empty() else ""
+		var skill := Sim.field_skill(partner["type"])
+		skill_hint.text = "%s  ·  %s" % [skill, Sim.FIELD_SKILLS[skill]]
 
 
 func _show_mission_brief() -> void:
@@ -116,9 +174,10 @@ func _show_mission_brief() -> void:
 	copy.add_child(UI.wrap_label(mission["brief"], 444, 11, UI.TEXT))
 	copy.add_child(UI.label("FIELD OBJECTIVES", 8, UI.ACCENT))
 	copy.add_child(UI.wrap_label(mission["order"], 444, 10, UI.TEXT))
+	copy.add_child(UI.wrap_label("Your companion lights your path, helps wild creatures trust you, and repairs equipment within 6 m when the area is clear. All skills work automatically.", 444, 9, Color("#84e6cb")))
 	if not rule.is_empty():
 		copy.add_child(UI.wrap_label("%s · %s" % [rule["name"], rule["tip"]], 444, 9, UI.WARN))
-	mission_brief.add_child(UI.place(UI.label("Recover the ship. Reach orbit. Get home.", 8, UI.DIM), 88, 278, 300, 20))
+	mission_brief.add_child(UI.place(UI.label("Bring everyone home.", 8, UI.DIM), 88, 278, 300, 20))
 	mission_brief.add_child(UI.place(UI.button("Back to armory", _close_mission_brief, 9), 434, 275, 118, 23))
 
 
@@ -148,6 +207,10 @@ func set_companion_ready(ready: bool) -> void:
 
 func _set_state(issued: bool) -> void:
 	var prepared := field_ready and companion_ready
+	if touchdown:
+		deploy.disabled = not prepared
+		deploy.text = "TAKE CONTROLS" if prepared else "DESCENDING…"
+		return
 	deploy.disabled = not (issued and prepared)
 	deploy.text = "DRAWING…" if not issued else ("SET OUT" if prepared else "PREPARING…")
 	issue.text = "WEAPON ISSUED" if issued else "WEAPON DRAW"

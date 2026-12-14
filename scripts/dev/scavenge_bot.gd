@@ -36,6 +36,7 @@ var _beside_since := -1.0
 var _tracks := {}
 var _mission_revision := -1
 var listening_route := "protected"
+var detour_to_pads := true
 
 
 func _init(run, collect_everything := true, camper := false) -> void:
@@ -305,9 +306,9 @@ func chapter_controls() -> Dictionary:
 				goal = e.pos
 				hunting = true
 	if not sim.extracting:
-		if sim.relay_left > 0 and sim.weapon_rank == 1:
+		if detour_to_pads and sim.relay_left > 0 and sim.weapon_rank == 1:
 			goal = sim.relays[1]
-		elif sim.weapon_rank == 0 and sim.time < 30 and not sim.rescue_mission and sim.optional_rescue.is_empty() and not sim.relays.is_empty():
+		elif detour_to_pads and sim.weapon_rank == 0 and sim.time < 30 and not sim.rescue_mission and sim.optional_rescue.is_empty() and not sim.relays.is_empty():
 			goal = sim.relays[0]
 		if sim.hp < sim.max_hp * 0.50:
 			var closest := 14.0
@@ -399,7 +400,9 @@ func chapter_controls() -> Dictionary:
 				move = Vector2.ZERO
 		elif action == "boost" and sim.pos.distance_to(goal) < 2.5:
 			move = sim.pos.direction_to(goal)
-			direction = move.angle() if move != Vector2.ZERO else sim.yaw
+			# Once inside the gate, dash forward. Aiming at its exact centre can spin
+			# a slower player around on every frame as they cross it.
+			direction = sim.yaw if sim.pos.distance_to(goal) < 0.85 else move.angle()
 			dash_gate = true
 		elif action in ["track", "sequence", "intercept", "isolate"] and closest > 4 and route.link_left <= 0.0:
 			var point: Vector3 = route.aim_point(sim.level)

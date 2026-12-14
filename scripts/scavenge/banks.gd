@@ -3,12 +3,18 @@ extends RefCounted
 const Level = preload("res://scripts/scavenge/level.gd")
 const FieldPreparation = preload("res://scripts/scavenge/field_preparation.gd")
 const Mineral = preload("res://scripts/scavenge/mineral_forms.gd")
+const AlienGrove = preload("res://scripts/scavenge/alien_grove.gd")
+const MAX_WIDTH := [4.5, 5.03, 5.4, 5.4, 3.85, 4.75, 5.1, 4.9]
 const CARDINAL := [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
 
 
 static func populate(scene: Node3D, level: Level, slot: int, seed_value: int, prep: FieldPreparation) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + 60331
+	var grove_rng := RandomNumberGenerator.new()
+	grove_rng.seed = seed_value + 5443
+	var crowns: Array[Transform3D] = []
+	var shore: Array[Transform3D] = []
 	var fans: Array[Dictionary] = []
 	var colonies: Array[Dictionary] = []
 	for y in range(1, level.size - 1):
@@ -26,6 +32,13 @@ static func populate(scene: Node3D, level: Level, slot: int, seed_value: int, pr
 				var tangent := inward.orthogonal()
 				var edge := level.center_of(cell) + inward * level.cell_size * 0.5
 				var exposure := 0.5 + 0.5 * sin(edge.dot(Vector2(0.17, 0.25)) + level.cliff_phase)
+				# Low fringe plants hug the wall below the survivor's sightline.
+				if exposure < 0.72 and grove_rng.randf() < 0.37:
+					var p := edge - inward * 0.22 + tangent * grove_rng.randf_range(-0.60, 0.60)
+					var height := grove_rng.randf_range(0.32, 0.83)
+					var width := grove_rng.randf_range(0.55, 0.91)
+					var shape := Basis(Vector3.UP, grove_rng.randf_range(0, TAU)).scaled_local(Vector3(width, height, width))
+					shore.append(Transform3D(shape, level.on_floor(p, -0.048)))
 				var side := Vector2i(-step.y, step.x)
 				var broad := true
 				for offset in range(-1, 2):
@@ -55,11 +68,37 @@ static func populate(scene: Node3D, level: Level, slot: int, seed_value: int, pr
 		var top := _root_height(level, root)
 		var frame := Transform3D(basis, Vector3(root.x, top - 0.64, root.y))
 		var size := Vector3(rng.randf_range(3.1, 4.6), rng.randf_range(2.8, 5.3), rng.randf_range(1.1, 1.5))
+		if fan_count % 4 != 3:
+			# Buried trunks sit behind the lip. The branching crown only
+			# overhangs open cells well above the player's head.
+			var site := at + inward * 1.84
+			var height := grove_rng.randf_range(3.4, 10.1)
+			var width := minf(height * grove_rng.randf_range(0.49, 1.06), MAX_WIDTH[slot])
+			var depth := width
+			# Keep low branches and pendants clear of uphill lanes even
+			# at the furthest offset of the growth shader's wind animation.
+			if slot in [0, 5, 7]:
+				height = maxf(height, 1.54 * width)
+			var yaw := grove_rng.randf_range(-0.81, 0.81)
+			if slot == 0:
+				# The salt keel runs across the ribs, perpendicular to their arch.
+				height = maxf(height, 6.25)
+				yaw *= 0.20
+				depth = minf(width, 2.36)
+			if grove_rng.randf() < 0.5:
+				yaw += PI
+			var stem := (basis * Basis(Vector3.UP, yaw)).scaled_local(Vector3(width, height, depth))
+			crowns.append(Transform3D(stem, Vector3(site.x, _root_height(level, site) + 0.24, site.y)))
+			size.y *= 0.37
 		Mineral.fan(_sector(sectors, at), frame, size, rng)
 		# The shell stands in the fan's lee, so its opening survives the cliff cap.
 		var mouth := at + inward * 0.58 + tangent * rng.randf_range(-0.44, 0.44)
 		var shell := Transform3D(basis, Vector3(mouth.x, _root_height(level, mouth) - 0.24, mouth.y))
 		Mineral.geode(_sector(sectors, at), shell, Vector3(1.05, rng.randf_range(1.15, 1.65), 0.56), rng)
+		for side: float in [-1.0, 1.0]:
+			var edge := at + inward * 0.52 + tangent * side * 0.89
+			var bed := Transform3D(basis, Vector3(edge.x, _root_height(level, edge) - 0.16, edge.y))
+			Mineral.fronds(_sector(sectors, at), bed, size.y * (0.29 + side * 0.065))
 		fan_count += 1
 		if fan_count == 23:
 			break
@@ -87,6 +126,9 @@ static func populate(scene: Node3D, level: Level, slot: int, seed_value: int, pr
 	root.set_meta("mineral_fans", fan_count)
 	root.set_meta("porous_colonies", colony_count)
 	scene.add_child(root)
+	await AlienGrove.new().populate(root, slot, crowns, shore, level.size * level.cell_size, seed_value, prep)
+	if prep.cancelled:
+		return
 	for st: SurfaceTool in sectors.values():
 		if not await prep.checkpoint():
 			return

@@ -90,14 +90,23 @@ static func _horizon(st: SurfaceTool, center: Vector2, span: float, rng: RandomN
 			return
 		var a := TAU * (i % 128) / 128.0
 		var ray := Vector2.from_angle(a)
-		var foot := span * 0.5 / maxf(absf(ray.x), absf(ray.y)) + 29.0
+		var foot := span * 0.5 / maxf(absf(ray.x), absf(ray.y))
 		var ridge := 6.0 + 8.0 * pow(absf(sin(a * 6.0 + phase)), 0.65) + 3.0 * sin(a * 19.0)
+		# Seal the gap below the skyline even from the top of a flooded terrace.
 		var row := PackedVector3Array()
-		for band in 4:
-			var t := float(band) / 3.0
-			var p := center + ray * (foot + t * 19.0)
-			row.append(Vector3(p.x, ridge * t - 0.3, p.y))
+		for band in 6:
+			var t := (band - 2) / 3.0
+			var distance_from_edge := 29.0 + t * 19.0
+			var elevation := ridge * t - 0.3
+			if band == 0:
+				distance_from_edge = -0.8
+				elevation = -0.47
+			elif band == 1:
+				distance_from_edge = 10.0
+				elevation = 1.94 + 1.64 * sin(a * 15.0 + phase)
+			var p := center + ray * (foot + distance_from_edge)
+			row.append(Vector3(p.x, elevation, p.y))
 		if not previous.is_empty():
-			for band in 3:
-				Mineral.quad(st, Transform3D.IDENTITY, previous[band], row[band], row[band + 1], previous[band + 1], 0.73 + band * 0.06)
+			for band in 5:
+				Mineral.quad(st, Transform3D.IDENTITY, previous[band], row[band], row[band + 1], previous[band + 1], 0.61 + band * 0.06)
 		previous = row

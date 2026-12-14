@@ -70,6 +70,8 @@ var rig: Node3D
 var rest_scale := 1.0
 var joints: Array[MeshInstance3D] = []
 var family: String
+var eager := false
+var deliberate := false
 var last_pos: Vector2
 var stride := 0.0
 var gait := 0.0
@@ -94,6 +96,11 @@ var _lift := NAN
 var _flinch := NAN
 var _leg_stride := NAN
 var _leg_gait := NAN
+var _cast_joint: MeshInstance3D
+var _cast_point: Vector3
+var brace := 0.0
+var spring_out := 0.0
+var _heat := 0.0
 
 
 ## The rig a creature wears in the field. Callers can ask before building a view, so the
@@ -112,6 +119,8 @@ func _init(model: Dictionary, at: Vector2, ground: Level, equipped := false) -> 
 	level = ground
 	var id := String(model["id"])
 	var look: Dictionary = model["look"]
+	eager = look.get("motion") in ["pounce", "flutter"]
+	deliberate = look.get("motion") in ["stomp", "coil"]
 	family = family_of(model)
 	var packed: PackedScene = _recent_rigs.get(family)
 	if packed == null:
@@ -125,7 +134,7 @@ func _init(model: Dictionary, at: Vector2, ground: Level, equipped := false) -> 
 	var size := clampf(float(look.get("size", 1.0)), 0.78, 1.32)
 	if String(model["rarity"]) == "legendary":
 		size *= 1.16
-	rest_scale = minf(size * 0.72, 0.78) if equipped else size * 1.19
+	rest_scale = minf(size * 0.88, 0.94) if equipped else size * 1.19
 	rig.scale = Vector3.ONE * rest_scale
 	add_child(rig)
 	if SCULPTS.has(id):
@@ -149,12 +158,36 @@ func _init(model: Dictionary, at: Vector2, ground: Level, equipped := false) -> 
 		skin.set_shader_parameter("abyssal",family == "voidbell")
 		skin.set_shader_parameter("phase", float(id.hash() % 103) * 0.117)
 	skin.set_shader_parameter("coat",preload("res://assets/art/scavenge/field/guard-hair.jpg"))
+	var source := &"Lure" if family == "lanternray" else &"Head"
 	for piece: MeshInstance3D in rig.find_children("*","MeshInstance3D",true,false):
 		piece.material_override = skin
 		if piece.name != &"Body":
 			joints.append(piece)
+		if equipped and (piece.name == source or (piece.name == &"Body" and _cast_joint == null)):
+			_cast_joint = piece
+	if equipped:
+		# Local points on the mouths of the two starters and the third's lantern.
+		# Rigs without a head project from the front of the mantle.
+		var bounds := _cast_joint.get_aabb()
+		_cast_point = Vector3(0, bounds.position.y + bounds.size.y * 0.42, bounds.position.z - 0.01)
+		match family:
+			"cinderkit": _cast_point = Vector3(0, 0.071, -0.365)
+			"brineback": _cast_point = Vector3(0, 0.041, -0.301)
+			"lanternray": _cast_point = Vector3(0.151, 0.225, -0.332)
+			"anvilwing": _cast_point = Vector3(0, 0.018, -0.312)
 	var shadow := preload("res://scripts/scavenge/terrain.gd").ground_light(Vector2.ZERO, size * 0.52, Color(0.04,0.03,0.05,0.76), false)
 	add_child(shadow)
+
+
+func cast_origin() -> Vector3:
+	return _cast_joint.to_global(_cast_point)
+
+
+func greeting_phase(seconds: float) -> float:
+	if eager and seconds >= 0.35 and seconds < 0.72:
+		return (seconds - 0.35) / 0.37
+	var duration := 0.30 if eager else (0.72 if deliberate else 0.48)
+	return seconds / duration if seconds >= 0 and seconds < duration else 0.0
 
 
 func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: float, greeting: float, calmed: bool, aiming := false) -> void:
@@ -168,29 +201,39 @@ func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: floa
 	var moving := delta.length_squared() > 0.000001
 	gait = move_toward(gait, 1.0 if moving else 0.0, dt * 7.0)
 	stride += delta.length() * 11.0
+	var interest := (1.0 - smoothstep(2.2, 6.5, at.distance_to(observer))) * (1.0 - gait) if not calmed else 0.0
 	var heading := observer - at if aiming or not moving else delta
 	if heading.length_squared() > 0.00001:
 		var angle := atan2(-heading.x, -heading.y)
 		# Let the animal notice the player, then settle. Orbiting it still reveals its flanks.
 		if aiming:
-			facing = rotate_toward(facing, angle, dt * 13.0)
+			facing = rotate_toward(facing, angle, dt * (22.0 if brace > 0.0 else 13.0))
 		elif first:
 			facing = angle + 0.65
-		elif moving or startled > 0.0 or greeting > 0.0:
+		elif moving or startled > 0.0 or greeting > 0.0 or interest > 0.1:
 			facing = rotate_toward(facing, angle, dt * (4.6 if moving else 1.9))
 	# The footing follows only where the animal stands and faces, so a still one keeps its own.
 	if first or delta != Vector2.ZERO or facing != _faced:
 		_faced = facing
 		transform = Transform3D(level.floor_basis(at) * Basis(Vector3.UP,facing), level.on_floor(at))
 	first = false
-	var lift := (0.16 + sin(time*2.4)*0.048 if _flies else 0.0) + gait*absf(sin(stride))*0.042 + sin(PI*greeting)*0.13
+	var lift := (0.16 + sin(time*2.4)*0.048 if _flies else 0.0) + gait*absf(sin(stride))*0.042 + sin(PI*greeting) * (0.035 if deliberate else 0.13)
+	lift += (0.115 if _flies else 0.057) * spring_out - 0.038 * brace
 	if lift != _lift:
 		_lift = lift
 		rig.position.y = lift
-	var flinch := startled * -0.085
+	var flinch := startled * -0.085 + interest * (0.10 + 0.028 * sin(time * 3.1))
+	flinch += spring_out * 0.081 - brace * 0.095
+	if deliberate and greeting > 0.0:
+		flinch -= sin(PI*greeting) * 0.18
 	if flinch != _flinch:
 		_flinch = flinch
 		rig.rotation.x = flinch
+	if _cast_joint != null and skin.shader == SCULPT_SKIN:
+		var heat := maxf(brace, spring_out * 0.68)
+		if _heat != heat:
+			_heat = heat
+			skin.set_shader_parameter("cast_heat", heat)
 	if _breathes:
 		var pulse := sin(time * 2.4) * 0.039
 		rig.scale = Vector3(1.0 + pulse, 1.0 - pulse, 1.0 + pulse) * rest_scale
@@ -216,24 +259,27 @@ func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: floa
 			if striding:
 				joint.rotation = Vector3(sin(stride + _offsets[index]) * gait * 0.48, rest.y, rest.z)
 		elif move == Move.HEAD:
-			joint.rotation = Vector3(rest.x, sin(time*1.24)*0.10, sin(time*1.4)*0.035 + sin(greeting*PI)*0.22)
+			var pitch := rest.x + interest * 0.13 - brace * 0.22 + spring_out * 0.14
+			var look := 1.0 - maxf(brace, spring_out)
+			joint.rotation = Vector3(pitch, sin(time*1.24)*0.10 * look, sin(time*1.4)*0.035 + sin(greeting*PI)*0.22 + interest * 0.17)
 		elif move == Move.TENDRIL:
 			joint.rotation = Vector3(rest.x, rest.y, sin(time*2.9 + _offsets[index]) * 0.15)
 		elif move == Move.TAIL:
-			joint.rotation = Vector3(rest.x, sin(time*3.2 + gait) * (0.17 + gait*0.13), rest.z)
+			joint.rotation = Vector3(rest.x + 0.26 * brace - 0.33 * spring_out, sin(time*3.2 + gait) * (0.17 + gait*0.13), rest.z)
 		elif move == Move.WING_BEAT:
-			var beat := sin(time*_wing_rate + gait) * (0.22 + startled*0.19)
+			var beat := sin(time*_wing_rate + gait) * (0.22 + startled*0.19) + 0.38 * brace - 0.46 * spring_out
 			joint.rotation = Vector3(rest.x, rest.y, (beat + 0.08) * _sides[index])
 		elif move == Move.WING_LIFT:
 			# Folded flight feathers open briefly on a hop or when startled.
-			var spread := 0.023 * sin(time * 2.2) + 0.14 * gait * absf(sin(stride)) + 0.32 * startled
+			var spread := 0.21 * sin(greeting * PI) + interest * 0.075 + 0.023 * sin(time * 2.2) + 0.14 * gait * absf(sin(stride)) + 0.32 * startled + 0.48 * spring_out
 			joint.rotation = Vector3(rest.x, rest.y, spread * _sides[index])
 		elif move == Move.WING_SHIVER:
 			var shiver := 0.035 * sin(time * 3.1) + startled * 0.10
 			joint.rotation = Vector3(rest.x, rest.y, shiver * _sides[index])
 		elif move == Move.EAR:
 			var listen := sin(time * 2.6 + _offsets[index])
-			joint.rotation = Vector3(listen * 0.05 - startled * 0.18, rest.y, rest.z)
+			var twitch := pow(maxf(0.0, listen), 8.0) * interest
+			joint.rotation = Vector3(listen * 0.05 - startled * 0.18 + twitch * 0.31, rest.y, rest.z)
 		elif move == Move.FLIPPER:
 			joint.rotation = Vector3(rest.x, rest.y, sin(time * 1.85 + gait) * 0.17 * _sides[index])
 		elif move == Move.CLAW:
@@ -246,7 +292,7 @@ func pose(at: Vector2, observer: Vector2, time: float, dt: float, startled: floa
 		elif move == Move.CAP:
 			joint.rotation = Vector3(rest.x, rest.y, sin(time * 2.4 + gait) * (0.035 + gait * 0.06))
 		elif move == Move.LURE:
-			joint.rotation = Vector3(rest.x, rest.y, sin(time * 2.2) * 0.09)
+			joint.rotation = Vector3(rest.x + 0.22 * brace - 0.26 * spring_out, rest.y, sin(time * 2.2) * 0.09)
 		elif move == Move.WHALE_TAIL:
 			joint.rotation = Vector3(sin(time * 1.85 + gait) * (0.16 + gait * 0.12), rest.y, rest.z)
 		else:

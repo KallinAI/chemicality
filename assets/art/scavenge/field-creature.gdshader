@@ -5,6 +5,7 @@ shader_type spatial;
 uniform bool companion;
 uniform bool equipped_partner;
 uniform bool flame_tail;
+uniform float cast_heat = 0.0;
 uniform bool swimming_disc;
 uniform bool fur;
 uniform bool pearl;
@@ -33,7 +34,11 @@ void vertex() {
 
 void fragment() {
 	if (companion) {
-		float coverage = smoothstep(1.65, 2.8, length(VERTEX));
+		float coverage = smoothstep(equipped_partner ? 1.12 : 1.65, equipped_partner ? 1.75 : 2.8, length(VERTEX));
+		if (equipped_partner) {
+			vec2 center = (SCREEN_UV - vec2(0.5)) * VIEWPORT_SIZE / VIEWPORT_SIZE.y;
+			coverage *= smoothstep(0.095, 0.235, length(center));
+		}
 		float threshold = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
 		if (coverage <= threshold) { discard; }
 	}
@@ -47,7 +52,7 @@ void fragment() {
 		// lenses and luminous markings retain the authored signal colors.
 		float dorsal = smoothstep(-0.65,0.72,local_normal.y);
 		float value = dot(dyed,vec3(0.30,0.56,0.14));
-		ALBEDO = mix(vec3(value),dyed,0.88)*mix(vec3(0.62,0.64,0.67),vec3(1.0),dorsal);
+		ALBEDO = max(vec3(0.0), mix(vec3(value), dyed, 1.12)) * mix(vec3(0.64,0.56,0.54), vec3(1.04), dorsal);
 	}
 	if (fur && matte) {
 		vec2 uv = vec2(local.z + abs(local.x) * 0.8, local.y - abs(local.x) * 0.34);
@@ -78,8 +83,13 @@ void fragment() {
 	float light = flame_tail ? 0.14 + 0.45 * UV.y + pulse : UV.y * (0.65 + pulse);
 	EMISSION = luminous ? dyed * light : vec3(0.0);
 	if (swimming_disc && matte) { EMISSION += dyed * UV.y * 0.36; }
+	if (!matte && !alloy && !luminous) {
+		vec3 glint = normalize(VIEW + vec3(-0.36, 0.48, 0.12));
+		EMISSION += vec3(1.0, 0.95, 0.81) * smoothstep(0.972, 0.996, dot(NORMAL, glint));
+	}
+	if (companion && luminous) { EMISSION += dyed * (0.15 + pulse + cast_heat * 1.6); }
 	if (equipped_partner) {
 		float edge = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 2.6);
-		EMISSION += ALBEDO * 0.12 + vec3(0.10, 0.82, 0.69) * edge * 0.60;
+		EMISSION += ALBEDO * 0.12 + vec3(0.10, 0.82, 0.69) * edge * 0.36;
 	}
 }

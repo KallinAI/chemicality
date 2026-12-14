@@ -29,8 +29,9 @@ void sky() {
 	vec3 moon = normalize(moon_dir);
 	vec3 right = normalize(cross(moon,vec3(0.0,1.0,0.0)));
 	vec3 up = cross(right,moon);
-	vec2 disc = vec2(dot(ray,right),dot(ray,up)) / 0.059;
+	vec2 disc = vec2(dot(ray,right),dot(ray,up)) / 0.121;
 	float radius = length(disc);
+	bool foreground_ring = false;
 	if (dot(ray,moon) > 0.94) {
 		vec2 tilt = mat2(vec2(0.93,0.37),vec2(-0.37,0.93))*disc;
 		float rings = length(vec2(tilt.x,tilt.y*4.0));
@@ -38,14 +39,16 @@ void sky() {
 		band *= 0.69+0.16*sin(rings*24.0)+0.09*cos(rings*42.0);
 		band *= 1.0-smoothstep(0.0,0.022,0.033-abs(rings-1.82));
 		vec3 dust = mix(vec3(0.56,0.47,0.43),haze.rgb,0.45);
-		sky_color = mix(sky_color,dust,band*0.7);
 		if (radius < 1.0) {
 			vec3 normal = vec3(disc,sqrt(max(0.0,1.0-radius*radius)));
 			float phase = smoothstep(-0.13,0.83,dot(normal,normalize(vec3(-0.83,0.49,0.19))));
 			float belt = sin(disc.y*24.0+sin(disc.x*2.4+disc.y*7.0)*0.65) + 0.38*sin(disc.y*57.0);
 			vec3 planet = mix(vec3(0.055,0.084,0.126),vec3(0.63,0.52,0.44)*(0.91+0.08*belt),phase);
 			sky_color = mix(sky_color,mix(planet,haze.rgb,0.23),1.0-smoothstep(0.98,1.0,radius));
-			if (tilt.y<0.0) { sky_color = mix(sky_color,dust,band*0.7); }
+			foreground_ring = tilt.y < 0.0;
+		}
+		if (radius >= 1.0 || foreground_ring) {
+			sky_color = mix(sky_color, dust, band * 0.82);
 		}
 	}
 	// A thin high cloud deck disperses into haze at the horizon and passes
@@ -56,7 +59,9 @@ void sky() {
 	float layer = smoothstep(0.49-cloud_cover*0.12,0.78,vapor.r*0.78+wisps*0.22);
 	float optical_depth = 1.0-exp(-layer*3.0);
 	vec3 cloud_base = mix(atmosphere.rgb*0.72,haze.rgb*0.85,0.55);
-	vec3 cloud_light = mix(cloud_base,vec3(0.91,0.90,0.86),smoothstep(0.26,0.78,vapor.g));
+	vec3 cloud_top = habitat == 4 ? vec3(0.53,0.30,0.25) : vec3(0.91,0.90,0.86);
+	if (habitat == 7) { cloud_top = vec3(0.49,0.63,0.40); }
+	vec3 cloud_light = mix(cloud_base,cloud_top,smoothstep(0.26,0.78,vapor.g));
 	cloud_light += vec3(0.22,0.19,0.14)*pow(daylight,18.0)*(1.0-layer);
 	float cover = optical_depth*min(cloud_cover*1.45,0.93)*smoothstep(-0.015,0.12,ray.y);
 	if (habitat == 6) {
@@ -67,12 +72,12 @@ void sky() {
 		float ribbon = smoothstep(-.018,.018,rise)*exp(-max(0.0,rise)*14.0);
 		float rays = .55+.24*sin(az*61.0+ray.y*2.2)+.16*sin(az*95.0);
 		sky_color = sky_color*vec3(.69,.73,.87) + vec3(.07,.23,.18)*ribbon*rays;
-		sky_color += night*0.055*smoothstep(0.18,0.65,altitude);
+		sky_color += night*0.16*smoothstep(0.18,0.65,altitude);
 		cover *= .28;
 	} else if (habitat == 7) {
 		// Suspended ash concentrates in a low bank, leaving the zenith clear.
 		float ash = exp(-abs(ray.y-.055)*7.0)*(.34+.41*vapor.r);
-		sky_color = mix(sky_color,vec3(.45,.38,.28),ash);
+		sky_color = mix(sky_color,vec3(.31,.40,.21),ash);
 	} else if (habitat == 0) {
 		sky_color = mix(sky_color,haze.rgb,horizon*0.12);
 		cover *= .65;

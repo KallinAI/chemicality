@@ -102,22 +102,14 @@ func _ready() -> void:
 	if replay_mode:
 		_on_toast("REPLAY %s" % String(replay.get("run", "")), UI.WARN)
 	else:
-		_on_toast("Drag a squad creature onto open ground. Keep paths clear and give creatures room.", UI.DIM)
+		if Game.save.get("cleared", {}).is_empty():
+			_on_toast("Defend the wreck! Drag a creature beside the path, then start the wave.", UI.WARN)
+		else:
+			_on_toast("Drag a squad creature onto open ground. Keep paths clear and give creatures room.", UI.DIM)
 		_on_toast("Space: wave   Q: active   T: target   D: draft   1-%d: squad   F: speed   P: pause" % mini(battle.units.size(), 9), UI.DIM)
 		for id in battle.mutator_ids:
 			var m := Game.mutator(String(id))
 			_on_toast("{%s} %s: %s" % [String(m.get("icon", "wave")), m["name"], m["desc"]], UI.WARN)
-
-
-func _exit_tree() -> void:
-	if battle == null:
-		return
-	# Supporters reference one another; beams can reference a foe that owns a field.
-	# Break those RefCounted cycles when leaving a live battle.
-	for unit in battle.units:
-		unit.supporters.clear()
-		unit.beam_targets.clear()
-		unit.beam_target = null
 
 
 func _build() -> void:
@@ -200,16 +192,23 @@ func _build() -> void:
 	cl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	idle_info.add_child(UI.place(cl, 0, 10, 146, 22))
 	idle_info.add_child(UI.place(UI.label("REACTIONS IN THIS SQUAD", 7, UI.ACCENT), 0, 34, 148, 10))
-	var classes := []
+	var members := {}
 	for u in battle.units:
-		if not classes.has(u.cls):
-			classes.append(u.cls)
+		if not members.has(u.cls):
+			members[u.cls] = u.m["name"]
+	var reactions := Game.reactions_for(members.keys())
 	var rx := []
-	for r in Game.reactions_for(classes):
+	for r in reactions:
 		rx.append("%s%s %s" % [UI.salvage_icon(String(r["pair"][0])), UI.salvage_icon(String(r["pair"][1])), r["name"]])
 	var rl := UI.rich("  ".join(rx) if not rx.is_empty() else "None. Pair elements that react (see the squad screen).", 6, UI.TEXT if not rx.is_empty() else UI.FAINT)
 	rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	idle_info.add_child(UI.place(rl, 0, 44, 146, 34))
+	if not rx.is_empty():
+		var pair: Array = reactions[0]["pair"]
+		var tip := "%s + %s\nCover the same bend to react." % [members[pair[0]], members[pair[1]]]
+		var hint := UI.wrap_label(tip, 146, 6, UI.TEXT)
+		hint.add_theme_constant_override("line_spacing", 0)
+		idle_info.add_child(UI.place(hint, 0, 78, 146, 29))
 
 	info_root = Control.new()
 	info_root.mouse_filter = Control.MOUSE_FILTER_IGNORE

@@ -214,7 +214,7 @@ def suite_balance(opts, passthru):
 def suite_campaign(passthru):
     say("campaign: running (prints each stage as the bot finishes it)")
     r = run_headless(["--test=campaign"] + passthru, "campaign",
-                     lambda l: say("  " + l.strip()) if (" WIN " in l or " LOSS " in l or "-> region" in l or "creatures " in l or is_error(l)) else None,
+                     lambda l: say("  " + l.strip()) if (" WIN " in l or " LOSS " in l or "-> region" in l or "creatures " in l or l.startswith("  chapter ") or is_error(l)) else None,
                      LIMITS["campaign"])
     say(f"campaign: {'ok' if r['ok'] else 'FAILED'} ({r['secs']:.1f}s)")
     return r

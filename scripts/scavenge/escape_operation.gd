@@ -8,6 +8,10 @@ var at: Vector2
 var integrity := 100.0
 var disabled := false
 var repairing := false
+var companion_repair := false
+var resonant := false
+var echo_shield := false
+var shield_until := -1.0
 var blocked := false
 var following := false
 var power_mode := 0
@@ -26,6 +30,7 @@ var range_warning_at := -INF
 
 func _init(level, order: Dictionary, site: Vector2, route: PackedVector2Array, excluded: Array[Vector2]) -> void:
 	action = order.action
+	resonant = order.get("resonant", false)
 	at = site
 	if action == "restore":
 		integrity = 35.0
@@ -66,23 +71,35 @@ func switch_target(level, which: int) -> Vector3:
 	return level.on_floor(switches[which], 1.25)
 
 
-func instruction(entered: bool) -> String:
+func instruction(entered: bool, partnered := false) -> String:
+	if echo_shield:
+		return "Echo shield active · stay within 6m of the uplink"
+	if brake_locked and not disabled:
+		if not following:
+			return "Return to the stopped sled"
+		return "Shoot the sled’s gold latch to release the brake"
+	if companion_repair:
+		return "Companion repairing · core %d%% · stay within 6m" % roundi(integrity)
 	if disabled:
+		if partnered and not following:
+			return "Get within 6m of the sled for repairs" if action == "escort" else "Get within 6m so your companion can repair the core"
 		if blocked:
 			return "Core disabled · clear hostiles within 3m before repairing"
-		return "Repair core %d%% · face it within 2.6m; release fire" % roundi(integrity)
+		if partnered:
+			return "Stay within 6m · your companion repairs the core"
+		return "Stop firing and face the core within 2.6m · %d%%" % roundi(integrity)
 	if not entered:
 		return "Approach sled to start escort" if action == "escort" else "Approach core to start · protect it from saboteurs"
-	if brake_locked:
-		return "Sled brake locked · shoot its gold latch to release"
 	if repairing:
-		return "Repairing core · %d%% · keep facing it; release fire" % roundi(integrity)
+		return "Repairing core · %d%% · keep facing it without firing" % roundi(integrity)
 	if action == "escort":
 		if blocked:
 			return "Sled blocked · clear hostiles within 3m · hull %d%%" % roundi(integrity)
 		return ("Escort sled within 6m" if not following else "Sled moving · cover its route") + " · hull %d%%" % roundi(integrity)
 	if action == "reroute":
-		return "%s · core %d%% · shoot other relay up close to switch" % ["SHIELD: slow + protected" if power_mode == 0 else "DRIVE: fast + exposed", roundi(integrity)]
+		return "Protect the core   ·   Shield active" if power_mode == 0 else "Protect the exposed core   ·   Drive active"
+	if partnered:
+		return "Protect the transmitter · stay within 6m for repairs" if following else "Return within 6m for companion repairs"
 	return "Protect transmitter · core %d%% · face it close, cease fire to repair" % roundi(integrity)
 
 
@@ -115,38 +132,52 @@ func shoot_equipment(field, sim, origin: Vector3, ray: Vector3) -> Vector3:
 	return Vector3.INF
 
 
+func _in_range(sim) -> bool:
+	return sim.pos.distance_to(at) <= 6.0 and sim.level.line_of_sight(sim.pos, at)
+
+
 func damage(sim, amount: float) -> void:
-	if disabled:
+	if disabled or (shield_until > sim.time and _in_range(sim)):
 		return
 	integrity = maxf(0.0, integrity - amount * (0.25 if action == "reroute" and power_mode == 0 else 1.0))
 	if integrity <= 0.0:
 		disabled = true
-		_feedback(sim, "field_disabled", "Core disabled. Progress saved. Clear the saboteurs, then face the core nearby without firing to repair.")
+		_feedback(sim, "field_disabled", "Core down. Clear the area and stay close for repairs. Your progress is safe.")
 	else:
 		_feedback(sim, "field_damage", "Equipment hit · %d%% integrity" % roundi(integrity))
 
 
 func advance(field, sim, dt: float) -> void:
-	var close: bool = sim.pos.distance_to(at) <= REPAIR_RADIUS and sim.level.line_of_sight(sim.pos, at)
-	following = sim.pos.distance_to(at) <= 6.0 and sim.level.line_of_sight(sim.pos, at)
+	following = _in_range(sim)
+	var close: bool = following and sim.pos.distance_to(at) <= REPAIR_RADIUS
 	if not field.entered:
 		if not following:
 			return
 		field.entered = true
 		sim.events.append({"type":"station_start", "action":action})
-		_feedback(sim, "field_operation", "Saboteurs attack the core; other creatures hunt you. Repair by facing the core within 2.6m without firing.")
+		var cue := "Face the core within 2.6m and stop firing to repair it. Keep saboteurs away."
+		if not sim.companion.is_empty():
+			cue = "%s repairs this within 6m. Keep the area clear." % sim.companion.name
+			if resonant:
+				cue = "MARA  /  %s knows the song. Stay near the uplink and we’ll answer from camp." % sim.companion.name
+		_feedback(sim, "field_operation", cue)
 	blocked = false
 	for enemy: Dictionary in sim.enemies:
 		if enemy.awake and enemy.pos.distance_to(at) < 3.0 and sim.level.line_of_sight(enemy.pos, at):
 			blocked = true
 			break
 	var aim: Vector3 = target(sim.level) - sim.eye_position()
-	repairing = close and not blocked and not sim.firing and integrity < 100.0 and sim.sight_direction().dot(aim.normalized()) > 0.9
+	companion_repair = not sim.companion.is_empty() and following and not blocked and integrity < 100.0
+	repairing = companion_repair or (close and not blocked and not sim.firing and integrity < 100.0 and sim.sight_direction().dot(aim.normalized()) > 0.9)
 	if repairing:
 		integrity = minf(100.0, integrity + 24.0 * dt)
 		if disabled and integrity >= RESTART_HEALTH:
 			disabled = false
-			_feedback(sim, "field_repaired", "Core restarted. Saved progress restored; cover the machinery.")
+			_feedback(sim, "field_repaired", "Core restarted. Progress restored. Cover the machinery.")
+	if resonant and following and not disabled and not sim.companion.is_empty() and shield_until < 0.0:
+		shield_until = sim.time + sim.CALL_DURATION
+		_feedback(sim, "echo_shield", "The creatures at camp are holding the shield.")
+	echo_shield = following and sim.time < shield_until
 	spawn_retry = maxf(0.0, spawn_retry - dt)
 	var progress: float = field.work / field.duration()
 	var waves: Array = field.steps[field.index].get("waves", [])

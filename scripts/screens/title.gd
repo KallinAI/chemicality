@@ -116,9 +116,9 @@ func _intro(picks: Array) -> void:
 	_clear()
 	on_menu = false
 	edits.clear()
-	var story := "Your survey ship is a smoking crater. The crust of this world is unusually rich in elements, and the crash woke the elemental creatures that live in it. To get home you'll recover an element core from each of the 8 regions and power a beacon.\n\nThree curious companions followed your beacon's signal to camp. They'll stay with you as they grow. Name them."
+	var story := "A voice on the distress channel promises a ride home. Our surveyor, Mara, hears it too. We follow it down. Then our engines cut out.\n\nThree creatures on the ridge are tapping out the same signal. Give them names so we can track them on the way in."
 	add_child(UI.place(UI.panel(), 64, 26, 512, 304))
-	add_child(UI.place(UI.label("01 / RECOVERY PROTOCOL", 8, UI.ACCENT), 80, 34, 480, 12))
+	add_child(UI.place(UI.label("ORBIT   /   THREE CONTACTS", 8, UI.ACCENT), 80, 34, 480, 12))
 	add_child(UI.place(UI.wrap_label(story, 480, 9, UI.TEXT), 80, 52, 480, 100))
 	# Who followed you is random each new game (Game.roll_starters).
 	starter_picks = picks
@@ -150,4 +150,4 @@ func _begin() -> void:
 		var n: String = edits[i].text.strip_edges()
 		names.append(n if n != "" else "Unit %d" % (i + 1))
 	Game.new_game(names, starter_picks)
-	main.goto("hub")
+	main.goto("scavenge", {"touchdown": true})

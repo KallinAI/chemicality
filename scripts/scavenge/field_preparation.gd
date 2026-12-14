@@ -5,7 +5,7 @@ signal work_slice
 signal view_drawn
 signal progress(message: String)
 
-const ANIMATION_SLICE_USEC := 2000
+const ANIMATION_SLICE_USEC := 3500
 var prioritize_animation := false
 var deadline_usec := 0
 var viewport: SubViewport

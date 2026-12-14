@@ -10,7 +10,8 @@ static func material(slot: int) -> ShaderMaterial:
 	finish.shader = SHADER
 	finish.set_shader_parameter("grain", GRAIN)
 	finish.set_shader_parameter("relief", RELIEF)
-	finish.set_shader_parameter("region_tint", Color(["#666b6b", "#72797b", "#656d74", "#6d6b79", "#575e65", "#66736d", "#747381", "#77756a"][slot]))
+	finish.set_shader_parameter("region_tint", Color(["#395659", "#5b5260", "#743f32", "#5b486f", "#3c4751", "#30534a", "#504c69", "#664937"][slot]))
+	finish.set_shader_parameter("vein_tint", Color(["#60e6cf", "#8ddbe5", "#ffb25e", "#df9bec", "#ffa154", "#b6e990", "#9ef4cb", "#9adaff"][slot]))
 	return finish
 
 
@@ -69,7 +70,7 @@ static func fan(st: SurfaceTool, frame: Transform3D, size: Vector3, rng: RandomN
 		for i in profile.size():
 			var j := (i + 1) % profile.size()
 			triangle(st, frame, center, front[j], front[i], shade * (0.88 if i % 3 == 0 else 1.0))
-			quad(st, frame, front[i], front[j], back[j], back[i], shade * 0.72)
+			quad(st, frame, front[i], front[j], back[j], back[i], shade * 0.72, 0.64 if i in [3, 4, 5] else 0.0)
 		for i in range(1, back.size() - 1):
 			triangle(st, frame, back[0], back[i], back[i + 1], shade * 0.87)
 		# Nested cleavage flakes share the blade's strike; only a few seams expose quartz.
@@ -79,9 +80,25 @@ static func fan(st: SurfaceTool, frame: Transform3D, size: Vector3, rng: RandomN
 			var h := height * t
 			var w := width * (0.43 + t * 0.35)
 			var z := layer - thickness * 1.66 + t * size.z * fold
-			var quartz := 0.67 if leaf == leaves / 2 and seam == 1 else 0.06
+			var quartz := 0.92 if (leaf + seam) % 3 == 1 else 0.21
 			quad(st, frame, Vector3(mid - w,h,z), Vector3(mid + w,h + height * 0.052,z),
 				Vector3(mid + w * 0.9,h + height * 0.069,z + thickness * 0.4), Vector3(mid - w,h + height * 0.012,z + thickness * 0.4), shade, quartz)
+
+
+static func fronds(st: SurfaceTool, frame: Transform3D, height: float) -> void:
+	# Four folded vanes grow from the crevice below a shell. Keep the tips inside the bank.
+	for i in 4:
+		var side := -1.0 if i % 2 == 0 else 1.0
+		var reach := height * (0.48 + i * 0.15)
+		var root := Vector3(0, -0.18, 0)
+		var left := Vector3(side * reach * 0.14 - 0.12, reach * 0.4, -0.13)
+		var right := left + Vector3(0.24, 0.09, 0.05)
+		var fold := (left + right) * 0.5 + Vector3(0, 0.06, -0.16)
+		var tip := Vector3(side * (0.54 - i * 0.10), reach, i * 0.09 - 0.16)
+		triangle(st, frame, root, left, fold, 0.61, 0.14, 0.3)
+		triangle(st, frame, root, fold, right, 0.73, 0.3, 0.3)
+		triangle(st, frame, left, tip, fold, 0.86, 0.72, 0.75)
+		triangle(st, frame, fold, tip, right, 0.94, 0.46, 0.75)
 
 
 static func geode(st: SurfaceTool, frame: Transform3D, size: Vector3, rng: RandomNumberGenerator, living := 1.0) -> void:

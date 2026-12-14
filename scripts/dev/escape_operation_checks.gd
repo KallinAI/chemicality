@@ -76,6 +76,47 @@ static func run(cfg: Dictionary, check: Callable) -> void:
 	field.advance(sim, 0.2)
 	check.call(not field.active() and not sim.enemies.is_empty(), "machine completion uses its work, not a hidden kill-everything requirement")
 
+	sim = _fixture(cfg, "restore")
+	field = sim.fieldwork
+	op = field.operation()
+	sim.companion = {"type":"alkali", "name":"Pip"}
+	sim.firing = true
+	field.advance(sim, 0.5)
+	check.call(op.integrity == 35.0, "standing outside the equipment perimeter cannot repair it")
+	check.call(field.instruction(true).begins_with("Get within 6m"), "an out-of-range player is directed toward the disabled core")
+	_beside(sim, op.at)
+	sim._spawn("crawler", op.at, true)
+	field.advance(sim, 0.5)
+	check.call(op.blocked and op.integrity == 35.0, "a companion cannot repair a contested core")
+	sim.enemies.clear()
+	field.advance(sim, 1.2)
+	check.call(op.companion_repair and not op.disabled and field.work > 0.0, "a companion can restart cleared equipment while the player defends it")
+	health = op.integrity
+	op.damage(sim, 10.0)
+	check.call(op.integrity == health - 10.0, "ordinary equipment still takes damage during repairs")
+
+	sim = Sim.new(cfg, 2220, "transition", 7, "", false, cfg.campaign_missions[-1])
+	sim.companion = {"type":"transition", "name":"Rivet"}
+	field = sim.fieldwork
+	field.index = field.steps.size() - 1
+	op = field.operation()
+	_beside(sim, op.at)
+	sim.enemies.clear()
+	field.advance(sim, 1.2)
+	health = op.integrity
+	op.damage(sim, 30.0)
+	check.call(op.echo_shield and op.integrity == health, "camp answers the companion and protects the working final uplink")
+	sim.pos = sim.start_pos()
+	op.damage(sim, 10.0)
+	check.call(op.integrity == health - 10.0, "moving beyond the signal breaks the shield immediately")
+	_beside(sim, op.at)
+	field.advance(sim, 0.01)
+	check.call(sim.events.filter(func(e): return e.type == "echo_shield").size() == 1, "crossing the perimeter cannot repeat the camp reply")
+	sim.time += 6.1
+	health = op.integrity
+	op.damage(sim, 10.0)
+	check.call(op.integrity == health - 10.0, "the final shield expires after six seconds")
+
 	sim = _fixture(cfg, "reroute")
 	field = sim.fieldwork
 	op = field.operation()

@@ -21,6 +21,7 @@ var last_rig_time := -1.0
 var fall_side := 1.0
 var landing: Vector2
 var strike_at := -10.0
+var cast_contact := -10.0
 var shield_parts: Array[Node] = []
 var shield_material: ShaderMaterial
 var shield_until := -1.0
@@ -95,7 +96,9 @@ func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length:
 			transform = Transform3D(level.floor_basis(at), level.on_floor(at))
 		else:
 			position = Vector3(at.x,0,at.y)
-	var facing := travel if travel.length_squared() > 0.00001 else target - at
+	# Sliding back after a hit shouldn't make a startled animal spin to face its own tail.
+	var recoiling := float(enemy["flash"]) > 0.0 and float(enemy["stagger"]) > 0.0
+	var facing := travel if not recoiling and travel.length_squared() > 0.00001 else target - at
 	var charging := String(enemy["charge_state"])
 	if charging != "" or (kind == "titan" and float(enemy["stagger"]) > 0.0):
 		facing = enemy["charge_dir"]
@@ -126,6 +129,10 @@ func update_pose(enemy: Dictionary, time: float, target: Vector2, windup_length:
 		windup_length = float(enemy["charge"]["windup"])
 	var tension := clampf(1.0 - windup / windup_length, 0.0, 1.0) if windup > 0.0 else 0.0
 	var recoil := 1.0 - smoothstep(0.0, 0.21, time - strike_at)
+	# The companion's flinch is timed to the visible contact, independently of player hits.
+	var flash := 0.1 - (time - cast_contact)
+	if flash > float(enemy["flash"]):
+		enemy = enemy.merged({"flash": flash}, true)
 	if crawler != null:
 		crawler.pose(enemy, pose_dt, tension, recoil)
 	else:

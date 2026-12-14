@@ -20,7 +20,7 @@ const CLIFF_RELIEF := [preload("res://assets/art/scavenge/field/copper-sandstone
 		preload("res://assets/art/scavenge/field/fossil-limestone-relief.jpg"),
 		preload("res://assets/art/scavenge/field/folded-schist-relief.jpg"),
 		preload("res://assets/art/scavenge/field/marsh-basalt-relief.jpg")]
-const GEOLOGY := [2, 3, 2, 2, 3, 3, 2, 3]
+const GEOLOGY := [0, 1, 0, 2, 3, 3, 2, 3]
 const GROUND_SCAN = preload("res://assets/art/scavenge/field/ground-gravel-diffuse.jpg")
 const GROUND_NORMAL = preload("res://assets/art/scavenge/field/ground-gravel-normal.jpg")
 const GROUND_ROUGHNESS = preload("res://assets/art/scavenge/field/ground-gravel-roughness.jpg")
@@ -34,8 +34,8 @@ const GROUND_LIGHT = preload("res://assets/art/scavenge/ground-light.gdshader")
 const CARDINAL := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
 const CAP_SIDES := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
 const ROCK_COLORS := [
-	Color("#767979"), Color("#818786"), Color("#69737a"), Color("#78747e"),
-	Color("#606b73"), Color("#6e7c75"), Color("#7d7886"), Color("#7f7d71"),
+	Color("#b58c6b"), Color("#b4aa8f"), Color("#ac6950"), Color("#827598"),
+	Color("#50677e"), Color("#59857a"), Color("#8a6996"), Color("#95935f"),
 ]
 const HABITAT_FOG := [
 	Color("#311b24"), Color("#24373d"), Color("#172a35"), Color("#272641"),
@@ -61,7 +61,7 @@ func populate(scene: Node3D, level: Level, tid: String, seed: int, prep: FieldPr
 	var accent := Game.type_color(tid) if not tid.is_empty() else Color("#8dbbd1")
 	var wreck_at := level.lander_at
 	var exit_at := level.center_of(level.exit)
-	var canyon := await _commit_canyon_mesh(slot, accent, wreck_at, exit_at, prep)
+	var canyon := await _commit_canyon_mesh(slot, accent, level, exit_at, prep)
 	if canyon == null:
 		return
 	canyon.name = "Canyon"
@@ -198,8 +198,11 @@ func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 				walls.add_vertex(far)
 
 
-func _commit_canyon_mesh(slot: int, accent: Color, wreck_at: Vector2, exit_at: Vector2, prep: FieldPreparation) -> MeshInstance3D:
-	ground.set_material(_canyon_material(slot, accent, wreck_at, exit_at, true))
+func _commit_canyon_mesh(slot: int, accent: Color, level: Level, exit_at: Vector2, prep: FieldPreparation) -> MeshInstance3D:
+	var wreck_at := level.lander_at
+	var soil := _canyon_material(slot, accent, wreck_at, exit_at, true)
+	soil.set_shader_parameter("bow", level.lander_bow)
+	ground.set_material(soil)
 	if not await prep.checkpoint():
 		return null
 	prep.add_terrain_faces(ground.commit_to_arrays()[Mesh.ARRAY_VERTEX])

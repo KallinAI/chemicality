@@ -29,7 +29,8 @@ func _build() -> void:
 	if recovered:
 		title_text = "CORE RECOVERED"
 	elif res.get("ending", false):
-		title_text = "TRANSMISSION SENT"
+		title_text = "LIFT-OFF"
+		preload("res://scripts/presentation/expedition_score.gd").ending(self)
 	var title := UI.label(title_text, 20, UI.WARN if res.get("ending", false) else accent)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(UI.place(title, 0, 8, 640, 26))
@@ -40,9 +41,14 @@ func _build() -> void:
 		var mc := Game.type_color(mt)
 		add_child(UI.place(UI.rich("{crown:%s}  %s MASTERY: every %s creature deals +10%% damage, forever." % [UI.hex(mc), Game.type_name(mt).to_upper(), Game.type_name(mt)], 10, mc.lightened(0.3), HORIZONTAL_ALIGNMENT_CENTER), 0, 48, 640, 14))
 	elif res.get("ending", false):
-		add_child(UI.place(UI.rich("{beacon}  The beacon is transmitting. Someone is going to hear it.", 9, UI.WARN, HORIZONTAL_ALIGNMENT_CENTER), 0, 48, 640, 14))
+		var ending := Game.field_message("Mara shuts the hatch. {partner} taps three times on my boot. We’re all going home.")
+		var passage := UI.label(ending, 9, UI.WARN)
+		passage.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		add_child(UI.place(passage, 0, 48, 640, 14))
 	elif res.get("first_clear", false):
 		var message := "%s core ready for Wreck Camp" % Game.type_name(core) if recovered else "A defense pennant goes up at Wreck Camp."
+		if Game.ridge_waiting(String(stage.get("region", ""))) and Game.pending_field_id() != "":
+			message = "The wreck is secure. Three taps from the ridge. Mara’s pod is still transmitting."
 		var camp_note := UI.label(message, 8, UI.ACCENT)
 		camp_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		add_child(UI.place(camp_note, 0, 48, 640, 13))
@@ -128,7 +134,7 @@ func _build() -> void:
 		x += cell_w
 	var rx: Dictionary = res.get("reactions", {})
 	if rx.is_empty():
-		add_child(UI.place(UI.label("No reactions this run: pair elements that react.", 7, UI.DIM), table_x + 10, cy + 44, table_w - 20, 10))
+		add_child(UI.place(UI.label("No reactions. Aim a compatible pair at the same bend.", 7, UI.DIM), table_x + 10, cy + 44, table_w - 20, 10))
 	else:
 		var parts := []
 		var total := 0
@@ -167,4 +173,4 @@ func _build() -> void:
 
 
 func _continue() -> void:
-	main.goto("hub", {"core_delivery": String(res.get("core", ""))})
+	main.goto("hub", {"core_delivery": String(res.get("core", "")), "show_camp": Game.pending_field_id() != ""})

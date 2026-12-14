@@ -1,59 +1,64 @@
 # Tower-defense mineral life
 
-The TD hostiles belong to the geological ecology in [FPS art direction](FPS_ART_DIRECTION.md).
-Their overhead bodies use broad cleavage planes, overlapping shale, fibrous stone joints,
-and exposed stress seams. There are no tracks, steel linkages, pistons, or chassis overlays.
-These are separately authored overhead silhouettes; the finished FPS meshes are untouched.
+The Crawler, Skitter, Brute and Titan use their animated [first-person rigs](FPS_ART_DIRECTION.md).
+An offline Godot scene records each walk from eight angles. A low three-quarter view keeps
+faces and foot placement visible even as an enemy follows a horizontal lane. The light and
+camera stay fixed to the battlefield during turns.
 
 | Kind | Recognition at battle scale | Locomotion |
 | --- | --- | --- |
-| Crawler | Six splayed roots around overlapping shale scutes; split leading aperture | Alternating tripods |
-| Skitter | Narrow asymmetric blade with three widely spaced contacts | Three-phase rapid gait and existing lateral drift |
-| Brute | Broad layered mantle with two chalk feeding lobes | Peristaltic peripheral foot lobes |
-| Titan | Four substantial buttresses around an off-center hollow carapace | Opposed planted steps |
-| Warden | Broad, tapering shell fan and two long cleaved flanks | Bracing shell spread over small stone feet |
-| Behemoth | Elongated mantle ending in a split mineral prow | Travelling foot pulse and forward feeding-lobe extension |
-| Colossus | Wide accretion colony with four anchors and a central geode fissure | Staggered heavy steps |
+| Crawler | Teal scutes, split face and amber pores | Six splayed legs in alternating tripods |
+| Skitter | Red, with two ivory-tipped quills | Quick three-foot gait with lateral drift |
+| Brute | Copper mantle and two pale feeding lobes | Twelve smaller lobes pulse along the flanks |
+| Titan | Tall violet shell with a turquoise fissure | Opposite pairs of heavy planted feet |
+| Warden | Green mineral fan, amber eyes and raised pincers | Four feet brace as the fan spreads |
+| Behemoth | Amber dorsal ridges and a pair of upturned tusks | Six feet support the heaving mantle |
+| Colossus | Blue geode chest and frost-tipped spires | Weight shifts onto the leading knuckles |
 
 ## Authoring
 
-Run `python3 tools/art/td_mineral_hostiles.py` with Python 3 and Pillow. The helper
-constructs deterministic mineral geometry and bakes it with fixed overhead lighting.
-It writes only `assets/art/expedition/td-mineral-hostiles-v1.png` and prints its checksum,
-byte count, per-frame alpha bounds, and distinct-pose counts. It needs no source models,
-Blender, GPU, network service, or FPS asset edits.
+Use Godot 4.7.2 with a graphics context, Python 3 and Pillow. Set `GODOT` if the executable
+is outside the search path. Start with an imported project and rerun the bake when a field
+rig, a material or one of the three tower-only forms changes.
 
-The atlas has seven rows in the table's order and sixteen gait frames per row. Each
-96×96 cell has an 80px nominal centered body and an 8px transparent gutter. Bounds are
-fit once across the complete cycle, never independently per frame. Fixed geometry seeds
-prevent facet flicker. The importer enables mipmaps and alpha-edge repair; retain the
-gutters to keep neighboring poses out of minified silhouettes.
+```sh
+godot --headless --import
+python3 tools/art/td_mineral_hostiles.py
+godot --headless --import
+```
 
-`scripts/battle/enemy_view.gd` selects a pose by route distance and the existing UID phase
-offset. Pause, stun, slow, speed changes, and deterministic replay therefore stay coupled
-to movement. The geometry is baked: drawing an enemy needs one atlas rectangle, without
-mesh construction, polygon triangulation, texture readback, or per-kind material creation.
-The obsolete mechanical cutout rig and its UID are removed.
+On a Linux machine without a display, run the middle command with
+`LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a python3 tools/art/td_mineral_hostiles.py`.
+The first and final imports can run headless. The middle command needs the Compatibility
+renderer to capture the mineral shader, lighting, limb contacts and stress seams.
 
-The prior nominal body lengths (14–22 logical pixels, with existing elite scaling),
-center pivot, route heading, skitter drift, hit flash, screen-space readout anchors, element
-marks, health bars, shield arcs, and boss/elite icons remain. Simulation radii and behavior
-are untouched. TD enemies have no separate attack-windup state; the forward split apertures
-and feeding lobes communicate direction without inventing an attack telegraph.
+`tools/art/td_field_bake.gd` instantiates the same actors as the field, advances them
+through a full stride to settle foot contacts and captures a second stride.
+`tools/art/td_boss.gd` builds the three tower-only bodies with the same mineral finish.
+The packer fits one pivot and scale across every view of a species and uses a shared
+palette for its walk. The only game asset it writes is
+`assets/art/expedition/td-mineral-hostiles-v1.png`.
+
+## Atlas and playback
+
+Each species occupies four rows in table order. Every row holds twelve poses for a
+straight heading followed by six poses for the adjacent diagonal. Rows start facing down,
+right, up and left. The briefer corner transitions use alternate frames of the full stride.
+Each cell measures 56 × 56 pixels with a nominal 48-pixel body and a transparent gutter.
+The 1008 × 1568 atlas is drawn near native resolution at 1280 × 720. Its import uses
+bilinear filtering without a mip chain.
+
+`scripts/battle/enemy_view.gd` picks a heading from the enemy’s lane and a pose from
+distance and a stable phase offset. Two atlas draws produce a ground shadow and the body.
+The hover area follows the visible size. Collision radii, route timing and damage remain
+in the battle simulation.
 
 ## Validation
 
-The generator checks all 112 poses for nonempty alpha bounds and a transparent frame
-border, and checks sixteen distinct poses for each kind. Regenerating must produce the
-same PNG bytes. A full-cycle pose must render identically to phase zero.
+The packer checks all 504 cells for unique poses within each species, clear borders and
+unclipped source renders. Use the same Godot, renderer and Pillow versions when comparing
+checksums across builds.
 
-Judge the running stage renderer at its 640×360 logical size, normally displayed at
-1280×720. Include all seven kinds, route corners, deployed companion attacks, hit flashes,
-a damaged target, an elite, and a shielded boss. Check both 1× and 3× stage speed and verify
-that stopping route distance stops the pose. A magnified atlas is useful for authoring;
-it cannot establish battle readability or browser frame pacing.
-
-This atlas is 1536×672 (1,032,192 source pixels), 442,938 PNG bytes, and 680,200 imported
-texture bytes with mipmaps under Godot 4.7.2. The former four TD textures total 3,349,004
-source pixels, 3,274,070 PNG bytes, and 3,461,804 imported bytes. Old source images are kept
-for historical references; packaging can omit them once no runtime references remain.
+Inspect actual battles at 640 × 360 and 1280 × 720. Check each species from the front,
+on horizontal paths and around corners. Include a shielded boss, an elite, hit flashes
+and a tightly packed wave. Check 1× and 3× speed and verify that pausing stops the gait.

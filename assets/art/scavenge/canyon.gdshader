@@ -51,17 +51,52 @@ void fragment() {
 	float grit = dot(grain, vec3(0.30, 0.56, 0.14));
 	float scanned_value = mix(0.21, dot(paint, vec3(0.30, 0.56, 0.14)), 0.57);
 	vec3 tint = stone.rgb / max(vec3(0.12), vec3(dot(stone.rgb, vec3(0.30, 0.56, 0.14))));
-	vec3 tone = mix(vec3(scanned_value), paint, 0.08) * tint * (0.73 + grit * 0.23);
+	vec3 tone = mix(vec3(scanned_value), paint, 0.32) * mix(vec3(1.0), tint, 0.65) * (0.73 + grit * 0.23);
 	float recess = (1.0 - cavity) * (1.0 - cap);
 	tone *= 1.0 - recess * 0.28;
 	// Only cavities retain runoff; avoid broad painted waves across dry faces.
 	vec3 deposit = vec3(0.51, 0.48, 0.40);
 	tone *= mix(vec3(1.0), deposit, recess * smoothstep(0.23, 0.55, grit) * 0.24);
 	float shade = mix(0.49, 1.03, smoothstep(0.38, 1.0, COLOR.r));
+	// Intermittent hematite and pale salt mark different floods across adjoining faces.
+	float bedding = p.y + p.z * 0.072 + sin(p.x * 0.29 + p.z * 0.17) * 0.21 + grit * 0.16;
+	float line = sin(bedding * 4.9 + 0.28 * sin(bedding * 10.2));
+	float exposure = (1.0 - cap) * smoothstep(0.18, 0.82, cavity);
+	float layer = smoothstep(0.44, 1.0, line) * exposure;
+	float seam = smoothstep(0.90, 0.998, -line) * exposure;
+	vec3 glow = vec3(0.0);
+	vec3 patina = vec3(0.77, 0.46, 0.34);
+	vec3 lip = vec3(0.075, 0.049, 0.028);
+	if (facies == 0 || facies == 1) {
+		float crust = smoothstep(0.27, 0.60, grit + 0.18 * cavity);
+		tone = mix(tone, vec3(0.55, 0.58, 0.51) * (0.4 + scanned_value), crust * 0.63);
+		patina = vec3(0.52, 0.77, 0.82);
+		lip = vec3(0.14, 0.17, 0.16);
+	} else if (facies == 2) {
+		float copper = smoothstep(0.55, 0.81, grit + 0.33 * recess);
+		tone = mix(tone, vec3(0.047, 0.23, 0.21), copper * 0.54);
+	} else if (facies == 3) {
+		patina = vec3(0.38, 0.62, 1.0);
+		lip = vec3(0.19, 0.23, 0.39);
+	} else if (facies == 4) {
+		float fissure = smoothstep(0.57, 0.95, recess + grit * 0.31);
+		glow = vec3(0.88, 0.11, 0.012) * fissure * smoothstep(0.27, 0.98, line);
+		tone *= 0.73;
+	} else {
+		patina = facies == 6 ? vec3(0.64, 0.52, 1.0) : vec3(0.40, 0.86, 0.67);
+		lip = facies == 7 ? vec3(0.38, 0.53, 0.046) : vec3(0.053, 0.33, 0.37);
+		float seep = smoothstep(0.45, 0.73, grit + recess * 0.34);
+		float crust = smoothstep(0.20, 0.56, grit + 0.45 * recess + 0.28 * scanned_value);
+		lip *= 0.22 + 0.78 * crust;
+		glow = lip * (seam * 0.69 + seep * 0.46) * (0.68 + 0.14 * sin(TIME * 1.23 + p.y * 3.22));
+	}
+	tone *= mix(vec3(1.0), patina, layer * 0.73);
+	tone += lip * seam;
+	EMISSION = glow * shade;
 	vec3 weathered = tone * shade;
 	float distant_ridge = step(COLOR.b + 0.24, COLOR.r);
 	vec3 far_stone = mix(vec3(0.29, 0.34, 0.40), vec3(0.47, 0.49, 0.49), clamp(surface.y * 0.5 + surface.x * 0.31 + grit * 0.12, 0.0, 1.0));
-	weathered = mix(weathered, far_stone, distant_ridge * 0.81);
+	weathered = mix(weathered, far_stone, distant_ridge * 0.54);
 	ALBEDO = weathered;
 	float mica = smoothstep(0.72, 0.87, grit) * smoothstep(0.56, 0.83, cavity);
 	ROUGHNESS = clamp(0.89 + recess * 0.09 - grit * 0.14 - mica * 0.23, 0.47, 0.98);
