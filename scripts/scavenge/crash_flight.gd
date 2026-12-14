@@ -32,7 +32,7 @@ func advance(camera: Camera3D, dt: float) -> bool:
 	camera.position += Vector3(-8.0 * falling, 0.0, 0.70 * sin(5.0 * t) * falling)
 	camera.rotate_object_local(Vector3.RIGHT, -0.52 * (1.0 - smoothstep(0.4, 1.0, t)) - 0.11 * sin(15.0 * hit) * shake)
 	camera.rotate_object_local(Vector3.BACK, -0.18 * falling + 0.05 * sin(6.0 * t) + 0.09 * sin(21.0 * hit) * shake)
-	gauge.text = "%02d m   ▼" % ceili(height)
+	gauge.text = "%02d m" % ceili(height)
 	gauge.visible = t < 1.0
 	warning.visible = t < 1.0
 	queue_redraw()
@@ -67,4 +67,7 @@ func _draw() -> void:
 			draw_line(Vector2(248,146+i*15), Vector2(260 if i==2 else 255,146+i*15), Color(GLASS,0.66), 1.0)
 		draw_polyline(PackedVector2Array([Vector2(275,176), Vector2(304,176), Vector2(311,182)]), GLASS, 1.3, true)
 	draw_set_transform(Vector2.ZERO)
+	var descent := PackedVector2Array([Vector2(419, 176), Vector2(427, 176), Vector2(423, 182)])
+	draw_polyline(descent + PackedVector2Array([descent[0]]), INK, 2.5, true)
+	draw_colored_polygon(descent, GLASS)
 	draw_circle(center, 3.0, orange, false, 1.4, true)
