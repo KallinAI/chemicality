@@ -7,7 +7,7 @@ const SUIT = preload("res://assets/art/scavenge/field/flight-pilot.glb")
 const Equipment = preload("res://scripts/scavenge/pilot_equipment.gd")
 
 var body := Terrain.instrument(SUIT)
-var shadow := Terrain.ground_light(Vector2.ZERO, 0.60, Color(0.02, 0.014, 0.028, 0.62), false)
+var shadow := Terrain.contact_shadow(0.69, Color(0.02, 0.014, 0.028, 0.62))
 var chest: Node3D
 var helmet: Node3D
 var symbiont: ShaderMaterial

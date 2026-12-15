@@ -39,11 +39,11 @@ static func populate(scene: Node3D, level: Level, seed_value: int, rock: Materia
 					_stone(st, Transform3D(basis, level.on_floor(p, -0.035)), Vector3(0.78, rng.randf_range(0.28, 0.84), 0.38), rng)
 					lodged_slabs += 1
 				for i in int(3 + collect * 8):
-					var reach := pow(rng.randf(), 2.0) * 1.35
+					var reach := pow(rng.randf(), 2.0) * (0.69 + collect * 0.72)
 					var p := edge + along * rng.randf_range(-0.94, 0.94) - inward * reach
 					if p.distance_to(level.center_of(level.start)) < 1.5 or p.distance_to(level.center_of(level.exit)) < 1.5:
 						continue
-					var radius := rng.randf_range(0.035, 0.17) * (1.0 - reach * 0.35)
+					var radius := rng.randf_range(0.066, 0.23) * (1.0 - reach * 0.48)
 					candidates += 1
 					var deposit := Vector4(p.x,p.y,radius,rng.randf_range(0.45,1.3))
 					if fragments.size() < 620:
@@ -59,8 +59,8 @@ static func populate(scene: Node3D, level: Level, seed_value: int, rock: Materia
 			return
 		var deposit := fragments[i]
 		var p := Vector2(deposit.x,deposit.y)
-		var frame := Transform3D(level.floor_basis(p) * Basis(Vector3.UP,rng.randf_range(0.0,TAU)),level.on_floor(p,-0.014))
-		_stone(_sector(sectors,p),frame,Vector3(deposit.z,minf(deposit.z*0.27,0.035),deposit.z*deposit.w),rng)
+		var frame := Transform3D(level.floor_basis(p) * Basis(Vector3.UP,rng.randf_range(0.0,TAU)),level.on_floor(p,-0.006))
+		_stone(_sector(sectors,p),frame,Vector3(deposit.z,minf(deposit.z*0.40,0.043),deposit.z*deposit.w),rng)
 	for st: SurfaceTool in sectors.values():
 		if not await prep.checkpoint():
 			return

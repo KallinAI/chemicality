@@ -8,13 +8,15 @@ const MAX_WIDTH := [4.5, 5.03, 5.4, 5.4, 3.85, 4.75, 5.1, 4.9]
 const CARDINAL := [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
 
 
-static func populate(scene: Node3D, level: Level, slot: int, seed_value: int, prep: FieldPreparation) -> void:
+static func populate(scene: Node3D, level: Level, slot: int, seed_value: int, prep: FieldPreparation, grove: AlienGrove) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + 60331
 	var grove_rng := RandomNumberGenerator.new()
 	grove_rng.seed = seed_value + 5443
 	var crowns: Array[Transform3D] = []
 	var shore: Array[Transform3D] = []
+	var crash := level.center_of(level.start)
+	var exit_at := level.center_of(level.exit)
 	var fans: Array[Dictionary] = []
 	var colonies: Array[Dictionary] = []
 	for y in range(1, level.size - 1):
@@ -32,13 +34,19 @@ static func populate(scene: Node3D, level: Level, slot: int, seed_value: int, pr
 				var tangent := inward.orthogonal()
 				var edge := level.center_of(cell) + inward * level.cell_size * 0.5
 				var exposure := 0.5 + 0.5 * sin(edge.dot(Vector2(0.17, 0.25)) + level.cliff_phase)
-				# Low fringe plants hug the wall below the survivor's sightline.
-				if exposure < 0.72 and grove_rng.randf() < 0.37:
-					var p := edge - inward * 0.22 + tangent * grove_rng.randf_range(-0.60, 0.60)
-					var height := grove_rng.randf_range(0.32, 0.83)
-					var width := grove_rng.randf_range(0.55, 0.91)
-					var shape := Basis(Vector3.UP, grove_rng.randf_range(0, TAU)).scaled_local(Vector3(width, height, width))
-					shore.append(Transform3D(shape, level.on_floor(p, -0.048)))
+				# Group colonies in sheltered pockets. Keep the shallow offshoots
+				# on the open side where a passing companion can brush them.
+				var near_crash := edge.distance_squared_to(crash) < 72.0
+				var chance := 0.53 if near_crash else 0.30 - exposure * 0.25
+				if grove_rng.randf() < chance and edge.distance_squared_to(exit_at) > 5.0 \
+						and edge.distance_squared_to(level.lander_at) > 3.7:
+					var spread := grove_rng.randf_range(-0.54, 0.54)
+					var p := edge - inward * 0.19 + tangent * spread
+					var height := grove_rng.randf_range(0.54, 1.04)
+					_sprout(shore, level, grove_rng, p, height)
+					if grove_rng.randf() < 0.62:
+						var offset := -0.54 if spread > 0.0 else 0.54
+						_sprout(shore, level, grove_rng, p + tangent * offset - inward * 0.26, height * 0.51)
 				var side := Vector2i(-step.y, step.x)
 				var broad := true
 				for offset in range(-1, 2):
@@ -126,7 +134,7 @@ static func populate(scene: Node3D, level: Level, slot: int, seed_value: int, pr
 	root.set_meta("mineral_fans", fan_count)
 	root.set_meta("porous_colonies", colony_count)
 	scene.add_child(root)
-	await AlienGrove.new().populate(root, slot, crowns, shore, level.size * level.cell_size, seed_value, prep)
+	await grove.populate(root, slot, crowns, shore, level.size * level.cell_size, seed_value, prep)
 	if prep.cancelled:
 		return
 	for st: SurfaceTool in sectors.values():
@@ -140,6 +148,12 @@ static func populate(scene: Node3D, level: Level, slot: int, seed_value: int, pr
 		node.set_meta("authored_environment", true)
 		node.mesh = st.commit()
 		root.add_child(node)
+
+
+static func _sprout(shore: Array[Transform3D], level: Level, rng: RandomNumberGenerator, at: Vector2, height: float) -> void:
+	var width := minf(1.12, height * rng.randf_range(0.92, 1.57))
+	var shape := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled_local(Vector3(width, height, width))
+	shore.append(Transform3D(shape, level.on_floor(at, -0.025)))
 
 
 static func _sector(sectors: Dictionary, at: Vector2) -> SurfaceTool:

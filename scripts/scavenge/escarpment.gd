@@ -85,25 +85,28 @@ static func _sector(sectors: Dictionary, at: Vector2) -> SurfaceTool:
 static func _horizon(st: SurfaceTool, center: Vector2, span: float, rng: RandomNumberGenerator, prep: FieldPreparation) -> void:
 	var phase := rng.randf_range(0.0, TAU)
 	var previous := PackedVector3Array()
-	for i in 129:
+	const SEGMENTS := 192
+	for i in SEGMENTS + 1:
 		if i % 16 == 0 and not await prep.checkpoint():
 			return
-		var a := TAU * (i % 128) / 128.0
+		var a := TAU * (i % SEGMENTS) / SEGMENTS
 		var ray := Vector2.from_angle(a)
 		var foot := span * 0.5 / maxf(absf(ray.x), absf(ray.y))
-		var ridge := 6.0 + 8.0 * pow(absf(sin(a * 6.0 + phase)), 0.65) + 3.0 * sin(a * 19.0)
+		var teeth := sin(a * 35.0 + phase) + 0.54 * sin(a * 79.0)
+		var ridge := 6.0 + 9.0 * pow(absf(sin(a * 6.0 + phase)), 0.65) + 3.0 * sin(a * 19.0)
+		ridge += 2.45 * teeth
 		# Seal the gap below the skyline even from the top of a flooded terrace.
 		var row := PackedVector3Array()
 		for band in 6:
 			var t := (band - 2) / 3.0
-			var distance_from_edge := 29.0 + t * 19.0
+			var distance_from_edge := 29.0 + t * (19.0 + 4.0 * teeth)
 			var elevation := ridge * t - 0.3
 			if band == 0:
 				distance_from_edge = -0.8
 				elevation = -0.47
 			elif band == 1:
 				distance_from_edge = 10.0
-				elevation = 1.94 + 1.64 * sin(a * 15.0 + phase)
+				elevation = 2.4 + 1.64 * sin(a * 15.0 + phase) + 0.62 * teeth
 			var p := center + ray * (foot + distance_from_edge)
 			row.append(Vector3(p.x, elevation, p.y))
 		if not previous.is_empty():

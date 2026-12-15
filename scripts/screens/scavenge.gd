@@ -81,6 +81,7 @@ var field_environment: Environment
 var muzzle_light: OmniLight3D
 var world_view: SubViewport
 var world: Node3D
+var grove: Terrain.AlienGrove
 var preparation: FieldPreparation
 var preparing_optics := false
 var prepare_web_draws := OS.has_feature("web") or "--perf-web-warmup" in OS.get_cmdline_user_args()
@@ -298,6 +299,7 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 	await builder.populate(terrain, sim.level, tid, run_seed, preparation)
 	if preparation.cancelled:
 		return
+	grove = builder.grove
 	preparation.progress.emit("Mapping cover…")
 	terrain_faces = preparation.terrain_faces
 	terrain_bounds = preparation.terrain_bounds
@@ -2621,6 +2623,7 @@ func _sync_partner(dt: float) -> void:
 
 
 func _sync_world(dt: float) -> void:
+	grove.brush(sim.pos, sim.companion_at if companion_actor != null else Vector2.ZERO)
 	if tapping > 0 and sim.time >= next_tap:
 		sfx.tap(3 - tapping)
 		tapping -= 1

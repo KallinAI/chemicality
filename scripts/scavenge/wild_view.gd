@@ -122,7 +122,7 @@ func _init(model: Dictionary, at: Vector2, ground: Level, equipped := false) -> 
 			"brineback": _cast_point = Vector3(0, 0.041, -0.301)
 			"lanternray": _cast_point = Vector3(0.151, 0.225, -0.332)
 			"anvilwing": _cast_point = Vector3(0, 0.018, -0.312)
-	var shadow := preload("res://scripts/scavenge/terrain.gd").ground_light(Vector2.ZERO, size * 0.52, Color(0.04,0.03,0.05,0.76), false)
+	var shadow := preload("res://scripts/scavenge/terrain.gd").contact_shadow(size * 0.72, Color(0.04, 0.03, 0.05, 0.76))
 	add_child(shadow)
 
 

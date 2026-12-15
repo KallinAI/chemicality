@@ -14,11 +14,11 @@ const BED_ROWS := [0.0, 0.12, 0.82, 0.95]
 const RECESS := [0.66, 1.0, 0.03, -0.44]
 const COLUMNS := 7
 # Baked shade where a course ends at the foot or under the shoulder, and on the chipped bevel.
-const FOOT_SHADE := Color(0.93, 0.93, 0.93)
+const FOOT_SHADE := Color(0.58, 0.58, 0.58)
 const SHOULDER_SHADE := Color(0.967, 0.967, 0.967)
 const BEVEL_SHADE := Color(0.96, 0.96, 0.96)
 # Floor shade reads cells this far left of the map and `REACH` rows below it.
-const MARGIN := 3
+const MARGIN := 4
 const REACH := 4
 
 var level: Level
@@ -46,6 +46,7 @@ var _normals := PackedVector2Array()
 var _projection := PackedFloat32Array()
 var _datum := PackedFloat32Array()
 var _fold := PackedFloat32Array()
+var _hollows := PackedFloat32Array()
 var _envelopes := PackedFloat64Array()
 var _planes := PackedFloat64Array()
 var _heights := PackedFloat64Array()
@@ -81,6 +82,7 @@ func _init(ground: Level) -> void:
 	_projection.resize(COLUMNS)
 	_datum.resize(COLUMNS)
 	_fold.resize(COLUMNS)
+	_hollows.resize(COLUMNS)
 	_envelopes.resize(COLUMNS)
 	_planes.resize(COLUMNS)
 	_heights.resize(BED_ROWS.size())
@@ -158,14 +160,15 @@ func _solid_side(vertex: Vector2i, owner: Vector2i) -> Vector2:
 static func _rim_inset(at: Vector2, phase: float) -> float:
 	# Broad gullies cross cell boundaries; corners sample the same weathering field.
 	var gully := pow(0.5 + 0.5 * sin(at.dot(Vector2(0.47, 0.32)) + phase), 2.0)
-	return 0.20 + gully * 0.77 + 0.09 * sin(at.dot(Vector2(1.31, -0.83)))
+	return 0.24 + gully * 0.62 + 0.10 * sin(at.dot(Vector2(1.31, -0.83)))
 
 
 func _eroded_rim(cell: Vector2i) -> float:
 	var at := Vector2(cell) * level.cell_size
 	var joint := absf(sin(at.dot(Vector2(0.48, -0.31)) + level.cliff_phase))
-	var wear := 0.30 + 0.70 * sin(at.dot(Vector2(0.17, 0.23)) + level.cliff_phase)
-	return level.rim_height(cell) + joint * joint * wear
+	var bench := sin(at.dot(Vector2(0.17, 0.23)) + level.cliff_phase)
+	var fin := smoothstep(0.43, 0.98, joint) * smoothstep(-0.56, 0.86, bench)
+	return level.rim_height(cell) + 1.48 * fin + 0.37 * bench
 
 
 func crest(vertex: Vector2i, owner: Vector2i) -> Vector3:
@@ -179,6 +182,7 @@ func crest(vertex: Vector2i, owner: Vector2i) -> Vector3:
 
 func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geology: int) -> PackedVector3Array:
 	var direction := Vector2(end - start)
+	var inward := direction.orthogonal()
 	var normal_a := _solid_side(start, owner)
 	var normal_b := _solid_side(end, owner)
 	var cell_size := level.cell_size
@@ -188,10 +192,10 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 	rng.seed = hash(Vector3i(start.x + end.x, start.y + end.y, roundi(phase * 1000)))
 	var split := rng.randf_range(0.26, 0.72)
 	var width := rng.randf_range(0.048, 0.115)
-	var gap := 0.15 + 0.72 * pow(rng.randf(), 1.4)
+	var gap := 0.045 + 0.88 * pow(rng.randf(), 1.8)
 	var lean := rng.randf_range(-0.35, 0.35)
 	var slip := rng.randf_range(-0.21, 0.21)
-	var debris := rng.randf() < 0.58
+	var debris := rng.randf() < 0.67
 	var columns := _columns
 	columns[1] = split * 0.46
 	columns[2] = split - width
@@ -208,6 +212,7 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 	var projection := _projection
 	var datum := _datum
 	var fold := _fold
+	var hollows := _hollows
 	var envelopes := _envelopes
 	var planes := _planes
 	var crest_a := rims[origin + start.y * row_length + start.x]
@@ -226,18 +231,24 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 			bank = normal_b
 		var envelope := 4.0 * u * (1.0 - u)
 		var cleft := gap if j == 3 else 0.0
-		var tilt := bank * (_rim_inset(p, phase) + envelope * (cleft * 0.52 + 0.12))
+		var bend := p.dot(Vector2(0.48, 0.34)) + phase
+		# One windward hollow crosses several cells. Its depth and cap line
+		# depend only on position at a shared edge, including a diagonal fork.
+		var hollow := smoothstep(-0.58, 0.86, sin(bend * 0.71 + 0.52 * sin(p.x * 0.86)))
+		var inset := _rim_inset(p, phase) + envelope * (cleft * 0.43 + 0.07 - 0.14 * hollow)
 		var flank := 0.0 if u <= split else slip
-		var rim := p + tilt + direction * (envelope * lean * 0.36)
-		var y := lerpf(crest_a, crest_b, u) + envelope * (flank * 0.64 - cleft * 1.15)
-		var foot := p + bank * (0.035 + 0.08 * envelope + cleft * 0.11)
-		var base := level.on_floor(foot, -0.08)
+		var rim := p + bank * inset + direction * (envelope * lean * 0.58)
+		var y := lerpf(crest_a, crest_b, u) + envelope * (flank * 0.86 + 0.25 * sin(bend * 2.45) - cleft * 0.89)
+		var foot := p + bank * (0.11 + 0.21 * hollow + 0.12 * envelope + cleft * 0.17)
+		var base := level.on_floor(foot, -0.14)
 		toe[j] = base
 		if j == 0 or j == COLUMNS - 1:
 			y = crest_a if j == 0 else crest_b
+		else:
+			y = maxf(y, base.y + 0.36)
 		var top := Vector3(rim.x, y, rim.y)
 		crown[j] = top
-		var wear := 0.115 + 0.065 * sin(p.dot(Vector2(0.61,-0.43)) + phase)
+		var wear := minf(inset - 0.045, 0.115 + 0.065 * sin(p.dot(Vector2(0.61, -0.43)) + phase))
 		shoulder[j] = top - Vector3(bank.x * wear, wear * 1.17, bank.y * wear)
 		normals[j] = bank
 		var weights := (bank * bank) * (bank * bank)
@@ -245,7 +256,8 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 		var dip := p.x*bedding.y + p.y*bedding.z + 0.72*sin(p.dot(Vector2(0.18,-0.14)) + phase)
 		dip += 0.12 * sin(p.dot(Vector2(0.52,0.37)) + phase) + envelope * flank * 0.84
 		datum[j] = dip
-		fold[j] = p.dot(Vector2(0.48, 0.34)) + phase
+		fold[j] = bend
+		hollows[j] = (0.09 + hollow * 0.63) * smoothstep(0.3, 2.5, y - base.y)
 		min_bed = minf(min_bed, (base.y - dip) / thickness)
 		max_bed = maxf(max_bed, (y - dip) / thickness)
 		envelopes[j] = envelope
@@ -255,8 +267,8 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 	# triplanar mapping on the unaligned talus. Face axes occupy [1, 2].
 	for j in COLUMNS - 1:
 		var uvs := _quad_uvs[j]
-		var near := Vector2(projection[j], 0.0)
-		var far := Vector2(projection[j + 1], 0.0)
+		var near := Vector2(projection[j], datum[j])
+		var far := Vector2(projection[j + 1], datum[j + 1])
 		uvs[0] = near
 		uvs[1] = far
 		uvs[2] = far
@@ -328,18 +340,20 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 					var face_plane := planes[j] + 0.11 * sin(beat + crease)
 					var exposed := smoothstep(0.0, 0.38, y-low) * smoothstep(0.0, 0.18, high-y)
 					var p := foot.lerp(ridge, t)
-					var scour := 0.17 * pow(0.5 + 0.5 * sin(crease * 1.7 + y * 0.37), 2.0)
+					# A narrow hard shelf projects above the wind-cut lower bed.
+					var scour := hollows[j] * (1.0 - smoothstep(0.44, 0.76, t))
 					var displacement := bank * (recess + joint + face_plane + scour)
-					displacement += direction * (envelope * (0.12*sin(y*1.12 + crease) + lean*(t-0.5)))
+					displacement += direction * (envelope * (0.13*sin(y*1.12 + crease) + lean*(t-0.5)*1.35))
 					p += Vector3(displacement.x, 0.0, displacement.y) * exposed
-					# Do not let a resistant lip protrude into the walkable cell.
-					var edge_point := at + direction * (cell_size * columns[j])
-					var setback := (Vector2(p.x, p.z) - edge_point).dot(bank)
-					if setback < 0.025:
-						p += Vector3(bank.x, 0.0, bank.y) * (0.025 - setback)
+					# Measure against the actual cell edge. At a corner, move along
+					# the shared bisector so both adjoining faces stay welded.
+					var depth := (Vector2(p.x, p.z) - at).dot(inward)
+					if depth < 0.025 or depth > cell_size - 0.025:
+						var shift := (clampf(depth, 0.025, cell_size - 0.025) - depth) / bank.dot(inward)
+						p += Vector3(bank.x, 0.0, bank.y) * shift
 					p.y = y
 					points[slot] = p
-					var shade := 0.93 + 0.037*t - (0.13*bed_strength*maxf(RECESS[k],0.0) + joint*0.51)*exposed
+					var shade := 0.93 + 0.037*t - (0.23*bed_strength*maxf(RECESS[k],0.0) + joint*0.42 + scour*0.31)*exposed
 					shades[slot] = Color(shade, shade, shade)
 				slot += COLUMNS
 		for course in range(first_course, courses + 1):
@@ -413,7 +427,7 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 ## Fallen wedges sit in the recess at the foot of the parent face. Keep the
 ## whole pile behind the cell boundary so the visible scree preserves clearance.
 func _spalls(st: SurfaceTool, at: Vector2, along: Vector2, split: float, geology: int) -> void:
-	const FOOT := Color(0.78, 0.78, 0.78)
+	const FOOT := Color(0.50, 0.50, 0.50)
 	const BELT := Color(0.90, 0.90, 0.90)
 	const TOP := Color(0.95, 0.95, 0.95)
 	var rng := _rng
@@ -421,11 +435,11 @@ func _spalls(st: SurfaceTool, at: Vector2, along: Vector2, split: float, geology
 	var inward := Vector2(along.y, -along.x)
 	# Talus is unaligned: a zero projection axis for every vertex of the pile.
 	st.set_uv(Vector2.ZERO)
-	for i in rng.randi_range(3, 6):
-		var radius := rng.randf_range(0.19, 0.43) * (1.0 if i == 0 else 0.48)
-		var depth := radius * rng.randf_range(0.56, 0.86)
+	for i in rng.randi_range(3, 5):
+		var radius := rng.randf_range(0.31, 0.62) * (1.0 if i == 0 else 0.45)
+		var depth := radius * rng.randf_range(0.43, 0.73)
 		var length := clampf(split*cell_size+rng.randf_range(-0.85,0.85), radius+0.04, cell_size-radius-0.04)
-		var center := at + along*length + inward*(depth+rng.randf_range(0.024,0.17))
+		var center := at + along*length + inward*(depth+rng.randf_range(0.008,0.065))
 		var height := radius * rng.randf_range(0.59, 1.38) * (0.69 if geology == 2 else 1.0)
 		var grade := level.floor_height(center)
 		var bottom := PackedVector3Array()
@@ -439,7 +453,7 @@ func _spalls(st: SurfaceTool, at: Vector2, along: Vector2, split: float, geology
 			var local := Vector2.from_angle(angle)*rng.randf_range(0.72,1.0)
 			var offset := along*local.x*radius + inward*local.y*depth
 			var p := center + offset
-			bottom.append(Vector3(p.x,grade-0.09,p.y))
+			bottom.append(Vector3(p.x,grade-0.17,p.y))
 			belt.append(Vector3(p.x,grade+height*(0.54 + local.x*pitch),p.y))
 			p = center + offset * rng.randf_range(0.61,0.88)
 			top.append(Vector3(p.x,grade+height*(0.92 + local.x*pitch + local.y*0.21),p.y))

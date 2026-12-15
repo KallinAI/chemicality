@@ -38,7 +38,7 @@ func _init(enemy: Dictionary, ground: Terrain.Level = null) -> void:
 	kind = String(enemy["kind"])
 	at = enemy["pos"]
 	var width := Sim.hit_radius(enemy)
-	shadow = Terrain.ground_light(Vector2.ZERO, width * 1.54, Color(0.01, 0.02, 0.03, 0.65), false)
+	shadow = Terrain.contact_shadow(width * 1.76, Color(0.01, 0.02, 0.03, 0.65))
 	add_child(shadow)
 	rig.scale.x = BODY_WIDTH.get(kind, 1.0)
 	add_child(rig)

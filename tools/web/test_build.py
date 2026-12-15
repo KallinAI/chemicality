@@ -54,6 +54,8 @@ class CreatureArtworkTests(unittest.TestCase):
         references = set()
         for path in (ROOT / "scripts").rglob("*.gd"):
             references.update(re.findall(r'res://assets/art/scavenge/[\w-]+\.gdshader\b', path.read_text()))
+        for shader in (ROOT / "assets/art/scavenge").glob("*.gdshader"):
+            references.update(re.findall(r'#include "(res://[^"]+\.gdshaderinc)"', shader.read_text()))
         self.assertTrue(references)
         for reference in sorted(references):
             with self.subTest(shader=reference):

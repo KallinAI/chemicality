@@ -8,6 +8,8 @@ const Banks = preload("res://scripts/scavenge/banks.gd")
 const CliffFace = preload("res://scripts/scavenge/cliff_face.gd")
 const Escarpment = preload("res://scripts/scavenge/escarpment.gd")
 const EnvironmentDetail = preload("res://scripts/scavenge/environment_detail.gd")
+const AlienGrove = preload("res://scripts/scavenge/alien_grove.gd")
+const FieldLighting = preload("res://scripts/scavenge/field_lighting.gd")
 const GROUND_SCAN = preload("res://assets/art/scavenge/field/ground-gravel-diffuse.jpg")
 const GROUND_NORMAL = preload("res://assets/art/scavenge/field/ground-gravel-normal.jpg")
 const GROUND_ROUGHNESS = preload("res://assets/art/scavenge/field/ground-gravel-roughness.jpg")
@@ -20,10 +22,6 @@ const GROUND_LIGHT = preload("res://assets/art/scavenge/ground-light.gdshader")
 
 const CARDINAL := [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
 const CAP_SIDES := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
-const ROCK_COLORS := [
-	Color("#b58c6b"), Color("#b4aa8f"), Color("#ac6950"), Color("#827598"),
-	Color("#50677e"), Color("#59857a"), Color("#8a6996"), Color("#95935f"),
-]
 const HABITAT_FOG := [
 	Color("#311b24"), Color("#24373d"), Color("#172a35"), Color("#272641"),
 	Color("#1b2732"), Color("#142f29"), Color("#312139"), Color("#2b3020"),
@@ -34,6 +32,7 @@ static var _field_metal: ShaderMaterial
 static var _field_fabric: ShaderMaterial
 ## Survey these surfaces on the CPU before committing the mesh to the renderer.
 var ground := SurfaceTool.new()
+var grove := AlienGrove.new()
 # Keep individual wall uploads small and let the renderer cull unseen chambers.
 const SECTOR_CELLS := 10
 var wall_sectors: Dictionary[Vector2i, SurfaceTool] = {}
@@ -59,7 +58,7 @@ func populate(scene: Node3D, level: Level, tid: String, seed: int, prep: FieldPr
 	var rock := _canyon_material(slot, accent, wreck_at, exit_at)
 	if not await prep.checkpoint():
 		return
-	await Banks.populate(scene, level, slot, seed, prep)
+	await Banks.populate(scene, level, slot, seed, prep, grove)
 	if prep.cancelled:
 		return
 	prep.refresh_view()
@@ -89,6 +88,18 @@ func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 	var crests := cliffs.crests
 	var span := cliffs.row_length
 	# Four neighbouring cells share each floor vertex and its baked cliff shade.
+	# Sample the same bearing as the sun. Interpolating adjacent cells softens
+	# the edge of a distant cliff, even when the shadow map is disabled.
+	var azimuth := deg_to_rad(FieldLighting.AZIMUTH)
+	var rise := level.cell_size * tan(deg_to_rad(FieldLighting.ELEVATION[slot])) / cos(azimuth)
+	var offsets := PackedInt32Array()
+	var weights := PackedFloat32Array()
+	var heights := PackedFloat32Array()
+	for row in CliffFace.REACH:
+		var west := -(row + 0.5) * tan(azimuth) - 0.5
+		offsets.append(row * span - 1 - floori(west))
+		weights.append(west - floorf(west))
+		heights.append((row + 0.5) * rise)
 	var stride := level.size + 1
 	var floor_vertices := PackedVector3Array()
 	var floor_shades := PackedColorArray()
@@ -99,15 +110,13 @@ func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 		for x in stride:
 			floor_vertices.append(level.on_floor(Vector2(x, y) * level.cell_size))
 			var openings := 4 - solid[at] - solid[at - 1] - solid[at - span] - solid[at - span - 1]
-			var occlusion := 0.0
-			# Bake broad cliff shade into the floor so it continues beyond the near shadow map.
-			for step in range(1,5):
-				var cast := at + step * span - roundi(step * 0.74)
-				if solid[cast] == 1:
-					occlusion = maxf(occlusion, clampf((reliefs[cast] - step * 0.85) * 0.16,0.0,0.46))
-			var value := (0.69 + openings * 0.074) * (1.0 - occlusion)
-			# Red retains baked shade; green locates deposited scree at the bank.
-			floor_shades.append(Color(value, 1.0 - openings * 0.25, 0.0))
+			var shade := 0.0
+			for row in offsets.size():
+				var cast := at + offsets[row]
+				var a := smoothstep(-0.35, 1.35, reliefs[cast] - heights[row])
+				var b := smoothstep(-0.35, 1.35, reliefs[cast - 1] - heights[row])
+				shade = maxf(shade, lerpf(a, b, weights[row]))
+			floor_shades.append(Color(shade, 1.0 - openings * 0.25, 0.0))
 			at += 1
 	var quad := PackedVector3Array()
 	quad.resize(4)
@@ -224,7 +233,7 @@ static func _facing(a: Vector3, b: Vector3, c: Vector3) -> Vector3:
 static func _canyon_material(slot: int, accent: Color, wreck_at: Vector2, exit_at: Vector2, floor_surface := false) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = SEDIMENT if floor_surface else CANYON
-	var base: Color = ROCK_COLORS[slot]
+	var base: Color = FieldLighting.ROCK_COLORS[slot]
 	var art := Visuals.canyon_art(slot)
 	mat.set_shader_parameter("facies",slot)
 	mat.set_shader_parameter("relief_art", GROUND_NORMAL if floor_surface else Visuals.texture(art.relief))
@@ -262,6 +271,12 @@ static func instrument(scene: PackedScene) -> Node3D:
 					_field_fabric.set_shader_parameter("wear", preload("res://assets/art/scavenge/armor-wear-v1.png"))
 				piece.set_surface_override_material(surface, _field_fabric)
 	return instance
+
+
+static func contact_shadow(radius: float, color: Color) -> MeshInstance3D:
+	var shadow := ground_light(Vector2.ZERO, radius, color, false)
+	shadow.mesh.material.set_shader_parameter("contact", true)
+	return shadow
 
 
 static func ground_light(at: Vector2, radius: float, color: Color, ring: bool, level: Level = null) -> MeshInstance3D:

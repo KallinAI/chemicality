@@ -246,6 +246,33 @@ func check_briefing() -> void:
 	await process_frame
 
 
+func check_landscape(field) -> void:
+	var canyon: MeshInstance3D = field.world.find_child("Canyon", true, false)
+	var level = field.sim.level
+	var intrusions := 0
+	for section: MeshInstance3D in canyon.get_children():
+		for point: Vector3 in section.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+			var at := Vector2(point.x, point.z)
+			var cell: Vector2i = level.cell_at(at)
+			if level.is_open(cell):
+				var offset: Vector2 = (at - level.center_of(cell)).abs()
+				if maxf(offset.x, offset.y) < level.cell_size * 0.5 - 0.001:
+					intrusions += 1
+	check(canyon.get_child_count() > 0 and intrusions == 0, "cliff bevels and fallen rock stay outside walkable cells")
+	var plants: Node = field.world.find_child("CleavageColonies", true, false)
+	var materials := {}
+	for batch: MultiMeshInstance3D in plants.find_children("*", "MultiMeshInstance3D", true, false):
+		var mesh := batch.multimesh.mesh
+		for index in mesh.get_surface_count():
+			materials[mesh.surface_get_material(index)] = true
+	var pilot: Vector2 = field.sim.pos
+	var companion: Vector2 = field.sim.companion_at
+	var visitors := Vector4(pilot.x, pilot.y, companion.x, companion.y)
+	field._sync_world(0.0)
+	check(materials.size() >= 2 and materials.keys().all(func(mat): return mat.get_shader_parameter("visitors") == visitors),
+		"stems and translucent membranes respond to the same pilot and companion positions")
+
+
 func check_field_directions() -> void:
 	var game = root.get_node("Game")
 	var main = load("res://scenes/main.tscn").instantiate()
@@ -261,6 +288,7 @@ func check_field_directions() -> void:
 		await process_frame
 	field._begin()
 	field.set_process(false)
+	check_landscape(field)
 	var sim = field.sim
 	var route = sim.fieldwork
 	var first: Vector2 = route.station()

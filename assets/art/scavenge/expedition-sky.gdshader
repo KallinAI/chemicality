@@ -7,6 +7,7 @@ uniform vec3 sun_direction;
 uniform float cloud_cover;
 uniform int habitat;
 uniform vec4 haze : source_color;
+uniform vec4 ground_color : source_color;
 uniform vec3 moon_dir = vec3(-0.86,0.34,-0.39);
 
 void sky() {
@@ -24,7 +25,9 @@ void sky() {
 	sky_color += vec3(0.32,0.26,0.18)*pow(daylight,64.0);
 	sky_color += vec3(2.6,2.30,1.95)*smoothstep(0.99989,0.99996,daylight);
 	if (ray.y < 0.0) {
-		sky_color = mix(haze.rgb*0.67,vec3(0.13,0.115,0.10),smoothstep(0.0,0.48,-ray.y));
+		// The lower hemisphere reflects the local rock onto downward-facing surfaces.
+		vec3 bounce = mix(vec3(0.12, 0.13, 0.16), ground_color.rgb, 0.32);
+		sky_color = mix(haze.rgb * 0.58, bounce, smoothstep(0.0, 0.42, -ray.y));
 	}
 	vec3 moon = normalize(moon_dir);
 	vec3 right = normalize(cross(moon,vec3(0.0,1.0,0.0)));

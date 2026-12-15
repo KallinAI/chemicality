@@ -35,14 +35,14 @@ void fragment() {
 	float macro = 0.5 + 0.18 * sin(world.x * 0.19 + sin(world.z * 0.14));
 	// Green is the surveyed bank proximity. Fallen fragments collect beside
 	// actual walls, leaving quieter fine sediment through the traversable lane.
-	float bank = smoothstep(0.08, 0.69, COLOR.g);
-	float lag = bank * smoothstep(0.30, 0.62, macro);
+	float fragments = dot(bank_rock, vec3(0.30, 0.56, 0.14));
+	float bank = smoothstep(0.015, 0.55, COLOR.g);
+	float lag = smoothstep(0.24, 0.67, COLOR.g + 0.25 * fragments + 0.17 * macro);
 	vec3 rock_tint = stone.rgb / max(0.14, dot(stone.rgb, vec3(0.30, 0.56, 0.14)));
 	float soil_value = dot(soil, vec3(0.30, 0.56, 0.14));
 	vec3 tone = mix(vec3(soil_value), soil, 0.47) * vec3(0.76, 0.81, 0.85);
 	// Loose fines take their color from the parent rock, strongest along the banks.
 	tone *= mix(vec3(1.0), rock_tint, 0.24 + bank * 0.24 + patch * 0.14);
-	tone = mix(tone, bank_rock * vec3(0.84, 0.90, 0.94), lag * 0.47);
 	float value = dot(tone, vec3(0.30, 0.56, 0.14));
 	vec2 slope_a = transpose(bearing) * (normal_a.xy / max(0.25,normal_a.z));
 	vec2 slope_b = transpose(counter_bearing) * (normal_b.xy / max(0.25,normal_b.z));
@@ -67,8 +67,8 @@ void fragment() {
 		tone *= 1.0 - 0.38 * veins.g;
 		tone += vec3(0.065, 0.20, 0.18) * veins.b * bank;
 	} else if (facies == 2) {
-		float oxide = smoothstep(0.43, 0.78, pocket + 0.22 * bank_rock.r);
-		tone *= mix(vec3(0.40, 0.79, 0.88), vec3(1.21, 0.54, 0.31), oxide);
+		float oxide = smoothstep(0.37, 0.83, pocket + 0.18 * fragments);
+		tone *= mix(vec3(0.43, 0.77, 0.86), vec3(1.14, 0.58, 0.36), oxide);
 		tone *= 1.0 - veins.g * 0.49;
 		tone += vec3(0.34, 0.24, 0.10) * veins.b * smoothstep(0.34, 0.66, macro);
 	} else if (facies == 3) {
@@ -97,9 +97,10 @@ void fragment() {
 		float threshold = marsh ? 0.48 : 0.63;
 		wet = low * smoothstep(threshold - 0.02, threshold + 0.02, coverage);
 		float edge = low * (1.0 - smoothstep(0.0, 0.024, abs(coverage - threshold)));
-		float wave = sin(world.x * 11.0 + world.z * 6.2 + TIME * 1.37 + patch * 7.8);
-		float swell = sin(world.z * 15.0 + world.x * 3.4 - TIME * 1.09 + macro * 11.8);
-		vec3 water_normal = normalize(mat3(VIEW_MATRIX) * (surface + vec3(wave, 0.0, swell) * 0.032));
+		float wave = sin(world.x * 9.0 + world.z * 5.2 + TIME * 1.37 + patch * 7.8);
+		float swell = sin(world.z * 14.0 + world.x * 3.4 - TIME * 1.09 + macro * 11.8 + wave * 1.32);
+		vec3 ripple = vec3(wave + swell * 0.54, 0.0, swell - wave * 0.64);
+		vec3 water_normal = normalize(mat3(VIEW_MATRIX) * (surface + ripple * 0.021 + offset * 0.12));
 		NORMAL = normalize(mix(NORMAL, water_normal, wet * 0.98));
 		float sky = pow(clamp(1.0 - dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
 		vec3 brine = marsh ? vec3(0.021, 0.14, 0.155) : vec3(0.12, 0.24, 0.053);
@@ -116,7 +117,11 @@ void fragment() {
 	float drift = smoothstep(0.12, 0.88, sin(channel * 4.2));
 	float rim = smoothstep(0.93, 0.99, sin(channel * 4.2));
 	vec3 iron = mix(vec3(0.42, 0.55, 0.58), rock_tint * vec3(0.80, 0.63, 0.48), bank);
-	tone *= mix(vec3(1.0), iron, (drift * 0.39 + bank * 0.43) * (1.0 - wet));
+	tone *= mix(vec3(1.0), iron, (drift * 0.34 + bank * 0.21) * (1.0 - wet));
+	// Mix in the same broken stone as the faces after local deposits have
+	// colored the lane. Dry grains reach further out at the water's edge.
+	vec3 rubble = bank_rock * mix(vec3(0.78, 0.85, 0.92), rock_tint, 0.46);
+	tone = mix(tone, rubble, lag * (0.74 - 0.33 * wet));
 	tone += vec3(0.072, 0.059, 0.043) * rim * (0.5 + patch);
 	// The pressure wave scoured the fines off the bedrock. The hot rims break
 	// into smaller streaks as the lander bounced, ending at the two bent skids.
@@ -134,9 +139,16 @@ void fragment() {
 		tone = mix(tone, bank_rock * vec3(0.26, 0.18, 0.15), rut * 0.88);
 		tone += vec3(0.17, 0.071, 0.021) * lip * runout * bounce;
 	}
-	ALBEDO = tone * mix(0.62, 1.0, smoothstep(0.34, 1.0, COLOR.r));
-	ROUGHNESS = mix(clamp(scanned_roughness,0.52,1.0), 0.23, wet);
-	SPECULAR = mix(0.20, 0.48, wet);
+	vec2 hull = vec2(dot(delta, vec2(bow.y, -bow.x)), along) / vec2(1.24, 2.04);
+	float contact = 1.0 - smoothstep(0.42, 1.06, length(hull));
+	// Preserve sky fill in the cast shadow and darken only the wall contact.
+	tone *= mix(vec3(1.0), vec3(0.58, 0.76, 0.96), COLOR.r);
+	tone *= (1.0 - 0.38 * bank * bank) * (1.0 - 0.57 * contact);
+	ALBEDO = tone;
+	// Broaden the reflection at grazing angles so the route stays visible
+	// when the low sun lines up with the player on a glassy terrace.
+	ROUGHNESS = mix(clamp(scanned_roughness, 0.52, 1.0), facies == 6 ? 0.47 : 0.34, wet);
+	SPECULAR = mix(0.20, 0.35, wet);
 	float amber = 1.0 - smoothstep(0.3, 3.6, distance(world, wreck_at));
 	float blue = 1.0 - smoothstep(0.2, 3.4, distance(world, beacon_at));
 	EMISSION = glow + tone * (vec3(0.86, 0.34, 0.12) * amber + vec3(0.15, 0.82, 0.91) * blue) * 0.20;
