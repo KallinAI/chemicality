@@ -37,6 +37,7 @@ var loading_layer: CanvasLayer
 var loading_label: Label
 var loading_progress: ProgressBar
 var previous_process_mode := Node.PROCESS_MODE_INHERIT
+var previous_focus: Control
 var draw_finished := 0
 var draw_started := 0
 var update_started := 0
@@ -176,6 +177,10 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 	if not navigating and is_instance_valid(current):
 		previous_process_mode = current.process_mode
 		current.process_mode = Node.PROCESS_MODE_DISABLED
+	# Disabling input leaves the animated camp map in every loading frame.
+	if screen == "scavenge" and is_instance_valid(current) and current.visible:
+		previous_focus = get_viewport().gui_get_focus_owner()
+		current.hide()
 	navigating = true
 	_show_loading(screen)
 	Perf.mark("navigation.request", {"screen": screen, "request": request})
@@ -303,6 +308,7 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 	if request != navigation_id:
 		return false
 	current.process_mode = Node.PROCESS_MODE_INHERIT
+	previous_focus = null
 	navigating = false
 	loading_layer.queue_free()
 	loading_layer = null
@@ -393,6 +399,10 @@ func cancel_navigation() -> void:
 	navigating = false
 	if is_instance_valid(current):
 		current.process_mode = previous_process_mode
+		current.show()
+		if is_instance_valid(previous_focus) and previous_focus.is_visible_in_tree():
+			previous_focus.grab_focus()
+	previous_focus = null
 	if is_instance_valid(loading_layer):
 		loading_layer.queue_free()
 		loading_layer = null

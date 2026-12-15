@@ -23,14 +23,25 @@ func run() -> void:
 	check(main.current.get_script().resource_path.ends_with("title.gd"), "title interactive")
 	var title = main.current
 	main.goto("scavenge", {"region": "nw", "seed": 2038})
+	check(not title.visible, "Scavenge stops drawing the previous screen while loading")
 	main.cancel_navigation()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	check(main.current == title and not main.navigating and title.can_process(), "cancel restores the active screen")
+	check(main.current == title and title.visible and not main.navigating and title.can_process(), "cancel restores the active screen")
 	check(main.last_field_load.is_empty(), "a cancelled entry records no Scavenge time")
 	main.goto("guide")
 	await main.goto("hub")
 	check(main.current.get_script().resource_path.ends_with("hub.gd") and not main.navigating, "newest navigation wins")
+	var camp = main.current
+	var focus := LineEdit.new()
+	camp.add_child(focus)
+	focus.grab_focus()
+	main.goto("scavenge", {"region": "nw", "seed": 2038})
+	await get_tree().process_frame
+	check(not camp.visible and not camp.can_process(), "camp is suspended behind the loading screen")
+	main.cancel_navigation()
+	check(camp.visible and camp.can_process() and focus.has_focus(), "cancel restores camp and keyboard focus")
+	focus.queue_free()
 	await main.goto("guide")
 	main.current._select("transition")
 	await frames(12)

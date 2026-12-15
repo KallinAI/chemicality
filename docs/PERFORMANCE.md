@@ -31,7 +31,9 @@ at the stated rate per request. Timing excludes the initial site and engine
 download. These are individual runs against local release fixtures with an
 automated entry script. The graphics driver can reuse shaders between runs.
 
-| First visit | d8c9037 | With changes |
+The initial pass at `3fa60e0` reduced creature transfers and graphics setup.
+
+| First visit | d8c9037 | 3fa60e0 |
 | --- | ---: | ---: |
 | Hardware graphics, 0.5 Mbit/s | 25.2 s | 14.1 s |
 | Software graphics, 4× CPU slowdown, 1 Mbit/s | 26.5 s | 20.1 s |
@@ -41,6 +43,32 @@ In the new build the field took 15.2 seconds after the armory opened. Both
 creatures arrived during setup. The worst frame in the first 36 combat frames
 was still 339 ms. Recheck play immediately after launch as well as time to
 Set Out. Repeat visits can reuse the scene programs and both creature packs.
+
+### Older hardware
+
+The follow-up stopped drawing camp underneath the loading screen and started
+monitoring frame pacing during the armory. Cancel restores the previous screen
+and its keyboard focus. Before this change, drawing the loading screen over
+camp consumed 7.1 of the 10.2 seconds spent opening the armory on this machine.
+
+The same route ran in headless Chrome on an Intel Core i5-3570K under Linux
+with SwiftShader and 0.5 Mbit/s per creature file. CPU throttling began in camp.
+Each run used a separate browser session. The test invoked game navigation
+directly, with pointer lock disabled. The table measures the complete wait
+until Set Out first became available.
+
+| Additional CPU slowdown | d8c9037 | With both changes |
+| --- | ---: | ---: |
+| None | 36.1 s | 18.2 s |
+| 3.5× | 50.7 s | 27.8 s |
+| 6× | 72.1 s | 37.9 s |
+
+Under the heaviest slowdown the new build spent 14.7 s opening the armory
+and 23.1 s preparing the field. The downloads overlapped this work. Both
+creatures were present. The first run with no CPU throttle still had a
+0.98 s combat frame on the software renderer. The measurements describe
+these test conditions. A player's wait can differ with their hardware,
+browser cache, downloads and encounter.
 
 ## December 12, 2026 validation
 

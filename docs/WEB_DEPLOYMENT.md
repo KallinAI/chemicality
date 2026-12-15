@@ -119,9 +119,11 @@ and graphics preparation. Creature wait and Spin wait count only time those
 tasks added to the wait. Overlapping work counts once. Closing the game clears
 the measurements. No timing report is sent to the server.
 
-On Web, two seconds of synchronous decoding of local field assets triggers a
-lighter initial 3D view at 640×360 without multisampling or sun shadows. Network
-time is excluded. Sustained fast frames restore resolution and multisampling.
+The browser starts with a lighter 640×360 view without multisampling or sun
+shadows if decoding bundled assets takes at least two seconds, or if the armory
+sustains fewer than 28 frames per second while surveying the field. Time spent
+waiting for the network does not trigger this setting. Sustained fast frames
+restore resolution and multisampling.
 Sun shadows return on the next visit after recovery to avoid shader compilation
 during combat.
 

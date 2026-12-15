@@ -390,6 +390,7 @@ func _build_world_view(tid: String) -> Vector2i:
 	# beside the full-resolution HUD. Gameplay coordinates stay in logical pixels.
 	var drawable := Vector2(get_window().size) / SCREEN_SIZE
 	resolution_limit = clampf(minf(drawable.x,drawable.y), 1.0, 3.0)
+	stalled_time = 0.0
 	var light_start: bool = params.light_field
 	var render_scale := 1.0 if light_start else minf(resolution_limit, 2.0)
 	var render_size := Vector2i(SCREEN_SIZE * render_scale)
@@ -1937,6 +1938,10 @@ func _station_signal(ev: Dictionary) -> void:
 
 func _process(dt: float) -> void:
 	if preparation != null:
+		# The armory can already miss frames on software renderers even
+		# when the CPU decoded the field assets quickly.
+		if prepare_web_draws and world_view == null and _track_stall(dt):
+			params.light_field = true
 		return
 	var playing := sim.state == "playing" and started and not paused and overlay == null
 	if playing:
@@ -1999,15 +2004,18 @@ func _process(dt: float) -> void:
 	effects_layer.queue_redraw()
 
 
+func _track_stall(dt: float) -> bool:
+	# Healthy frames quickly cancel an isolated hitch.
+	stalled_time = stalled_time + minf(dt, 0.1) if dt > 0.035 else maxf(0.0, stalled_time - dt * 3.0)
+	return stalled_time >= 0.65
+
+
 func _track_frame_pacing(dt: float) -> void:
 	frame_window += minf(dt, 0.1)
 	sampled_frames += 1
 	slow_frames += int(dt > 0.020)
 	fast_frames += int(dt < 0.018)
-	# Detect a sustained drop below 28 fps independently of the longer
-	# sampling window. Healthy frames quickly cancel an isolated hitch.
-	stalled_time = stalled_time + minf(dt, 0.1) if dt > 0.035 else maxf(0.0, stalled_time - dt * 3.0)
-	var stalled := stalled_time >= 0.65
+	var stalled := _track_stall(dt)
 	if not stalled and frame_window < 2.0:
 		return
 	var current_scale := world_view.size.x / SCREEN_SIZE.x

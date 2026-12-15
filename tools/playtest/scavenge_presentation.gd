@@ -8,6 +8,7 @@ func _initialize() -> void:
 
 
 func check_presentation() -> void:
+	check_armory_pacing()
 	check_resolution()
 	check_field_gear()
 	check_weapon_cycles()
@@ -17,6 +18,22 @@ func check_presentation() -> void:
 	await check_field_directions()
 	print("PRESENTATION CHECKS failures=", failures)
 	quit(int(failures > 0))
+
+
+func check_armory_pacing() -> void:
+	var field = load("res://scripts/screens/scavenge.gd").new()
+	field.preparation = load("res://scripts/scavenge/field_preparation.gd").new()
+	field.add_child(field.preparation)
+	field.prepare_web_draws = true
+	field.params = {"light_field": false}
+	field._process(1.0)
+	for frame in 60:
+		field._process(1.0 / 60)
+	check(not field.params.light_field, "a single delay leaves the initial graphics quality intact")
+	for frame in 16:
+		field._process(0.05)
+	check(field.params.light_field, "sustained armory slowdown selects lighter 3D rendering")
+	field.free()
 
 
 func check_resolution() -> void:
