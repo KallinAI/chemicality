@@ -213,45 +213,26 @@ static var _warmed_surfaces := {}
 
 
 func _ready() -> void:
-	region = String(params.get("region", Game.scavenge_region()))
+	region = params.region
 	var reg := Game.region(region)
 	var tid := String(reg.get("type", ""))
 	region_col = Game.type_color(tid) if tid != "" else UI.ACCENT
-	run_seed = int(params.get("seed", Time.get_ticks_usec() % 2147483647))
-	var camp_rescue := bool(params.get("ridge_mission", false)) and Game.ridge_waiting(region)
-	var order_id := region + "2" if camp_rescue else String(params.get("field_mission", ""))
-	var order := Game.field_mission(order_id)
-	if not order.is_empty():
-		var available: bool = camp_rescue or Game.save.get("field_missions", {}).has(order_id) or Game.field_mission_available(Game.stage_by_id(order_id))
-		if order["region"] != region or not available:
-			order = {}
-	var place_pod: bool = (Game.ridge_waiting(region) and order.is_empty()) or order.get("goal") == "surveyor"
-	var discover_rescue: bool = place_pod and order.is_empty() and Game.field_mission_available(Game.stage_by_id(region + "2"))
-	if discover_rescue:
-		order_id = region + "2"
-		order = Game.field_mission(order_id)
-	var story_encounter: bool = order.get("mission_layout") == "listening_yard" and not Game.save.get("field_missions", {}).has(order_id)
+	run_seed = params.seed
+	var order: Dictionary = params.order
 	touchdown = params.get("touchdown", false)
 	var config := Game.scavenge
-	var wild := ""
 	if touchdown:
-		# This stretch is open for 20 m, then turns left to the dish.
-		run_seed = 197
 		config = config.merged(config.touchdown, true)
-	elif params.has("wild"):
-		wild = String(params.wild)
-	else:
-		wild = Game.roll_sighting(region, run_seed, story_encounter, order.is_empty())
 	var sim_started := Time.get_ticks_usec()
 	Perf.mark("scavenge.simulation")
-	sim = Sim.new(config, run_seed, tid, Game.region_tier(region), wild, place_pod, order, discover_rescue)
+	sim = Sim.new(config, run_seed, tid, Game.region_tier(region), params.wild, params.place_pod, order, params.discover_rescue)
 	if touchdown:
 		sim.mission = {"goal": "caches", "target": 1}
 		sim.relays.clear()
 		power_pack = sim.start_pos() + sim.forward() * 8.0
 		sim._add_pickup("cache", power_pack, 24)
 	Perf.elapsed("scavenge.simulation_ready", sim_started)
-	sim.mission_id = order_id if not order.is_empty() else ""
+	sim.mission_id = params.order_id if not order.is_empty() else ""
 	weapon_model = WeaponArt.MODELS[sim.weapon["id"]]
 	shot_color = Color(sim.weapon["color"])
 	seen.resize(sim.level.size * sim.level.size)
@@ -261,18 +242,15 @@ func _ready() -> void:
 	armory.sound.connect(sfx.play)
 	preparation = FieldPreparation.new()
 	preparation.prioritize_animation = armory.wheel.is_processing()
-	armory.wheel.settled.connect(func(): preparation.prioritize_animation = false, CONNECT_ONE_SHOT)
+	armory.wheel.settled.connect(preparation.finish_spin, CONNECT_ONE_SHOT)
 	add_child(preparation)
 	preparation.progress.connect(armory.field_status.set_text)
 	preparation.progress.connect(func(message: String): Perf.mark("scavenge.preparation", {"step": message}))
-	wild_packs = WildPacks.new()
-	add_child(wild_packs)
-	# The browser build fetches these two models. Asked for now, they arrive while the canyon is surveyed.
-	if not sim.wild.is_empty():
-		wild_packs.fetch(WildView.family_of(Game.model(String(sim.wild["model"]))))
-	var partner: Dictionary = Game.machine_by_id(armory.companions.get_selected_id())
-	if not partner.is_empty():
-		wild_packs.fetch(WildView.family_of(Game.model(partner["model"])))
+	wild_packs = main.wild_packs
+	armory.companions.item_selected.connect(func(index: int):
+		var partner := Game.machine_by_id(armory.companions.get_item_id(index))
+		if not partner.is_empty():
+			wild_packs.fetch(WildPacks.family_of(Game.model(partner.model))))
 	_prepare_field(tid, armory)
 
 
@@ -283,13 +261,6 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 	var builder := Terrain.new()
 	await builder.survey_canyon(sim.level, tid, preparation)
 	if preparation.cancelled:
-		return
-	while armory.wheel.is_processing():
-		if not await preparation.next_frame():
-			return
-	# Present the issued weapon before mesh uploads and WebGL shader links,
-	# which can block a browser frame even when the surrounding work is sliced.
-	if not await preparation.next_frame():
 		return
 	await sfx.prepare_samples(preparation)
 	if preparation.cancelled:
@@ -361,17 +332,12 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 			var view := RoundsView.new(ammo["id"], offset, capacity, rank)
 			round_views.append(view)
 			world.add_child(view)
-	# The downloads can run throughout terrain construction and alongside each other.
 	_prepare_companion(armory)
 	armory.companions.item_selected.connect(func(_index: int): _prepare_companion(armory))
 	if not sim.wild.is_empty():
-		await _wild_node()
-		if preparation.cancelled:
-			return
-	# The browser build may still be fetching the companion's model.
-	while not armory.companion_ready:
-		if not await preparation.next_frame():
-			return
+		# The creature shaders have their own samples, so a late download needn't
+		# block rehearsal of the terrain, pilot or combat effects.
+		_wild_node()
 	Perf.mark("scavenge.hud")
 	_build_hud()
 	hud.hide()
@@ -390,6 +356,13 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 		await _warm_web_field()
 		if preparation.cancelled:
 			return
+	if _waiting_for_creatures(armory):
+		preparation.progress.emit("Waiting for creatures…")
+	while _waiting_for_creatures(armory):
+		if not await preparation.next_frame():
+			return
+	if wild_actor != null and wild_actor.first:
+		_sync_wild(0.0)
 	world_view.size = play_size
 	world_view.get_parent().show()
 	_set_world_rendering(false)
@@ -867,12 +840,15 @@ func _refresh_relays() -> void:
 		mat.set_shader_parameter("tint", UI.WARN if lit else Color(UI.DIM, 0.35))
 
 
+func _waiting_for_creatures(armory: Armory) -> bool:
+	return not armory.companion_ready or (not sim.wild.is_empty() and wild_actor == null)
+
+
 ## The browser build fetches the creature's model first. If it cannot be had, the run goes on
 ## without a wild creature.
 func _wild_node() -> void:
 	var model := Game.model(String(sim.wild["model"]))
-	var family := WildView.family_of(model)
-	wild_packs.fetch(family)
+	var family := WildPacks.family_of(model)
 	while wild_packs.fetching(family):
 		if not await preparation.next_frame():
 			return
@@ -2880,8 +2856,7 @@ func _prepare_companion(armory: Armory) -> void:
 	if not sim.companion.is_empty():
 		armory.set_companion_ready(false)
 		var choice := companion_choice
-		var family := WildView.family_of(Game.model(sim.companion["model"]))
-		wild_packs.fetch(family)
+		var family := WildPacks.family_of(Game.model(sim.companion["model"]))
 		if wild_packs.fetching(family):
 			while wild_packs.fetching(family):
 				await wild_packs.settled

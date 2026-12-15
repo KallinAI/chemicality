@@ -27,7 +27,6 @@ const Motion = preload("res://scripts/creature_motion.gd")
 const ScavengeSim = preload("res://scripts/scavenge/sim.gd")
 const ScavengeBot = preload("res://scripts/dev/scavenge_bot.gd")
 const DrawnAnimation = preload("res://scripts/creature_animation.gd")
-const WildView = preload("res://scripts/scavenge/wild_view.gd")
 const WildPacks = preload("res://scripts/scavenge/wild_packs.gd")
 
 const DEFAULT_SUITES := ["unit", "creatures"]
@@ -2779,7 +2778,7 @@ func _check_wild_models() -> void:
 	var here := 0
 	var listed := 0
 	for id: String in Game.models:
-		var family := WildView.family_of(Game.model(id))
+		var family := WildPacks.family_of(Game.model(id))
 		here += int(WildPacks.has(family))
 		listed += int(packs.has(family))
 	var count := Game.models.size()
@@ -3067,7 +3066,11 @@ func _check_armory_spin(weapons: Array) -> void:
 		resumed.configure(weapons, weapons[winner_index], wheel.elapsed)
 		_check(is_equal_approx(resumed.angle, wheel.angle), "browsing regions preserves the weapon spin position")
 		resumed.free()
-		for frame in 180:
+		for frame in 120:
+			wheel._process(1.0 / 60.0)
+		_check(wheel.is_processing() and signals.settles == 0 and wheel.finish_angle - wheel.angle > PI,
+			"the armory still has a visible turn left after two seconds")
+		for frame in 120:
 			if not wheel.is_processing():
 				break
 			wheel._process(1.0 / 60.0)
@@ -3075,6 +3078,14 @@ func _check_armory_spin(weapons: Array) -> void:
 			"weapon slot %d visibly spins through at least three full turns" % winner_index)
 		_check(wheel.index == winner_index and signals.settles == 1 and not wheel.is_processing(),
 			"weapon slot %d settles once on its seeded result" % winner_index)
+		wheel.configure(weapons, weapons[winner_index], 0.0)
+		for frame in 210:
+			wheel._process(1.0 / 60.0)
+		_check(wheel.is_processing(), "the draw lasts at least three and a half seconds")
+		for frame in 10:
+			if wheel.is_processing():
+				wheel._process(1.0 / 60.0)
+		_check(not wheel.is_processing(), "the draw settles without adding an extra pause")
 		wheel.configure(weapons, weapons[winner_index], wheel_script.SPIN_TIME)
 		_check(wheel.index == winner_index and not wheel.is_processing(), "a completed weapon draw stays settled when changing regions")
 		wheel.free()

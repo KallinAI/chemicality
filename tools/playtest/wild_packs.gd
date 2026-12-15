@@ -38,7 +38,14 @@ func run() -> void:
 	game.save["field_companion"] = game.save["machines"][1]["id"]
 	for id: String in [Wild, "Li", "Na", "Ne"]:
 		bundled[id] = wild_packs.has(family(id))
-	await main.goto("scavenge", {"region": "nw", "seed": 99, "wild": Wild})
+	main.goto("scavenge", {"region": "nw", "seed": 99, "wild": Wild})
+	var requested_early := false
+	while main.navigating:
+		var packs = main.wild_packs
+		if (bundled[Wild] or packs.fetching(family(Wild))) and (bundled["Na"] or packs.fetching(family("Na"))):
+			requested_early = true
+		await process_frame
+	check(requested_early, "both creature requests start before the armory opens")
 	await process_frame
 	var field = main.current
 	if await set_out_ready(field):
@@ -75,7 +82,7 @@ func run() -> void:
 	quit(int(failures > 0))
 
 func family(id: String) -> String:
-	return wild_view.family_of(game.model(id))
+	return wild_packs.family_of(game.model(id))
 
 ## A field that never finishes preparing fails the check instead of hanging it.
 func set_out_ready(field) -> bool:

@@ -1152,6 +1152,39 @@ func scavenge_regions() -> Array:
 	return out
 
 
+## Decide the encounter once, before loading the field, so both models can arrive in parallel.
+func plan_scavenge(params: Dictionary) -> Dictionary:
+	var rid := String(params.get("region", scavenge_region()))
+	var run_seed := int(params.get("seed", Time.get_ticks_usec() % 2147483647))
+	var camp_rescue := bool(params.get("ridge_mission", false)) and ridge_waiting(rid)
+	var order_id := rid + "2" if camp_rescue else String(params.get("field_mission", ""))
+	var order := field_mission(order_id)
+	if not order.is_empty():
+		var available: bool = camp_rescue or save.get("field_missions", {}).has(order_id) or field_mission_available(stage_by_id(order_id))
+		if order["region"] != rid or not available:
+			order = {}
+	var place_pod: bool = (ridge_waiting(rid) and order.is_empty()) or order.get("goal") == "surveyor"
+	var discover_rescue: bool = place_pod and order.is_empty() and field_mission_available(stage_by_id(rid + "2"))
+	if discover_rescue:
+		order_id = rid + "2"
+		order = field_mission(order_id)
+	var story_encounter: bool = order.get("mission_layout") == "listening_yard" and not save.get("field_missions", {}).has(order_id)
+	var touchdown := bool(params.get("touchdown", false))
+	var wild := ""
+	if touchdown:
+		# This stretch is open for 20 m, then turns left to the dish.
+		run_seed = 197
+	elif params.has("wild"):
+		wild = String(params.wild)
+	else:
+		wild = roll_sighting(rid, run_seed, story_encounter, order.is_empty())
+	var partner := machine_by_id(int(save.get("field_companion", -1)))
+	if (touchdown or partner.is_empty()) and not save.get("machines", []).is_empty():
+		partner = save.machines[0]
+	return params.merged({"region": rid, "seed": run_seed, "order": order, "order_id": order_id,
+		"place_pod": place_pod, "discover_rescue": discover_rescue, "wild": wild, "partner": partner}, true)
+
+
 ## Roll a sighting, then a rarity and eligible build. Picking a rarity first keeps the size of
 ## the roaming pool from making Rare and Legendary sightings more common than intended.
 func roll_sighting(rid: String, seed_value: int, story_encounter := false, supply := false) -> String:

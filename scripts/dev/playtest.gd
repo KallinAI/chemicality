@@ -801,11 +801,11 @@ func _scavenge_run() -> void:
 		"browsing to another province keeps the draw and its progress")
 	Game.save["cleared"] = cleared
 	for i in 400:
-		if not board.wheel.is_processing() or run.world != null:
+		if run.world != null or not board.wheel.is_processing():
 			break
 		await frames(1)
-	check(not board.wheel.is_processing() and run.world == null and board.chosen == issued and board.deploy.disabled,
-		"the chosen weapon is revealed before 3D loading can interrupt the wheel")
+	check(board.wheel.is_processing() and run.world != null and board.deploy.disabled and run.sim.time == 0.0,
+		"the field builds while the armory spins, with gameplay and Set Out held")
 	await _wait_for_deployment(board)
 	check(not board.deploy.disabled and board.chosen == run.sim.weapon and not board.wheel.is_processing(),
 		"the wheel settles on the equipped weapon and stops animating")

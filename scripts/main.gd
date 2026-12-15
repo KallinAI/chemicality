@@ -12,6 +12,7 @@ extends Control
 const UI = preload("res://scripts/ui.gd")
 const Visuals = preload("res://scripts/visuals.gd")
 const Perf = preload("res://scripts/performance.gd")
+const WildPacks = preload("res://scripts/scavenge/wild_packs.gd")
 const SCREEN_RESOURCES = preload("res://data/screen_resources.json")
 const SCREENS := {
 	"title": "res://scripts/screens/title.gd",
@@ -29,6 +30,7 @@ var navigating := false
 var navigation_id := 0
 var resource_cache := {}
 var resource_requests := {}
+var wild_packs := WildPacks.new()
 var loading_layer: CanvasLayer
 var loading_label: Label
 var loading_progress: ProgressBar
@@ -60,6 +62,7 @@ var paste_callback: JavaScriptObject
 
 func _ready() -> void:
 	Perf.mark("boot.root")
+	add_child(wild_packs)
 	get_tree().process_frame.connect(func(): update_started = Time.get_ticks_usec())
 	RenderingServer.frame_pre_draw.connect(func(): draw_started = Time.get_ticks_usec())
 	RenderingServer.frame_post_draw.connect(_frame_drawn)
@@ -181,6 +184,12 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 	if request != navigation_id:
 		return false
 	Perf.elapsed("navigation.feedback", began, {"screen": screen, "request": request})
+	if screen == "scavenge":
+		params = Game.plan_scavenge(params)
+		if not params.partner.is_empty():
+			wild_packs.fetch(WildPacks.family_of(Game.model(params.partner.model)))
+		if params.wild != "":
+			wild_packs.fetch(WildPacks.family_of(Game.model(params.wild)))
 	var path: String = SCREENS[screen]
 	var assets: Array = SCREEN_RESOURCES.data[path.get_file().get_basename()].duplicate()
 	for file: String in _screen_artwork(screen, params):
@@ -188,7 +197,7 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 		if not assets.has(asset):
 			assets.append(asset)
 	if screen == "scavenge":
-		# The field script is large enough to block a frame if compiled synchronously.
+		# Compile the field script on a worker once its individual preloads are ready.
 		assets.append(path)
 	var slice_start := Time.get_ticks_usec()
 	for index in assets.size():
@@ -196,42 +205,53 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 		loading_progress.value = float(index) / maxf(1, assets.size()) * 100.0
 		if resource_cache.has(asset):
 			continue
-		if ResourceLoader.has_cached(asset):
+		if not resource_requests.has(asset) and ResourceLoader.has_cached(asset):
 			resource_cache[asset] = load(asset)
 			continue
 		var started := Time.get_ticks_usec()
 		Perf.mark("navigation.resource", {"path": asset, "screen": screen})
-		if not resource_requests.has(asset):
-			if ResourceLoader.load_threaded_request(asset, "", false) != OK:
+		# Polling the single-threaded web loader per file costs a full frame even
+		# for tiny loads. Desktop can still decode art and audio on workers.
+		var batch := OS.has_feature("web") or asset.get_extension() in ["gd", "gdshader", "json"]
+		if screen == "scavenge" and asset != path and batch and not resource_requests.has(asset):
+			var loaded := load(asset)
+			if loaded == null:
 				_navigation_failed(request, asset)
 				return false
-			resource_requests[asset] = true
-		while ResourceLoader.load_threaded_get_status(asset) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-			await get_tree().process_frame
-			slice_start = Time.get_ticks_usec()
-		if resource_cache.has(asset):
+			resource_cache[asset] = loaded
+		else:
+			if not resource_requests.has(asset):
+				if ResourceLoader.load_threaded_request(asset, "", false) != OK:
+					_navigation_failed(request, asset)
+					return false
+				resource_requests[asset] = true
+			while ResourceLoader.load_threaded_get_status(asset) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+				await get_tree().process_frame
+				slice_start = Time.get_ticks_usec()
+			if resource_cache.has(asset):
+				if request != navigation_id:
+					return false
+				continue
+			if ResourceLoader.load_threaded_get_status(asset) != ResourceLoader.THREAD_LOAD_LOADED:
+				_navigation_failed(request, asset)
+				return false
+			resource_cache[asset] = ResourceLoader.load_threaded_get(asset)
+			resource_requests.erase(asset)
 			if request != navigation_id:
 				return false
-			continue
-		if ResourceLoader.load_threaded_get_status(asset) != ResourceLoader.THREAD_LOAD_LOADED:
-			_navigation_failed(request, asset)
-			return false
-		resource_cache[asset] = ResourceLoader.load_threaded_get(asset)
-		resource_requests.erase(asset)
-		if request != navigation_id:
-			return false
 		if asset.begins_with(Visuals.ROOT) and resource_cache[asset] is Texture2D:
 			Visuals.textures[asset.trim_prefix(Visuals.ROOT)] = resource_cache[asset]
 		Perf.elapsed("navigation.resource_ready", started, {"path": asset, "screen": screen})
 		if resource_cache[asset] is Shader:
-			await get_tree().process_frame
-			if request != navigation_id:
-				return false
+			if screen != "scavenge":
+				await get_tree().process_frame
+				if request != navigation_id:
+					return false
 			var shader_started := Time.get_ticks_usec()
 			resource_cache[asset].get_shader_uniform_list()
 			Perf.elapsed("navigation.shader_ready", shader_started, {"path": asset, "screen": screen})
 		# Several small resources can finish inside one input frame.
-		if screen != "scavenge" or Time.get_ticks_usec() - slice_start >= 3500:
+		if screen != "scavenge" or Time.get_ticks_usec() - slice_start >= 6500:
 			await get_tree().process_frame
 			if request != navigation_id:
 				return false
@@ -290,7 +310,13 @@ func _screen_artwork(screen: String, params: Dictionary) -> Array[String]:
 	if screen == "stage" and params.has("launch_bench"):
 		for id in params["launch_bench"]:
 			portraits.append(Game.machine_by_id(int(id)))
-	elif screen in ["hub", "bench", "stage", "scavenge"]:
+	elif screen == "scavenge":
+		var region_type := String(Game.region(params.region).get("type", ""))
+		var slot := maxi(0, Visuals.ORDER.find(region_type))
+		files.append_array(Visuals.canyon_art(slot).values())
+		if not params.partner.is_empty():
+			portraits.append(params.partner)
+	elif screen in ["hub", "bench", "stage"]:
 		portraits.append_array(Game.bench_machines())
 	if screen == "hub":
 		var residents := Game.region_residents(Game.scavenge_region())

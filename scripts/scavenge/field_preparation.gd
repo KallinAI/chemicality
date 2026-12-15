@@ -45,6 +45,10 @@ func _exit_tree() -> void:
 		browser_indicator.remove()
 
 
+func finish_spin() -> void:
+	prioritize_animation = false
+
+
 func _process(dt: float) -> void:
 	if get_parent().is_queued_for_deletion():
 		return

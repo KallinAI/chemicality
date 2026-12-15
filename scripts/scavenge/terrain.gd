@@ -8,19 +8,6 @@ const Banks = preload("res://scripts/scavenge/banks.gd")
 const CliffFace = preload("res://scripts/scavenge/cliff_face.gd")
 const Escarpment = preload("res://scripts/scavenge/escarpment.gd")
 const EnvironmentDetail = preload("res://scripts/scavenge/environment_detail.gd")
-const BEDROCK := [preload("res://assets/art/scavenge/field/copper-sandstone.jpg"),
-		preload("res://assets/art/scavenge/field/fossil-limestone.jpg"),
-		preload("res://assets/art/scavenge/field/folded-schist.jpg"),
-		preload("res://assets/art/scavenge/field/marsh-basalt.jpg")]
-const CLIFF_ART := [preload("res://assets/art/scavenge/field/cliff-sandstone.jpg"),
-		preload("res://assets/art/scavenge/field/cliff-limestone.jpg"),
-		preload("res://assets/art/scavenge/field/cliff-schist.jpg"),
-		preload("res://assets/art/scavenge/field/cliff-basalt.jpg")]
-const CLIFF_RELIEF := [preload("res://assets/art/scavenge/field/copper-sandstone-relief.jpg"),
-		preload("res://assets/art/scavenge/field/fossil-limestone-relief.jpg"),
-		preload("res://assets/art/scavenge/field/folded-schist-relief.jpg"),
-		preload("res://assets/art/scavenge/field/marsh-basalt-relief.jpg")]
-const GEOLOGY := [0, 1, 0, 2, 3, 3, 2, 3]
 const GROUND_SCAN = preload("res://assets/art/scavenge/field/ground-gravel-diffuse.jpg")
 const GROUND_NORMAL = preload("res://assets/art/scavenge/field/ground-gravel-normal.jpg")
 const GROUND_ROUGHNESS = preload("res://assets/art/scavenge/field/ground-gravel-roughness.jpg")
@@ -88,7 +75,7 @@ func populate(scene: Node3D, level: Level, tid: String, seed: int, prep: FieldPr
 
 func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 	var slot := maxi(0, Visuals.ORDER.find(tid))
-	var geology: int = GEOLOGY[slot]
+	var geology: int = Visuals.GEOLOGY[slot]
 	ground.begin(Mesh.PRIMITIVE_TRIANGLES)
 	prep.progress.emit("Surveying the canyon floor…")
 	# Read each cell and rim once: floor shade, caps and faces all ask about the same rock.
@@ -238,18 +225,19 @@ static func _canyon_material(slot: int, accent: Color, wreck_at: Vector2, exit_a
 	var mat := ShaderMaterial.new()
 	mat.shader = SEDIMENT if floor_surface else CANYON
 	var base: Color = ROCK_COLORS[slot]
+	var art := Visuals.canyon_art(slot)
 	mat.set_shader_parameter("facies",slot)
-	mat.set_shader_parameter("relief_art", GROUND_NORMAL if floor_surface else CLIFF_RELIEF[GEOLOGY[slot]])
-	mat.set_shader_parameter("surface_art", GROUND_SCAN if floor_surface else CLIFF_ART[GEOLOGY[slot]])
+	mat.set_shader_parameter("relief_art", GROUND_NORMAL if floor_surface else Visuals.texture(art.relief))
+	mat.set_shader_parameter("surface_art", GROUND_SCAN if floor_surface else Visuals.texture(art.cliff))
 	if floor_surface:
 		mat.set_shader_parameter("roughness_art", GROUND_ROUGHNESS)
-		mat.set_shader_parameter("scree", BEDROCK[GEOLOGY[slot]])
+		mat.set_shader_parameter("scree", Visuals.texture(art.bedrock))
 		mat.set_shader_parameter("deposits", preload("res://assets/art/scavenge/field/province-deposits.jpg"))
 		mat.set_shader_parameter("mineral_light", accent)
 		mat.set_shader_parameter("wreck_at", Vector3(wreck_at.x, 0.55, wreck_at.y))
 		mat.set_shader_parameter("beacon_at", Vector3(exit_at.x, 1.1, exit_at.y))
 	else:
-		mat.set_shader_parameter("parent_rock", BEDROCK[GEOLOGY[slot]])
+		mat.set_shader_parameter("parent_rock", Visuals.texture(art.bedrock))
 	mat.set_shader_parameter("stone", base)
 	return mat
 

@@ -7,6 +7,50 @@ extends Node
 ## A requested model arrived, or its download was given up. has() tells which.
 signal settled
 
+const SCULPTS := {
+	"Li": "cinderkit", "Na": "brineback", "Mg": "glimmermoth", "Ti": "anvilwing",
+	"Ne": "lanternray", "Cf": "fissionhorn-cf",
+	"K": "kettlehorn", "Ca": "chalkshell", "Fe": "lodestone", "B": "prismite",
+	"Ge": "echohare", "Si": "glassweaver", "Cs": "sunbelly", "Cl": "mireling",
+	"I": "sporefin", "Xe": "starwhale",
+	"Sr": "rosemane", "Ba": "bellroot", "Cu": "coppercoil", "Nt": "needletail",
+	"Fu": "buckyorb", "Pu": "fissioncub", "Gr": "sootling", "Dm": "crownfang",
+	"Kr": "miragefox", "Th": "embercap", "U": "glowmoss", "F": "vipersprig",
+	"Au": "auricrow", "Po": "witherwing", "Br": "bogpuffer", "Sb": "hexcap",
+	"Ar": "dreamdrift", "H": "puffjack", "Be": "flashquill", "Al": "foilback",
+	"He": "floatfin", "N": "frostgill", "O": "cinderlung", "P": "wickspine",
+	"S": "sulfurrow", "Sc": "clipclaw", "V": "forkcrest", "Cr": "chrometail",
+	"Mn": "rattlelink", "Co": "blueplume", "Ni": "shieldpecker", "Zn": "flakejaw",
+	"Ga": "meltmidge", "As": "veiladder", "Se": "sunlens", "Rb": "fusehare",
+	"Y": "longfeather", "Zr": "zirconback", "Nb": "arcantler", "Mo": "milljaw",
+	"Tc": "tracewing-tc", "Ru": "forkfin", "Rh": "mirrormantle", "Pd": "sievekit",
+	"Ag": "silverswift", "Cd": "duskrail", "In": "indiglow", "Sn": "tinskip",
+	"Te": "signalspindle", "La": "lensling", "Ce": "sparkplow", "Pr": "prismjay",
+	"Nd": "magnetmaw", "Pm": "lanternmold", "Sm": "hammerhoof", "Eu": "redbeacon",
+	"Gd": "scanwing", "Tb": "verdantick", "Dy": "dynamoose", "Ho": "coilharp",
+	"Er": "fiberfin", "Tm": "threadseer", "Yb": "quickquill", "Lu": "brightfinder",
+	"Hf": "platemole", "Ta": "guardhorn", "W": "anvilneedle", "Re": "rhenowl",
+	"Os": "gravityshell", "Ir": "splinterlynx", "Pt": "catalyss", "Hg": "mirrorpool",
+	"Tl": "veilslug", "Pb": "leadfoot", "Bi": "stepglass", "At": "etchfang",
+	"Rn": "mistbell", "Fr": "flashquake-fr", "Ra": "radialume", "Ac": "blueghost",
+	"Pa": "thinstreak", "Np": "siltbeast", "Am": "meterling",
+	"Cm": "mossrelay", "Bk": "junctioncap", "Es": "afterbolt", "Fm": "cradlegrub",
+	"Md": "endcap", "No": "pulsarling", "Lr": "lockflare", "Rf": "railshear",
+	"Db": "twinrail", "Sg": "keelspire", "Bh": "shieldchime", "Hs": "crushshell",
+	"Mt": "escortbane", "Ds": "deepstrike", "Rg": "raystalk", "Cn": "phaseorb-cn",
+	"Nh": "backflash", "Fl": "heavygleam", "Mc": "staggercrag", "Lv": "facetgale",
+	"Ts": "etchweaver-ts", "Og": "voidbell-og",
+}
+const ANATOMY := {"bird": "bird", "jelly": "jelly", "beetle": "beetle", "serpent": "serpent",
+	"crystal": "crystal", "orb": "orb", "crawler": "stag", "blob": "slug"}
+const SHAPES := {
+	"voidbell": ["Og"], "phaseorb": ["Cn"], "etchweaver": ["Ts"], "flashquake": ["Fr"], "tracewing": ["Tc"],
+	"fox": ["Ir","Pd"], "hare": ["Rb"], "ram": ["Sm","Ta","Np"],
+	"stag": ["Dy","Nb"], "ferret": ["O"], "turtle": ["Hf","Pb","Hs"],
+	"pangolin": ["Zr","Fm","Mc"], "crab": ["Sc","Ds"],
+	"cap": ["Pm","Bk","Md"], "ray": ["He"], "moth": ["Ga"],
+}
+
 const MODEL := "res://assets/art/scavenge/field/wild-%s.glb"
 ## Family -> pack file name, written by the web build. Absent when the models are bundled.
 const MANIFEST := "res://data/wild_packs.json"
@@ -15,6 +59,18 @@ const TIMEOUT := 30000
 const ATTEMPTS := 2
 
 var _fetching: Dictionary[String, bool] = {}
+
+
+## The rig a creature wears in the field. Callers can ask before building a view, so the
+## browser build can fetch that one model first.
+static func family_of(model: Dictionary) -> String:
+	var id := String(model["id"])
+	var shared: String = ANATOMY.get(model["look"]["body"], "beetle")
+	for shape: String in SHAPES:
+		if id in SHAPES[shape]:
+			shared = shape
+			break
+	return SCULPTS.get(id, shared)
 
 
 ## Whether the family's model can be loaded right now.

@@ -215,6 +215,16 @@ func check_briefing() -> void:
 	armory._input(escape)
 	check(armory.mission_brief == null, "Escape returns to the armory")
 	check(armory.deploy.disabled, "reading a briefing cannot bypass field preparation")
+	armory.finish_preparation()
+	check(armory.deploy.disabled and armory.wheel.is_processing(), "a cached field still lets the wheel finish")
+	armory.set_companion_ready(false)
+	for frame in 240:
+		if not armory.wheel.is_processing():
+			break
+		armory.wheel._process(1.0 / 60.0)
+	check(armory.deploy.disabled and not armory.wheel.is_processing(), "the settled wheel waits for a late companion")
+	armory.set_companion_ready(true)
+	check(not armory.deploy.disabled, "Set Out unlocks when the last dependency arrives")
 	armory.queue_free()
 	await process_frame
 

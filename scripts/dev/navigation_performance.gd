@@ -79,9 +79,10 @@ func run() -> void:
 		check(attacks > 0, "crowded TD includes friendly attacks")
 		await main.goto("scavenge", {"region": "nw", "seed": 2038, "wild": ""})
 		var field = main.current
-		while field.preparation != null:
+		while field.overlay.deploy.disabled:
 			await get_tree().process_frame
-		check(not field.overlay.deploy.disabled and field.sim.time == 0.0, "field ready without advancing gameplay")
+		check(field.preparation == null and field.overlay.companion_ready and not field.overlay.wheel.is_processing()
+			and field.sim.time == 0.0, "deployment waits for the field, companion and draw without advancing gameplay")
 		field._begin()
 		field.sim.hp = 100000
 		field.keys = {KEY_RIGHT: true, field.KEY_MOUSE_FIRE: true}

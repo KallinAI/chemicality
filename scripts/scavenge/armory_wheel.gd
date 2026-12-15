@@ -4,7 +4,7 @@ extends Control
 signal indexed(index: int)
 signal settled
 
-const SPIN_TIME := 1.15
+const SPIN_TIME := 3.6
 const CENTER := Vector2(102, 101)
 const RADIUS := 87.0
 const BRASS := Color("#d6b87c")
@@ -13,6 +13,7 @@ const INK := Color("#101c24")
 const RIM := Color("#35474c")
 var weapons: Array
 var elapsed := 0.0
+var pending_time := 0.0
 var angle := 0.0
 var finish_angle := 0.0
 var index := -1
@@ -33,6 +34,7 @@ func configure(pool: Array, winner: Dictionary, already_elapsed: float) -> void:
 	weapons = pool
 	finish_angle = TAU * 4.0 - pool.find(winner) * TAU / pool.size()
 	elapsed = clampf(already_elapsed, 0.0, SPIN_TIME)
+	pending_time = 0.0
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_update_angle()
 	dial.queue_redraw()
@@ -41,7 +43,11 @@ func configure(pool: Array, winner: Dictionary, already_elapsed: float) -> void:
 
 
 func _process(dt: float) -> void:
-	elapsed = minf(elapsed + minf(dt, 0.05), SPIN_TIME)
+	# Spread a slow shader frame over the next few ticks without skipping a sector.
+	pending_time = minf(pending_time + dt, 0.16)
+	var step := minf(pending_time, minf(0.05, dt * 1.20))
+	pending_time -= step
+	elapsed = minf(elapsed + step, SPIN_TIME)
 	click_kick = maxf(0.0, click_kick - dt * 7.0)
 	_update_angle()
 	if elapsed >= SPIN_TIME:
@@ -53,7 +59,8 @@ func _process(dt: float) -> void:
 
 func _update_angle() -> void:
 	var t := elapsed / SPIN_TIME
-	angle = lerpf(-0.37, finish_angle, 1.0 - pow(1.0 - t, 2.45))
+	# Keep the early passes readable and let the last few clicks drift apart.
+	angle = lerpf(-0.37, finish_angle, 1.0 - pow(1.0 - t, 1.85))
 	dial.rotation = angle
 	var under_pointer := posmod(roundi(-angle * weapons.size() / TAU), weapons.size())
 	if under_pointer != index:

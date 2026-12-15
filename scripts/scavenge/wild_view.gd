@@ -2,42 +2,9 @@ extends Node3D
 ## Field companions share articulated anatomical rigs. Species pigment, markings, and scale
 ## follow their field-guide art. Local forward is -Z.
 
+const WildPacks = preload("res://scripts/scavenge/wild_packs.gd")
 const SKIN = preload("res://assets/art/scavenge/wild-skin.gdshader")
 const SCULPT_SKIN = preload("res://assets/art/scavenge/field-creature.gdshader")
-const SCULPTS := {
-	"Li": "cinderkit", "Na": "brineback", "Mg": "glimmermoth", "Ti": "anvilwing",
-	"Ne": "lanternray", "Cf": "fissionhorn-cf",
-	"K": "kettlehorn", "Ca": "chalkshell", "Fe": "lodestone", "B": "prismite",
-	"Ge": "echohare", "Si": "glassweaver", "Cs": "sunbelly", "Cl": "mireling",
-	"I": "sporefin", "Xe": "starwhale",
-	"Sr": "rosemane", "Ba": "bellroot", "Cu": "coppercoil", "Nt": "needletail",
-	"Fu": "buckyorb", "Pu": "fissioncub", "Gr": "sootling", "Dm": "crownfang",
-	"Kr": "miragefox", "Th": "embercap", "U": "glowmoss", "F": "vipersprig",
-	"Au": "auricrow", "Po": "witherwing", "Br": "bogpuffer", "Sb": "hexcap",
-	"Ar": "dreamdrift", "H": "puffjack", "Be": "flashquill", "Al": "foilback",
-	"He": "floatfin", "N": "frostgill", "O": "cinderlung", "P": "wickspine",
-	"S": "sulfurrow", "Sc": "clipclaw", "V": "forkcrest", "Cr": "chrometail",
-	"Mn": "rattlelink", "Co": "blueplume", "Ni": "shieldpecker", "Zn": "flakejaw",
-	"Ga": "meltmidge", "As": "veiladder", "Se": "sunlens", "Rb": "fusehare",
-	"Y": "longfeather", "Zr": "zirconback", "Nb": "arcantler", "Mo": "milljaw",
-	"Tc": "tracewing-tc", "Ru": "forkfin", "Rh": "mirrormantle", "Pd": "sievekit",
-	"Ag": "silverswift", "Cd": "duskrail", "In": "indiglow", "Sn": "tinskip",
-	"Te": "signalspindle", "La": "lensling", "Ce": "sparkplow", "Pr": "prismjay",
-	"Nd": "magnetmaw", "Pm": "lanternmold", "Sm": "hammerhoof", "Eu": "redbeacon",
-	"Gd": "scanwing", "Tb": "verdantick", "Dy": "dynamoose", "Ho": "coilharp",
-	"Er": "fiberfin", "Tm": "threadseer", "Yb": "quickquill", "Lu": "brightfinder",
-	"Hf": "platemole", "Ta": "guardhorn", "W": "anvilneedle", "Re": "rhenowl",
-	"Os": "gravityshell", "Ir": "splinterlynx", "Pt": "catalyss", "Hg": "mirrorpool",
-	"Tl": "veilslug", "Pb": "leadfoot", "Bi": "stepglass", "At": "etchfang",
-	"Rn": "mistbell", "Fr": "flashquake-fr", "Ra": "radialume", "Ac": "blueghost",
-	"Pa": "thinstreak", "Np": "siltbeast", "Am": "meterling",
-	"Cm": "mossrelay", "Bk": "junctioncap", "Es": "afterbolt", "Fm": "cradlegrub",
-	"Md": "endcap", "No": "pulsarling", "Lr": "lockflare", "Rf": "railshear",
-	"Db": "twinrail", "Sg": "keelspire", "Bh": "shieldchime", "Hs": "crushshell",
-	"Mt": "escortbane", "Ds": "deepstrike", "Rg": "raystalk", "Cn": "phaseorb-cn",
-	"Nh": "backflash", "Fl": "heavygleam", "Mc": "staggercrag", "Lv": "facetgale",
-	"Ts": "etchweaver-ts", "Og": "voidbell-og",
-}
 const HIDE_ROUGHNESS := {
 	"Li": 0.90, "Na": 0.57, "Ne": 0.48, "Ti": 0.49, "Fe": 0.53, "Xe": 0.56,
 	"Cs": 0.59, "I": 0.57, "Si": 0.32, "B": 0.46, "H": 0.42, "Ar": 0.41,
@@ -48,15 +15,6 @@ const HIDE_ROUGHNESS := {
 	"Ac": 0.42, "Ra": 0.64, "Lu": 0.47, "Tm": 0.51, "Hg": 0.29, "Tl": 0.49, "At": 0.53,
 	"No": 0.46, "Bh": 0.52, "Rf": 0.52, "Rg": 0.50, "Cn": 0.42,
 	"Fl": 0.42, "Lv": 0.65, "Ts": 0.51, "Og": 0.47,
-}
-const ANATOMY := {"bird": "bird", "jelly": "jelly", "beetle": "beetle", "serpent": "serpent",
-	"crystal": "crystal", "orb": "orb", "crawler": "stag", "blob": "slug"}
-const SHAPES := {
-	"voidbell": ["Og"], "phaseorb": ["Cn"], "etchweaver": ["Ts"], "flashquake": ["Fr"], "tracewing": ["Tc"],
-	"fox": ["Ir","Pd"], "hare": ["Rb"], "ram": ["Sm","Ta","Np"],
-	"stag": ["Dy","Nb"], "ferret": ["O"], "turtle": ["Hf","Pb","Hs"],
-	"pangolin": ["Zr","Fm","Mc"], "crab": ["Sc","Ds"],
-	"cap": ["Pm","Bk","Md"], "ray": ["He"], "moth": ["Ga"],
 }
 const PALETTES = preload("res://data/field_pigments.json")
 
@@ -104,25 +62,13 @@ var echo_posture := 0.0
 var _heat := 0.0
 
 
-## The rig a creature wears in the field. Callers can ask before building a view, so the
-## browser build can fetch that one model first (wild_packs.gd).
-static func family_of(model: Dictionary) -> String:
-	var id := String(model["id"])
-	var shared: String = ANATOMY.get(model["look"]["body"], "beetle")
-	for shape: String in SHAPES:
-		if id in SHAPES[shape]:
-			shared = shape
-			break
-	return SCULPTS.get(id, shared)
-
-
 func _init(model: Dictionary, at: Vector2, ground: Level, equipped := false) -> void:
 	level = ground
 	var id := String(model["id"])
 	var look: Dictionary = model["look"]
 	eager = look.get("motion") in ["pounce", "flutter"]
 	deliberate = look.get("motion") in ["stomp", "coil"]
-	family = family_of(model)
+	family = WildPacks.family_of(model)
 	var packed: PackedScene = _recent_rigs.get(family)
 	if packed == null:
 		packed = load("res://assets/art/scavenge/field/wild-%s.glb" % family)
@@ -138,7 +84,7 @@ func _init(model: Dictionary, at: Vector2, ground: Level, equipped := false) -> 
 	rest_scale = minf(size * 0.88, 0.94) if equipped else size * 1.19
 	rig.scale = Vector3.ONE * rest_scale
 	add_child(rig)
-	if SCULPTS.has(id):
+	if WildPacks.SCULPTS.has(id):
 		skin.shader = SCULPT_SKIN
 		skin.set_shader_parameter("flame_tail", id == "Li")
 		skin.set_shader_parameter("swimming_disc", id == "Ne")
