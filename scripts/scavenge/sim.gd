@@ -1169,6 +1169,10 @@ func _update_enemies(dt: float) -> void:
 		var slam: Dictionary = e["slam"]
 		# A blow lands after its wind-up only if the survivor is still in reach.
 		if e["windup"] > 0.0:
+			if e.has("swing_dir"):
+				_advance_swing(e, to, player_radius, dt)
+				at = e.pos
+				dist = at.distance_to(pos)
 			e["windup"] -= dt
 			if e["windup"] <= 0.0:
 				e["windup"] = 0.0
@@ -1198,6 +1202,8 @@ func _update_enemies(dt: float) -> void:
 		elif dist <= reach and sees and not e.has("flight"):
 			if e["cooldown"] <= 0.0:
 				e["windup"] = e["strike_delay"]
+				if not e.rush.is_empty():
+					e["swing_dir"] = to.normalized()
 				events.append({"type": "windup", "id": e["id"], "kind": e["kind"]})
 			continue
 		var enemy_radius: float = e["radius"]
@@ -1214,13 +1220,15 @@ func _update_enemies(dt: float) -> void:
 				e["pos"] = _slide(at, advance_to - at, radius)
 			continue
 		var charge: Dictionary = e["charge"]
+		# The survivor fits closer to a wall than a heavy creature's center.
+		# It only needs an open lane up to contact with the survivor.
+		var approach := pos.move_toward(at, enemy_radius + player_radius) if e.poise else pos
 		var can_charge: bool = sees and not charge.is_empty() and e["charge_ready"] <= 0.0 \
 			and dist >= float(charge["range"][0]) and dist <= float(charge["range"][1])
-		if can_charge and _clear_path(at, pos, radius):
+		if can_charge and _clear_path(at, approach, radius):
 			e["charge_state"] = "aim"
 			e["charge_time"] = float(charge["windup"])
-			e["charge_dir"] = to / dist
-			e["charge_left"] = minf(dist + 2.5, float(charge["range"][1]) + 2.5)
+			_aim_charge(e, to)
 			events.append({"type": "charge_windup", "id": e["id"]})
 			continue
 		var spit: Dictionary = e["spit"]
@@ -1257,7 +1265,7 @@ func _update_enemies(dt: float) -> void:
 		# Straight at the survivor only when the whole body fits along the way; otherwise round the
 		# corners along the flow field, so wide creatures don't wedge themselves in a doorway.
 		# A ranged enemy holding position above does not need a movement sweep.
-		var clear: bool = sees and not can_charge and _clear_path(at, pos, radius)
+		var clear: bool = sees and not can_charge and _clear_path(at, approach, radius)
 		var goal := pos if clear else _downhill(at, here)
 		if not clear and not _clear_path(at, goal, radius):
 			goal = level.center_of(level.cell_at(at))
@@ -1354,13 +1362,40 @@ func charge_distance(e: Dictionary) -> float:
 	return reach
 
 
+## The Brute rolls into a swipe along the line it committed to. Stop at
+## contact with the survivor or solid cover, even on a long frame.
+func _advance_swing(e: Dictionary, to: Vector2, player_radius: float, dt: float) -> void:
+	var heading: Vector2 = e.swing_dir
+	var gap := to.dot(heading) - float(e.radius) - player_radius
+	var speed := float(e.speed) * (float(e.rush.swing_mult) if e.rush_time > 0.0 else 1.0)
+	var step := minf(gap, speed * minf(dt, e.windup))
+	if step > 0.0 and _clear_path(e.pos, e.pos + heading * step, float(e.radius) * 0.8):
+		e.pos += heading * step
+	if dt >= e.windup:
+		e.erase("swing_dir")
+
+
+## Show the interception line during the wind-up. A steady strafe is predictable,
+## but changing direction or dashing after the lane locks still beats the charge.
+func _aim_charge(e: Dictionary, to: Vector2) -> void:
+	var charge: Dictionary = e.charge
+	var distance := to.length()
+	var lead_time := minf(0.9, float(charge.lock) + distance / float(charge.speed))
+	var lead := velocity.limit_length(float(cfg.player.speed)) * lead_time
+	var aim := to + lead.limit_length(distance * 0.65)
+	if not level.line_of_sight(e.pos, e.pos + aim):
+		aim = to
+	e.charge_dir = aim.normalized()
+	e.charge_left = minf(maxf(distance, aim.length()), float(charge.range[1])) + 2.5
+
+
 func _charging(e: Dictionary, dt: float) -> void:
 	var c: Dictionary = e["charge"]
 	var to: Vector2 = pos - e["pos"]
 	if e["charge_state"] == "aim":
 		e["charge_time"] -= dt
-		if e["charge_time"] > float(c.get("lock", 0.4)) and to.length() > 0.01:
-			e["charge_dir"] = to.normalized()
+		if e["charge_time"] > float(c.lock) and to.length_squared() > 0.0001:
+			_aim_charge(e, to)
 		if e["charge_time"] <= 0.0:
 			e["charge_state"] = "run"
 			events.append({"type": "charge", "id": e["id"]})

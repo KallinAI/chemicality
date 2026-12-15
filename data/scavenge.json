@@ -783,7 +783,7 @@
       "windup": 0.25
     },
     "shardwing": {
-      "hp": 22,
+      "hp": 46,
       "speed": 3.25,
       "windup": 0.72,
       "damage": 7,
@@ -796,10 +796,10 @@
     },
     "brute": {
       "hp": 110,
-      "speed": 1.6,
-      "windup": 0.46,
+      "speed": 2.6,
+      "windup": 0.38,
       "damage": 20,
-      "attack_every": 1.4,
+      "attack_every": 1.25,
       "reach": 1.1,
       "cells": 6,
       "height": 1.18,
@@ -807,14 +807,15 @@
       "poise": true,
       "rush": {
         "after_hits": 2,
-        "seconds": 1.6,
-        "speed_mult": 2.4,
-        "every": 5.0
+        "seconds": 1.8,
+        "speed_mult": 2.55,
+        "swing_mult": 1.6,
+        "every": 4.0
       }
     },
     "titan": {
       "hp": 420,
-      "speed": 1.4,
+      "speed": 2.4,
       "damage": 26,
       "attack_every": 1.6,
       "reach": 1.5,
@@ -823,23 +824,23 @@
       "radius": 0.8,
       "poise": true,
       "slam": {
-        "radius": 2.7,
-        "windup": 0.8,
+        "radius": 3.1,
+        "windup": 0.60,
         "damage": 24,
-        "every": 2.6
+        "every": 2.2
       },
       "charge": {
         "range": [
-          4.0,
-          13.0
+          3.5,
+          14.0
         ],
-        "windup": 0.9,
-        "speed": 9.0,
-        "every": 5.5,
+        "windup": 0.78,
+        "speed": 15.0,
+        "every": 4.0,
         "damage": 24,
         "crash_stun": 1.4,
         "push": 1.6,
-        "lock": 0.4
+        "lock": 0.24
       }
     }
   },

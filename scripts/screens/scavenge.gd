@@ -73,6 +73,7 @@ var view_button: Button
 var frame_window := 0.0
 var sampled_frames := 0
 var slow_frames := 0
+var stalled_time := 0.0
 var fast_frames := 0
 var recovery_time := 0.0
 var resolution_limit := 1.0
@@ -198,6 +199,7 @@ var solid_bounds: Dictionary[MeshInstance3D, AABB] = {}
 var solid_meshes: Dictionary[MeshInstance3D, TriangleMesh] = {}
 var terrain_faces: Array[TriangleMesh] = []
 var terrain_bounds: Array[AABB] = []
+var terrain_sectors: Dictionary[Vector4i, PackedInt32Array] = {}
 var wild_ring: MeshInstance3D
 var wild_glow: Color
 var startled_until := 0.0
@@ -458,10 +460,31 @@ func _trace_mesh(piece: MeshInstance3D) -> void:
 	solid_bounds[piece] = (piece.global_transform * piece.get_aabb()).grow(0.002)
 
 
+## The camera casts several short rays per frame. Reuse the list of terrain
+## sectors in their part of the map, never a hit or a moving dish's transform.
+func _terrain_along(origin: Vector3, end: Vector3) -> PackedInt32Array:
+	const SPAN := 12.0
+	var low := origin.min(end)
+	var high := origin.max(end)
+	var area := Vector4i(floori(low.x / SPAN), floori(low.z / SPAN), floori(high.x / SPAN), floori(high.z / SPAN))
+	if terrain_sectors.has(area):
+		return terrain_sectors[area]
+	var indices := PackedInt32Array()
+	for index in terrain_bounds.size():
+		var bounds := terrain_bounds[index]
+		if bounds.end.x < area.x * SPAN or bounds.position.x > (area.z + 1) * SPAN:
+			continue
+		if bounds.end.z < area.y * SPAN or bounds.position.z > (area.w + 1) * SPAN:
+			continue
+		indices.append(index)
+	terrain_sectors[area] = indices
+	return indices
+
+
 func _trace_static(origin: Vector3, direction: Vector3, limit: float) -> float:
 	var nearest := limit
 	var end := origin + direction * nearest
-	for sector_index in terrain_faces.size():
+	for sector_index in _terrain_along(origin, end):
 		if not terrain_bounds[sector_index].intersects_segment(origin, end):
 			continue
 		var hit := terrain_faces[sector_index].intersect_segment(origin, end)
@@ -582,15 +605,18 @@ func _warm_web_field() -> void:
 		view.multimesh.visible_instance_count = 1
 	# The armory still covers this small viewport. Compile the same canvas material
 	# here as the first-person view uses so the first turn doesn't have to wait.
-	var sample := TextureRect.new()
-	sample.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	sample.size = Vector2(16, 16)
-	sample.texture = held_art.texture
-	sample.material = held_art.material
-	world_view.add_child(sample)
+	var sample: TextureRect
+	if Game.field_first_person_enabled:
+		sample = TextureRect.new()
+		sample.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		sample.size = Vector2(16, 16)
+		sample.texture = held_art.texture
+		sample.material = held_art.material
+		world_view.add_child(sample)
 	if not await preparation.draw_view():
 		return
-	sample.free()
+	if sample != null:
+		sample.free()
 	for view in round_views:
 		view.multimesh.visible_instance_count = 0
 		view.multimesh.set_instance_transform(0, Transform3D.IDENTITY)
@@ -1238,6 +1264,8 @@ var _gun_shown := PackedFloat64Array()
 ## Everything the gun layer is drawn from, apart from the camera behind a muzzle flash and
 ## the clock behind vent steam. A frame that finds these as drawn leaves the layer alone.
 func _gun_inputs() -> PackedFloat64Array:
+	if _showing_pilot():
+		return PackedFloat64Array([sim.heat, flash, float(sim.weapon_rank), float(sim.overheated), sim.ammo_left, sim.reload_left])
 	return PackedFloat64Array([step_phase, sway, held_art.lean, held_art.travel, recoil, aim_zoom, flash, vent,
 		sim.heat, sim.spool, rotor_phase, float(sim.weapon_rank), float(sim.overheated), sim.ammo_left, sim.reload_left])
 
@@ -1976,10 +2004,11 @@ func _process(dt: float) -> void:
 		sfx.play("armory_tick", 0.43, 0.76 + recharge_step * 0.24)
 		recharge_step += 1
 	_update_hud()
-	# A muzzle flash follows the camera and vent steam follows the clock. Without them the
-	# gun layer needs a new drawing only once something it is drawn from has moved on. The
-	# walking bob is tried first, as the one that moves most often.
-	if flash > 0.0 or vent > 0.0 or _gun_shown.is_empty() or step_phase != _gun_shown[0] or _gun_inputs() != _gun_shown:
+	# The shoulder view draws only the readout and flash on this layer.
+	if _showing_pilot():
+		if flash > 0.0 or _gun_inputs() != _gun_shown:
+			gun.queue_redraw()
+	elif flash > 0.0 or vent > 0.0 or _gun_shown.is_empty() or step_phase != _gun_shown[0] or _gun_inputs() != _gun_shown:
 		_present_tool()
 		gun.queue_redraw()
 	minimap.queue_redraw()
@@ -1991,14 +2020,27 @@ func _track_frame_pacing(dt: float) -> void:
 	sampled_frames += 1
 	slow_frames += int(dt > 0.020)
 	fast_frames += int(dt < 0.018)
-	if frame_window < 2.0:
+	# Detect a sustained drop below 28 fps independently of the longer
+	# sampling window. Healthy frames quickly cancel an isolated hitch.
+	stalled_time = stalled_time + minf(dt, 0.1) if dt > 0.035 else maxf(0.0, stalled_time - dt * 3.0)
+	var stalled := stalled_time >= 0.65
+	if not stalled and frame_window < 2.0:
 		return
 	var current_scale := world_view.size.x / SCREEN_SIZE.x
-	var overloaded := slow_frames * 3 >= sampled_frames * 2
+	var overloaded := stalled or slow_frames * 3 >= sampled_frames * 2
 	recovery_time = recovery_time + frame_window if fast_frames >= sampled_frames * 0.9 else 0.0
 	var recovered := recovery_time >= 8.0
 	if overloaded or recovered:
-		var scale_factor := clampf(current_scale + (-0.25 if overloaded else 0.25), 1.0, resolution_limit)
+		stalled_time = 0.0
+		var reduction := 0.50 if stalled else 0.25
+		var scale_factor := clampf(current_scale + (-reduction if overloaded else 0.25), 1.0, resolution_limit)
+		# Small displays already start at the minimum resolution. If even
+		# that is overloaded, drop multisampling until the frame rate recovers.
+		if stalled and current_scale <= 1.0:
+			world_view.msaa_3d = Viewport.MSAA_DISABLED
+		elif recovered and world_view.msaa_3d == Viewport.MSAA_DISABLED:
+			world_view.msaa_3d = Viewport.MSAA_2X
+			scale_factor = current_scale
 		var target := Vector2i(SCREEN_SIZE * scale_factor)
 		if target != world_view.size:
 			world_view.size = target
@@ -2082,7 +2124,8 @@ func _walk_feedback(dt: float) -> void:
 	if floori(next) > floori(step_phase):
 		sfx.play("step_left" if floori(next) % 2 == 0 else "step_right", lerpf(0.20, 0.48, pace))
 	step_phase = fposmod(next, 2.0)
-	held_art.advance(dt, Vector2(sim.yaw, sim.pitch), sim.dash_time > 0.0, step_phase, sway, strafe_lean)
+	if Game.field_first_person_enabled:
+		held_art.advance(dt, Vector2(sim.yaw, sim.pitch), sim.dash_time > 0.0, step_phase, sway, strafe_lean)
 
 
 ## Sounds and effects for what just happened in the run.
@@ -2467,18 +2510,20 @@ func _showing_pilot() -> bool:
 
 
 func _present_camera(dt: float) -> void:
-	var third := started and Game.field_third_person and flight == null and aim_zoom <= 0.0
+	var third := started and flight == null and (not Game.field_first_person_enabled or Game.field_third_person)
 	if third:
-		third = shoulder.frame(camera, sim, dt)
+		shoulder.frame(camera, sim, dt, aim_zoom)
 	if third != _showing_pilot():
 		pilot.visible = third
 		held_art.visible = not third
+		if not third:
+			_present_tool()
 		for actor: WildView in [companion_actor, wild_actor]:
 			if actor != null:
 				actor.skin.set_shader_parameter("shoulder_view", third)
 		gun.queue_redraw()
 	if third:
-		pilot.pose(sim, dt, step_phase, sway, recoil / (RECOIL_TIME * float(weapon_model.weight)), shoulder.focus, rotor_phase, shoulder.reach, sim.time - companion_shot_at)
+		pilot.pose(sim, dt, step_phase, sway, recoil / (RECOIL_TIME * float(weapon_model.weight)), shoulder.aim_point, rotor_phase, shoulder.reach, sim.time - companion_shot_at)
 		muzzle_light.position = camera.to_local(pilot.socket)
 		reticle = _project(shoulder.focus)
 	else:
@@ -2492,15 +2537,18 @@ func _view_name() -> String:
 
 
 func _view_button(box: Control, x: int, y: int, width: int) -> void:
+	if not Game.field_first_person_enabled:
+		return
 	view_button = UI.button(_view_name() + "   [V]", _switch_view, 8)
 	view_button.tooltip_text = "Switch between first and third person for this session."
 	box.add_child(UI.place(view_button, x, y, width, 20))
 
 
 func _switch_view() -> void:
+	if not Game.field_first_person_enabled:
+		return
 	Game.field_third_person = not Game.field_third_person
-	shoulder.reach = 1.0
-	shoulder.side = 1.0
+	shoulder.reset()
 	if overlay != null:
 		view_button.text = _view_name() + "   [V]"
 	elif flight == null:
@@ -2714,7 +2762,7 @@ func _sync_world(dt: float) -> void:
 ## All run input is read before the GUI: the game's root control would otherwise swallow mouse
 ## motion and clicks, and a focused button would take Space.
 func _input(event: InputEvent) -> void:
-	if event is InputEventKey and not paused and sim.state == "playing":
+	if Game.field_first_person_enabled and event is InputEventKey and not paused and sim.state == "playing":
 		var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
 		if key == KEY_V and (started or (overlay is Armory and overlay.mission_brief == null)):
 			if event.pressed and not event.echo:

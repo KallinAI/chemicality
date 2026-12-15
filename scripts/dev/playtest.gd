@@ -837,6 +837,9 @@ func _scavenge_run() -> void:
 		and shoulder_ray.dot(run.camera.position.direction_to(hit)) > 0.99999,
 		"the shoulder reticle projects the simulated contact after walking and looking up")
 	await key(KEY_V)
+	check(run._showing_pilot() and run.view_button == null, "the disabled view shortcut leaves the pilot in view")
+	Game.field_first_person_enabled = true
+	await key(KEY_V)
 	var viewport_center: Vector2 = run.world_view.get_visible_rect().size * 0.5
 	var visual_ray: Vector3 = run.camera.project_ray_normal(viewport_center)
 	check(not run._showing_pilot() and run.held_art.visible and visual_ray.distance_to(sim.sight_direction()) < 0.001
@@ -847,6 +850,7 @@ func _scavenge_run() -> void:
 	check(bore.dot((Vector2(320, 180) - weapon.origin).normalized()) > 0.9999,
 		"the painted front and rear sights line up with the crosshair after walking")
 	await key(KEY_V)
+	Game.field_first_person_enabled = false
 	check(run._showing_pilot() and not run.held_art.visible, "V restores the shoulder view before firing")
 	await click(Vector2(320, 180))
 	check(sim.shot_cooldown > 0.0, "clicking fires the weapon")

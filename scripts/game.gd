@@ -1016,7 +1016,8 @@ func points(type_id: String) -> int:
 
 const PREFS_PATH := "user://prefs.cfg"
 var _look_speed := -1.0
-## Camera choice lasts for the session, independently of campaign saves.
+## Re-enable the optional eye view and its controls together. No save migration.
+var field_first_person_enabled := false
 var field_third_person := true
 
 

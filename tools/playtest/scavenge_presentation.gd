@@ -27,6 +27,7 @@ func check_resolution() -> void:
 	container.add_child(field.world_view)
 	field.resolution_limit = 2.0
 	field.world_view.size = Vector2i(1280, 720)
+	field.world_view.msaa_3d = Viewport.MSAA_2X
 	field._track_frame_pacing(0.15)
 	sample_frames(field, 240, 1.0 / 120.0)
 	check(field.world_view.size == Vector2i(1280, 720), "one hitch does not reduce resolution")
@@ -34,10 +35,14 @@ func check_resolution() -> void:
 	check(field.world_view.size.x < 1280, "sustained slowdown reduces resolution promptly")
 	sample_frames(field, 1440, 1.0 / 120.0)
 	check(field.world_view.size == Vector2i(1280, 720), "sustained fast frames restore sharpness")
+	sample_frames(field, 20, 0.05)
+	check(field.world_view.size.x <= 960, "severe slowdown cuts the 3D workload in the first second")
 	sample_frames(field, 120, 0.1)
 	check(field.world_view.size == Vector2i(640, 360), "sustained overload reaches but does not cross the minimum")
-	sample_frames(field, 5000, 1.0 / 120.0)
-	check(field.world_view.size == Vector2i(1280, 720), "recovery stops at the display limit")
+	check(field.world_view.msaa_3d == Viewport.MSAA_DISABLED, "overload at minimum resolution drops multisampling")
+	sample_frames(field, 6000, 1.0 / 120.0)
+	check(field.world_view.size == Vector2i(1280, 720) and field.world_view.msaa_3d == Viewport.MSAA_2X,
+		"recovery restores multisampling and stops at the display limit")
 	field.free()
 
 

@@ -91,16 +91,12 @@ func run() -> void:
 	await process_frame
 	game.new_game(["Pip", "Rivet", "Moss"], ["Li", "Na", "Ne"])
 	var field = await deploy(197)
-	check(game.field_third_person and field.view_button.text.begins_with("Third"), "Field view should default to third person")
+	check(not game.field_first_person_enabled and field.view_button == null, "Disabled view choice appeared in the armory")
 	var key := InputEventKey.new()
 	key.physical_keycode = KEY_V
 	key.pressed = true
 	field._input(key)
-	key.echo = true
-	field._input(key)
-	key.echo = false
-	check(not game.field_third_person and field.view_button.text.begins_with("First"), "Armory toggle repeated or lost its label")
-	field.view_button.pressed.emit()
+	check(game.field_third_person, "V changed the view in the armory")
 	field._begin()
 	check(field._showing_pilot() and not field.held_art.visible, "Launch did not honor the armory view")
 	var sim = field.sim
@@ -119,20 +115,30 @@ func run() -> void:
 	var origin: Vector2 = sim.pos
 	var elapsed: float = sim.time
 	field._input(key)
-	check(not field._showing_pilot() and field.held_art.visible and field.reticle == field.CROSSHAIR, "First-person overlays did not return")
-	check(not field.companion_actor.skin.get_shader_parameter("shoulder_view"), "First-person companion cover did not return")
-	check(sim.trace_shot().at.is_equal_approx(hit) and sim.time == elapsed and sim.pos == origin, "Changing views changed the simulation")
+	check(field._showing_pilot() and not field.held_art.visible, "V enabled first person on foot")
+	check(sim.trace_shot().at.is_equal_approx(hit) and sim.time == elapsed and sim.pos == origin, "V changed the simulation")
 	field._pause()
-	field.view_button.pressed.emit()
+	check(field.view_button == null, "Disabled view choice appeared in pause")
 	field._resume()
-	check(field._showing_pilot() and not field.held_art.visible, "Pause menu choice did not apply on resume")
+	check(field._showing_pilot() and not field.held_art.visible, "Pause changed the view")
 	var trace: Callable = sim.static_impact
 	# Place a solid surface 45 cm behind the eye, leaving forward sight intact.
 	var forward: Vector3 = sim.sight_direction()
-	sim.static_impact = func(_origin: Vector3, direction: Vector3, limit: float) -> float:
-		return minf(0.45, limit) if direction.dot(forward) < 0.0 else limit
-	field._present_camera(STEP)
-	check(game.field_third_person and not field._showing_pilot() and field.camera.position.is_equal_approx(sim.eye_position()), "Camera went through close cover")
+	var wall := func(_origin: Vector3, direction: Vector3, limit: float) -> float:
+		var backward := -direction.dot(forward)
+		return minf(0.45 / backward, limit) if backward > 0.0 else limit
+	var settled := Vector3.ZERO
+	for i in 90:
+		sim.static_impact = wall if i >= 30 or i % 6 < 3 else trace
+		field._present_camera(STEP)
+		var offset: Vector3 = field.camera.position - sim.eye_position()
+		check(field._showing_pilot() and not field.held_art.visible and offset.length() > 0.5, "Lost third person at a wall")
+		if sim.static_impact == wall:
+			check(-offset.dot(forward) < 0.45, "Camera went through close cover")
+		if i == 70:
+			settled = offset
+		elif i > 70:
+			check(offset.distance_to(settled) < 0.001, "Stationary camera jittered against cover")
 	sim.static_impact = trace
 	for i in 20:
 		field._present_camera(STEP)
@@ -143,7 +149,8 @@ func run() -> void:
 	field.keys[MOUSE_BUTTON_RIGHT] = true
 	for i in 10:
 		field._process(STEP)
-	check(field.aim_zoom > 0.99 and not field._showing_pilot() and field.reticle == field.CROSSHAIR, "Scope did not center the view")
+	check(field.aim_zoom > 0.99 and field._showing_pilot() and not field.held_art.visible
+		and field.reticle.distance_to(field.CROSSHAIR) < 0.1, "Scope failed to center the target in shoulder view")
 	field.keys.clear()
 	for i in 10:
 		field._process(STEP)
@@ -156,10 +163,25 @@ func run() -> void:
 		if field.flight == null:
 			break
 	check(field.flight == null and field.hud.visible and field._showing_pilot(), "View missing on the first frame after impact")
+	# Exercise the preserved view code separately from the shipping setting.
+	game.field_first_person_enabled = true
+	field = await deploy(197)
+	field._input(key)
+	key.echo = true
+	field._input(key)
+	check(not game.field_third_person and field.view_button.text.begins_with("First"), "Armory toggle repeated or lost its label")
+	field._begin()
+	check(not field._showing_pilot() and field.held_art.visible and field.reticle == field.CROSSHAIR, "First-person overlays did not return")
+	check(not field.companion_actor.skin.get_shader_parameter("shoulder_view"), "First-person companion cover did not return")
+	field._pause()
+	field.view_button.pressed.emit()
+	field._resume()
+	check(field._showing_pilot() and not field.held_art.visible, "Pause menu choice did not apply on resume")
 	await check_loadout(197, "arc")
 	await check_loadout(205, "ferrite")
 	await check_loadout(200, "neon")
 	await check_loadout(198, "cinder")
+	game.field_first_person_enabled = false
 	print("Third person: armory, aim, pause, cover, scope, crash, companion and all four loadouts. Failures: ", failures)
 	main.queue_free()
 	await process_frame

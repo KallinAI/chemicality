@@ -463,13 +463,13 @@ func _burst_escape() -> Vector2:
 	return away.normalized()
 
 
-## Brutes and the guardian are slow and hit hard: the way to back off before one is in reach, as a
+## Brutes and the guardian hit hard: the way to back off before one is in reach, as a
 ## direction on the map, or zero when none is close. While the beacon is held it circles inside
 ## the zone instead of backing out of it.
 func _keep_clear() -> Vector2:
 	var away := Vector2.ZERO
 	for e in sim.enemies:
-		if not e["awake"] or float(e["speed"]) > 2.0:
+		if not e["awake"] or not e["poise"]:
 			continue
 		var off: Vector2 = sim.pos - e["pos"]
 		var keep: float = (float(e["slam"]["radius"]) if not e["slam"].is_empty() else float(e["reach"])) + 1.3

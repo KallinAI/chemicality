@@ -49,6 +49,7 @@ func campaign() -> void:
 	follow_trail = requested.has("--trail")
 	requested.erase("--trail")
 	if requested.has("--first-person"):
+		game.field_first_person_enabled = true
 		game.field_third_person = false
 		requested.erase("--first-person")
 	if requested.has("--alternate"):
@@ -109,8 +110,8 @@ func campaign() -> void:
 		await check_beacon()
 	if game.field_third_person:
 		print("Shoulder view frames: ", pilot_frames, " / ", field_frames)
-		if pilot_frames == 0:
-			push_error("Never reached shoulder view")
+		if pilot_frames != field_frames or pilot_frames == 0:
+			push_error("Lost shoulder view during gameplay")
 			failures += 1
 	print("Radio captions checked: ", checked_dialogue.size())
 	print("HUD layouts checked: ", checked_orders.size(), ", trail steering frames: ", guided_turns)
@@ -136,6 +137,13 @@ func check_camera(field, equipment: Array[Node], meshes: Dictionary) -> void:
 	var eye: Vector3 = field.sim.eye_position()
 	var lens: Vector3 = field.camera.position
 	var target: Vector3 = field.shoulder.focus
+	var trace: Dictionary = field.sim.trace_shot()
+	# A foreground rock may be nearer than the end of an empty ray. It may
+	# never move the reticle off the real shot or hide an aimed-at creature.
+	var projected: Vector2 = field._project(field.shoulder.aim_point)
+	if projected.distance_to(field.reticle) > 0.1 or (not trace.target.is_empty() and not target.is_equal_approx(field.shoulder.aim_point)):
+		push_error("Shoulder reticle diverged from the aim point")
+		failures += 1
 	var to_lens := eye.distance_to(lens)
 	var to_target := lens.distance_to(target)
 	if field._trace_static(eye, eye.direction_to(lens), to_lens) < to_lens - 0.01 or field._trace_static(lens, lens.direction_to(target), to_target) < to_target - 0.21:

@@ -2552,6 +2552,7 @@ func _check_scavenge_combat(cfg: Dictionary) -> void:
 	_check(is_equal_approx(dummy["max_hp"] - dummy["hp"], float(w["damage"]) * float(w["weak_mult"])), "a dead-center shot strikes the weak spot for extra damage")
 	_check(dummy["windup"] == 0.3 and dummy["stagger"] == 0.0, "a heavy creature's wind-up isn't spoiled by a hit")
 	_check_light_enemy_pressure(cfg)
+	_check_heavy_enemy_pressure(cfg)
 
 	var t: Dictionary = cfg["kinds"]["titan"]
 	var s = ScavengeSim.new(cfg, 7, "alkali", 0)
@@ -2893,6 +2894,51 @@ func _check_weapon_relays(cfg: Dictionary) -> void:
 		s.level.grid[s.level.size * 6 + x] = 1
 	mover["pos"] = s.pos + Vector2(6, 0.3)
 	_check(not s._crossfire_spot(mover, mover["pos"]).is_finite(), "the flanking crawler stays in its lane when walls block both alternatives")
+
+
+func _check_heavy_enemy_pressure(cfg: Dictionary) -> void:
+	# A flat lane with room to keep running. Check both sides of the dodge
+	# window at the largest simulation step and at a normal frame rate.
+	for rate in [20, 60]:
+		for kind in ["titan", "brute"]:
+			for evade in [false, true]:
+				var run := ScavengeSim.new(cfg, 7)
+				run.enemies.clear()
+				run.pickups.clear()
+				run.level.grid.fill(1)
+				run.level.grade_axis = Vector2.ZERO
+				run.level.lander_at = Vector2.INF
+				run.level.exit = Vector2i(1, 1)
+				run.pos = Vector2(28, 28)
+				run.yaw = 0.0
+				var tank: bool = kind == "brute"
+				var e := run._spawn(kind, run.pos + Vector2.RIGHT * (3.5 if tank else 8.0), true)
+				e.charge_ready = 0.0
+				e.cooldown = 0.0
+				if tank:
+					run.weapon = cfg.weapons[0]
+					run.pitch = atan2(0.7 - ScavengeSim.EYE_HEIGHT, 3.5)
+					run.shoot()
+					run.shot_cooldown = 0.0
+					run.shoot()
+					_check(e.rush_time > 0.0, "two hits trigger a Brute rush")
+				var committed := false
+				var lane := Vector2.ZERO
+				var movement := Vector2(0, -1) if tank else Vector2.RIGHT
+				for tick in rate * 2:
+					var dash := false
+					if not committed and (e.windup > 0.0 or (e.charge_state == "aim" and e.charge_time <= e.charge.lock)):
+						committed = true
+						lane = e.charge_dir
+						if evade:
+							movement = Vector2.LEFT
+							dash = tank
+					run.step(1.0 / rate, movement, 0.0, 0.0, false, dash)
+					if committed and not lane.is_equal_approx(e.charge_dir):
+						_check(false, "the Titan cannot steer after its warning lane locks")
+						break
+				_check(committed and (run.hp == run.max_hp) == evade,
+					"%s at %d Hz catches steady movement but allows a timed dodge (evade=%s)" % [kind, rate, evade])
 
 
 func _check_light_enemy_pressure(cfg: Dictionary) -> void:

@@ -105,6 +105,11 @@ func check_aim() -> void:
 	check(sim.trace_shot().target == e, "Missed airborne body center")
 	sim.shoot()
 	check(sim.events.any(func(ev): return ev.type == "hit" and ev.crit), "Missed the amber eye")
+	check(e.hp > 0.0 and e in sim.enemies, "A fresh Shardwing should survive a single Arc critical hit")
+	sim.shot_cooldown = 0.0
+	sim.pitch = atan2(e.altitude - Sim.EYE_HEIGHT, sim.pos.distance_to(e.pos))
+	sim.shoot()
+	check(e not in sim.enemies, "Two precise Arc hits should still down a Shardwing")
 	sim = clearing()
 	e = sim.enemies[0]
 	sim.companion = {"type": "alkali", "id": 3}
