@@ -68,31 +68,77 @@ void fragment() {
 	vec3 glow = vec3(0.0);
 	vec3 patina = vec3(0.77, 0.46, 0.34);
 	vec3 lip = vec3(0.075, 0.049, 0.028);
-	if (facies == 0 || facies == 1) {
-		float crust = smoothstep(0.27, 0.60, grit + 0.18 * cavity);
-		tone = mix(tone, vec3(0.55, 0.58, 0.51) * (0.4 + scanned_value), crust * 0.63);
-		patina = vec3(0.52, 0.77, 0.82);
-		lip = vec3(0.14, 0.17, 0.16);
+	// Surveyed height follows the local bank even where the floor slopes.
+	float relief = face ? COLOR.g : 0.55;
+	float mineral = 0.32 + 1.42 * scanned_value + 0.55 * grit;
+	if (facies == 0) {
+		float crust = smoothstep(0.08,0.74,relief + 0.24 * grit + 0.12 * line);
+		vec3 salt = mix(vec3(0.054,0.19,0.24),vec3(0.78,0.59,0.42),crust);
+		tone = salt * mineral * (0.76 + 0.22 * cavity);
+		patina = vec3(0.81,0.65,0.52);
+		lip = vec3(0.42,0.42,0.37);
+		glow = vec3(0.022,0.092,0.087) * (1.0 - crust);
+	} else if (facies == 1) {
+		float flutes = sin(strike * 11.0 + 1.8 * grit + dip * 1.7);
+		float chalk = smoothstep(0.015,0.63,relief + 0.26 * cavity + 0.10 * flutes - 0.12);
+		tone = mix(vec3(0.057,0.119,0.21),vec3(0.54,0.61,0.68),chalk) * mineral;
+		tone *= 0.74 + 0.22 * cavity + 0.11 * flutes;
+		patina = vec3(0.38,0.69,0.82);
+		lip = vec3(0.16,0.25,0.28);
+		glow = vec3(0.023,0.064,0.089) * chalk;
 	} else if (facies == 2) {
+		// Runoff leaves dark iron at the feet of the mesas. High, exposed
+		// layers bleach orange where flakes break off the sunward edge.
+		float height = face ? COLOR.g : 0.55;
 		float runoff = sin(strike * 2.43 + dip + grit * 3.4 + p.y * 0.67);
-		float copper = smoothstep(0.39, 0.73, grit + 0.31 * recess - 0.085 * line + 0.11 * runoff);
-		tone = mix(tone, vec3(0.07, 0.26, 0.23) * (0.6 + scanned_value), copper * 0.67);
-		patina = vec3(0.81, 0.58, 0.48);
-		lip = mix(vec3(0.14, 0.084, 0.05), vec3(0.08, 0.22, 0.18), copper);
+		float plate = smoothstep(0.12, 0.83, height + 0.41 * grit - 0.23 * recess + 0.12 * line);
+		vec3 iron = mix(vec3(0.061,0.056,0.093),vec3(0.39,0.134,0.077),plate);
+		float patina_mask = (1.0 - plate) * smoothstep(0.33,0.66,0.28 * runoff + grit + 0.09 * recess);
+		iron = mix(iron,vec3(0.05,0.24,0.25),patina_mask);
+		float oxide = sin((p.y + 0.67 * dip + 0.24 * grit + 0.12 * runoff) * 14.0);
+		iron *= 0.29 + 1.71 * scanned_value + 0.67 * grit + 0.092 * oxide;
+		iron += vec3(0.15,0.078,0.028) * smoothstep(0.81,1.0,oxide) * plate;
+		tone = mix(iron, tone, 0.22);
+		tone *= 0.63 + 0.39 * cavity;
+		patina = vec3(0.71,0.49,0.56);
+		lip = vec3(0.19,0.10,0.038) * plate;
+		glow = vec3(0.014,0.063,0.068) * patina_mask;
 	} else if (facies == 3) {
-		patina = vec3(0.38, 0.62, 1.0);
-		lip = vec3(0.19, 0.23, 0.39);
+		float polar = dot(surface, vec3(0.67,0.32,-0.58));
+		float cleavage = 0.5 + 0.5 * cos(bedding * 8.7 + 1.9 * polar);
+		vec3 slate = mix(vec3(0.053,0.047,0.18),vec3(0.052,0.27,0.34),smoothstep(-0.6,0.78,polar));
+		tone = mix(slate,vec3(0.58,0.27,0.078),smoothstep(0.66,1.0,relief + cleavage * 0.22)) * mineral;
+		patina = vec3(0.26,0.49,0.75);
+		lip = vec3(0.51,0.24,0.11);
+		glow = vec3(0.016,0.12,0.21) * (0.27 + 0.63 * cleavage) * (0.34 + layer);
 	} else if (facies == 4) {
-		float fissure = smoothstep(0.57, 0.95, recess + grit * 0.31);
-		glow = vec3(0.88, 0.11, 0.012) * fissure * smoothstep(0.27, 0.98, line);
-		tone *= 0.73;
+		float heat = 0.5 + 0.5 * sin(p.y * 10.2 - strike * 3.2 + 2.8 * grit + dip);
+		float fissure = smoothstep(0.62,0.94, heat * 0.62 + recess * 0.6 + 0.31 * grit);
+		float pocket = sin(p.y * 3.7 + 0.52 * dip + strike * 5.3 + 3.2 * grit);
+		float burn = fissure * (0.16 + 0.71 * smoothstep(0.21,0.86,pocket)) + seam * 0.19;
+		tone = mix(vec3(0.04,0.047,0.084),vec3(0.18,0.16,0.19),cavity) * mineral;
+		glow = vec3(1.35,0.18,0.008) * burn + vec3(0.032,0.041,0.078) * cavity;
+		lip *= 0.22;
+	} else if (facies == 5) {
+		float algae = smoothstep(0.41,0.85, 1.0 - relief + 0.17 * line + 0.22 * grit);
+		float rind = smoothstep(0.57,0.94,relief + 0.26 * sin(strike * 4.0 + grit));
+		tone = mix(vec3(0.076,0.22,0.201),vec3(0.32,0.43,0.13),rind) * mineral;
+		tone *= mix(vec3(1.0),vec3(0.26,0.53,0.72),algae);
+		glow = vec3(0.01,0.066,0.057) * algae * (1.0 + layer);
+		patina = vec3(0.25,0.76,0.72);
+		lip = vec3(0.16,0.24,0.042);
+	} else if (facies == 6) {
+		float iridescence = sin(bedding * 4.3 + 2.0 * surface.y + 2.3 * grit);
+		vec3 sheen = mix(vec3(0.026,0.52,0.68),vec3(0.58,0.068,0.70),iridescence * 0.5 + 0.5);
+		tone = mix(vec3(0.032,0.043,0.117),vec3(0.13,0.09,0.26),relief) * mineral;
+		glow = sheen * (0.058 + layer * 0.064 + seam * 0.49) * (0.68 + 0.31 * cavity);
+		lip = sheen * 0.26;
 	} else {
-		patina = facies == 6 ? vec3(0.64, 0.52, 1.0) : vec3(0.40, 0.86, 0.67);
-		lip = facies == 7 ? vec3(0.38, 0.53, 0.046) : vec3(0.053, 0.33, 0.37);
-		float seep = smoothstep(0.45, 0.73, grit + recess * 0.34);
-		float crust = smoothstep(0.20, 0.56, grit + 0.45 * recess + 0.28 * scanned_value);
-		lip *= 0.22 + 0.78 * crust;
-		glow = lip * (seam * 0.69 + seep * 0.46) * (0.68 + 0.14 * sin(TIME * 1.23 + p.y * 3.22));
+		float seep = smoothstep(0.53,0.86, grit + 0.41 * recess + 0.14 * line);
+		tone = mix(vec3(0.082,0.025,0.089),vec3(0.34,0.19,0.22),relief) * mineral;
+		patina = vec3(0.55,0.28,0.52);
+		lip = vec3(0.38,0.53,0.046);
+		glow = lip * (seam * 0.71 + seep * 0.4) * (0.71 + 0.11 * sin(TIME * 1.23 + p.y * 3.22));
 	}
 	tone *= mix(vec3(1.0), patina, layer * 0.49);
 	tone += lip * seam;
@@ -104,5 +150,8 @@ void fragment() {
 	ALBEDO = weathered;
 	float mica = smoothstep(0.72, 0.87, grit) * smoothstep(0.56, 0.83, cavity);
 	ROUGHNESS = clamp(0.89 + recess * 0.09 - grit * 0.14 - mica * 0.23, 0.47, 0.98);
+	if (facies == 3 || facies == 6) {
+		ROUGHNESS = mix(0.23,0.72,recess);
+	}
 	SPECULAR = 0.26;
 }

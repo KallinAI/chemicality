@@ -5,16 +5,20 @@ const Level = preload("res://scripts/scavenge/level.gd")
 
 # Thickness in metres, dip along X and Z, depth of the softer bed beneath a lip.
 const BEDS := [
-	Vector4(0.92, 0.74, -0.49, 0.20),
-	Vector4(1.34, -0.48, 0.67, 0.22),
-	Vector4(0.86, 0.86, -0.62, 0.27),
-	Vector4(1.19, -0.63, -0.40, 0.21),
+	Vector4(1.03, 0.16, -0.08, 0.22),
+	Vector4(1.58, -0.17, 0.21, 0.39),
+	Vector4(1.09, 0.11, -0.17, 0.43),
+	Vector4(1.28, 1.31, -0.68, 0.26),
+	Vector4(1.07, -0.15, -0.46, 0.29),
+	Vector4(1.37, -0.63, -0.31, 0.35),
+	Vector4(1.34, 0.75, -0.45, 0.27),
+	Vector4(1.28, -0.82, 0.13, 0.37),
 ]
 const BED_ROWS := [0.0, 0.12, 0.82, 0.95]
 const RECESS := [0.66, 1.0, 0.03, -0.44]
 const COLUMNS := 7
 # Baked shade where a course ends at the foot or under the shoulder, and on the chipped bevel.
-const FOOT_SHADE := Color(0.58, 0.58, 0.58)
+const FOOT_SHADE := Color(0.58, 0.0, 0.58)
 const SHOULDER_SHADE := Color(0.967, 0.967, 0.967)
 const BEVEL_SHADE := Color(0.96, 0.96, 0.96)
 # Floor shade reads cells this far left of the map and `REACH` rows below it.
@@ -40,6 +44,7 @@ var forked := PackedByteArray()
 # One face is built at a time, so its working rows are kept between faces.
 var _rng := RandomNumberGenerator.new()
 var _columns := PackedFloat64Array()
+var bracket := Vector3.INF
 var _toe := PackedVector3Array()
 var _shoulder := PackedVector3Array()
 var _normals := PackedVector2Array()
@@ -168,7 +173,22 @@ func _eroded_rim(cell: Vector2i) -> float:
 	var joint := absf(sin(at.dot(Vector2(0.48, -0.31)) + level.cliff_phase))
 	var bench := sin(at.dot(Vector2(0.17, 0.23)) + level.cliff_phase)
 	var fin := smoothstep(0.43, 0.98, joint) * smoothstep(-0.56, 0.86, bench)
-	return level.rim_height(cell) + 1.48 * fin + 0.37 * bench
+	var rim := level.rim_height(cell)
+	if level.province == "transition":
+		var ramp := sin(at.dot(Vector2(0.77, 0.31)) + level.cliff_phase)
+		return rim + 2.2 * fin + 0.91 * smoothstep(0.22, 0.93, ramp) - 0.35
+	match level.province:
+		"alkali":
+			return rim + 0.65 * fin + 0.26 * bench
+		"alkaline":
+			return rim + 0.74 + 1.82 * smoothstep(0.28, 0.76, bench) + 0.38 * fin
+		"metalloid":
+			return rim + 2.45 * fin + 0.58 * joint
+		"halogen":
+			return rim + fin + 0.33 * bench
+		"carbon":
+			return rim + 1.62 * fin + 0.44 * smoothstep(0.0, 0.85, bench)
+	return rim + 1.48 * fin + 0.37 * bench
 
 
 func crest(vertex: Vector2i, owner: Vector2i) -> Vector3:
@@ -180,7 +200,7 @@ func crest(vertex: Vector2i, owner: Vector2i) -> Vector3:
 	return Vector3(rim.x, rims[index], rim.y)
 
 
-func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geology: int) -> PackedVector3Array:
+func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, region: int) -> PackedVector3Array:
 	var direction := Vector2(end - start)
 	var inward := direction.orthogonal()
 	var normal_a := _solid_side(start, owner)
@@ -202,7 +222,12 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 	columns[3] = split
 	columns[4] = split + width * 0.85
 	columns[5] = lerpf(split, 1.0, 0.57)
-	var bedding: Vector4 = BEDS[geology]
+	bracket = Vector3.INF
+	var closest := 1.0
+	var shelf_height := 0.43 + 0.19 * sin(at.x * 3.91 + at.y * 0.78 + phase)
+	var bedding: Vector4 = BEDS[region]
+	if region == 2:
+		gap *= 0.56
 	var thickness := bedding.x
 	var toe := _toe
 	var crown := PackedVector3Array()
@@ -283,6 +308,7 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 	var quad := _quad
 	var quad_shades := _quad_shades
 	var wide_joint := gap > 0.19
+	var foot_color := Color(0.45, 0.0, 0.0) if region == 2 else FOOT_SHADE
 	var group := -1
 	var first_course := 2
 	# The margin outweighs any rounding in the clamp against the shoulder.
@@ -319,7 +345,7 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 				var y := clampf(level_mark + heights[k], low, high)
 				if y < low_edge:
 					points[slot] = foot
-					shades[slot] = FOOT_SHADE
+					shades[slot] = foot_color
 				elif y > high_edge:
 					points[slot] = ridge
 					shades[slot] = SHOULDER_SHADE
@@ -353,8 +379,11 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 						p += Vector3(bank.x, 0.0, bank.y) * shift
 					p.y = y
 					points[slot] = p
+					if j == 1 and absf(t - shelf_height) < closest:
+						closest = absf(t - shelf_height)
+						bracket = p
 					var shade := 0.93 + 0.037*t - (0.23*bed_strength*maxf(RECESS[k],0.0) + joint*0.42 + scour*0.31)*exposed
-					shades[slot] = Color(shade, shade, shade)
+					shades[slot] = Color(shade, t, shade)
 				slot += COLUMNS
 		for course in range(first_course, courses + 1):
 			# The lip and fracture walls keep a crease. Broad planes share normals.
@@ -419,14 +448,14 @@ func build(st: SurfaceTool, start: Vector2i, end: Vector2i, owner: Vector2i, geo
 		quad[3] = shoulder[j]
 		st.add_triangle_fan(quad, _quad_uvs[j], _bevel_shades)
 	if debris:
-		_spalls(st, at, direction, split, geology)
+		_spalls(st, at, direction, split, region)
 	st.set_smooth_group(0)
 	return crown
 
 
 ## Fallen wedges sit in the recess at the foot of the parent face. Keep the
 ## whole pile behind the cell boundary so the visible scree preserves clearance.
-func _spalls(st: SurfaceTool, at: Vector2, along: Vector2, split: float, geology: int) -> void:
+func _spalls(st: SurfaceTool, at: Vector2, along: Vector2, split: float, region: int) -> void:
 	const FOOT := Color(0.50, 0.50, 0.50)
 	const BELT := Color(0.90, 0.90, 0.90)
 	const TOP := Color(0.95, 0.95, 0.95)
@@ -440,7 +469,7 @@ func _spalls(st: SurfaceTool, at: Vector2, along: Vector2, split: float, geology
 		var depth := radius * rng.randf_range(0.43, 0.73)
 		var length := clampf(split*cell_size+rng.randf_range(-0.85,0.85), radius+0.04, cell_size-radius-0.04)
 		var center := at + along*length + inward*(depth+rng.randf_range(0.008,0.065))
-		var height := radius * rng.randf_range(0.59, 1.38) * (0.69 if geology == 2 else 1.0)
+		var height := radius * rng.randf_range(0.59, 1.38) * (0.69 if region in [3, 6] else 1.0)
 		var grade := level.floor_height(center)
 		var bottom := PackedVector3Array()
 		var belt := PackedVector3Array()

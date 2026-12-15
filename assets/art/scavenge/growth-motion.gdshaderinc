@@ -1,6 +1,7 @@
 // A stem and its translucent web must use exactly the same displacement.
 // Visitors are the pilot and partner's ground coordinates in metres.
 uniform vec4 visitors = vec4(0.0);
+uniform bool reef;
 uniform bool pliable;
 uniform bool glass;
 uniform vec4 light_color : source_color;
@@ -13,13 +14,16 @@ void vertex() {
 	variation = fract(sin(dot(root.xz, vec2(0.11, 0.37))) * 217.9);
 	float crown = smoothstep(0.23, 0.97, VERTEX.y);
 	vec2 gust = vec2(sin(variation * 19.0), cos(variation * 19.0));
-	VERTEX.y += (glass ? 0.11 : 0.28) * dot(VERTEX.xz, gust) * crown;
+	VERTEX.y += (reef ? 0.096 : (glass ? 0.11 : 0.28)) * dot(VERTEX.xz, gust) * crown;
 	VERTEX.xz += gust * (variation - 0.5) * crown * 0.31;
+	if (reef && VERTEX.y < 0.0 && (COLOR.a < 0.5 || COLOR.a > 0.85)) {
+		VERTEX.x += VERTEX.y * (variation - 0.5) * 0.38;
+	}
 	// Some crowns stay furled. Vary the silhouette without expanding the
 	// reach reserved for the adult by the bank placement code.
 	float curl = (1.0 - variation) * crown;
-	VERTEX.xz *= 1.0 - curl * (glass ? 0.26 : 0.41);
-	float reach = max(VERTEX.y, 0.0);
+	VERTEX.xz *= 1.0 - curl * (reef ? 0.17 : (glass ? 0.26 : 0.41));
+	float reach = reef ? abs(VERTEX.y) : max(VERTEX.y, 0.0);
 	if (pliable) {
 		float wind = sin(TIME * 0.78 + root.x * 0.47 + root.z * 0.51);
 		VERTEX.x += wind * reach * reach * 0.017;
@@ -27,7 +31,7 @@ void vertex() {
 	response = 0.0;
 	// Even the smallest adult is over three metres. Only low growth can
 	// brush an actor, leaving the skyline and the plant's roots stationary.
-	if (MODEL_MATRIX[1].y < 1.5) {
+	if (MODEL_MATRIX[1].y < 1.5 && !(reef && COLOR.a > 0.55 && COLOR.a < 0.85)) {
 		vec2 a = root.xz - visitors.xy;
 		vec2 b = root.xz - visitors.zw;
 		vec2 dist_sq = vec2(dot(a, a), dot(b, b));

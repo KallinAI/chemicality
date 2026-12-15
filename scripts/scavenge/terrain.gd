@@ -33,6 +33,7 @@ static var _field_fabric: ShaderMaterial
 ## Survey these surfaces on the CPU before committing the mesh to the renderer.
 var ground := SurfaceTool.new()
 var grove := AlienGrove.new()
+var approach := Vector2.RIGHT
 # Keep individual wall uploads small and let the renderer cull unseen chambers.
 const SECTOR_CELLS := 10
 var wall_sectors: Dictionary[Vector2i, SurfaceTool] = {}
@@ -65,7 +66,7 @@ func populate(scene: Node3D, level: Level, tid: String, seed: int, prep: FieldPr
 	var ridges := Node3D.new()
 	ridges.name = "Escarpments"
 	scene.add_child(ridges)
-	await Escarpment.populate(ridges, level, seed, rock, tid, prep)
+	await Escarpment.populate(ridges, level, seed, approach, tid, prep)
 	if prep.cancelled:
 		return
 
@@ -74,7 +75,6 @@ func populate(scene: Node3D, level: Level, tid: String, seed: int, prep: FieldPr
 
 func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 	var slot := maxi(0, Visuals.ORDER.find(tid))
-	var geology: int = Visuals.GEOLOGY[slot]
 	ground.begin(Mesh.PRIMITIVE_TRIANGLES)
 	prep.progress.emit("Surveying the canyon floor…")
 	# Read each cell and rim once: floor shade, caps and faces all ask about the same rock.
@@ -177,7 +177,10 @@ func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 			var boundary := PackedVector3Array()
 			for side in 4:
 				if level.is_open(cell + CAP_SIDES[side]):
-					var rim := cliffs.build(walls,corners[(side+1)%4],corners[side],cell,geology)
+					var rim := cliffs.build(walls,corners[(side+1)%4],corners[side],cell,slot)
+					var p := rim[3]
+					var clearance := p.y - level.floor_height(Vector2(p.x, p.z))
+					grove.seed_ledge(slot, rim, cliffs.bracket, CAP_SIDES[side], clearance, level.cliff_phase)
 					for j in range(rim.size()-1, 0, -1):
 						boundary.append(rim[j])
 				else:

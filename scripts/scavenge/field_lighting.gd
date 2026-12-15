@@ -4,16 +4,19 @@ const SKY = preload("res://assets/art/scavenge/expedition-sky.gdshader")
 const STARS = preload("res://assets/art/scavenge/night-sky-v1.png")
 const CLOUDS = preload("res://assets/art/scavenge/field/high-clouds.jpg")
 const AZIMUTH := -37.0
-const ELEVATION := [27.0, 36.0, 23.0, 24.0, 28.0, 33.0, 19.0, 31.0]
+const ELEVATION := [21.0, 41.0, 18.0, 16.0, 15.0, 29.0, 13.0, 24.0]
 const ROCK_COLORS := [
 	Color("#b58c6b"), Color("#b4aa8f"), Color("#ac6950"), Color("#827598"),
 	Color("#50677e"), Color("#59857a"), Color("#8a6996"), Color("#95935f"),
 ]
-const SKYLIGHT := ["a4d3ef", "b2d5e7", "92b9eb", "a6a9ec", "a8afde", "8bc7cc", "b298ec", "b0c8b6"]
-const ATMOSPHERE := ["#317c9c", "#4a8a9f", "#265d7b", "#373971", "#393150", "#165660", "#292255", "#31434b"]
-const HORIZON := ["#dfc5b3", "#bddee7", "#e7a171", "#c99acb", "#dc7962", "#75baa0", "#a67ac7", "#b1bc7e"]
-const CLOUD_COVER := [0.25, 0.51, 0.29, 0.32, 0.54, 0.65, 0.33, 0.47]
-const SUN_ENERGY := [1.22, 1.12, 1.39, 1.17, 1.07, 0.87, 0.94, 1.04]
+const SKYLIGHT := ["83c2dc", "74add1", "759ecc", "8095db", "98c2f6", "68bfc0", "a396d9", "b6ad80"]
+const ATMOSPHERE := ["#087da0", "#134d9a", "#085174", "#191645", "#20172c", "#073640", "#0e1049", "#221535"]
+const HORIZON := ["#fed5a3", "#a8e4fb", "#ffb589", "#f69960", "#ff6531", "#99d9a1", "#9446bb", "#cfcd58"]
+const CLOUD_COVER := [0.20, 0.46, 0.42, 0.24, 0.61, 0.58, 0.17, 0.52]
+const SUN_ENERGY := [1.26, 1.15, 1.51, 1.35, 1.46, 1.04, 0.80, 1.24]
+const SUN_COLORS := ["ffdaa2", "fff0cf", "ffcf99", "ffb570", "ff924d", "fff0aa", "bdc0ff", "e4ff8f"]
+const SKY_BEARING := [0.045, -0.59, 0.121, 0.20, 0.17, 0.29, -0.35, 0.34]
+const SKY_HEIGHT := [0.306, 0.44, 0.359, 0.328, 0.325, 0.342, 0.29, 0.36]
 
 
 static func build(scene: Node3D, climate: int, forward: Vector2, sun_shadows: bool) -> Environment:
@@ -28,8 +31,8 @@ static func build(scene: Node3D, climate: int, forward: Vector2, sun_shadows: bo
 	panorama.set_shader_parameter("cloud_cover", CLOUD_COVER[climate])
 	var sun_basis := Basis.from_euler(Vector3(deg_to_rad(-ELEVATION[climate]), deg_to_rad(AZIMUTH), 0.0))
 	panorama.set_shader_parameter("sun_direction", sun_basis * Vector3.BACK)
-	var horizon := forward.rotated([-0.39, -0.72, 0.15, -0.26, -1.08, 2.13, 0.31, 1.57][climate])
-	panorama.set_shader_parameter("moon_dir", Vector3(horizon.x, 0.46, horizon.y).normalized())
+	var horizon := forward.rotated(SKY_BEARING[climate])
+	panorama.set_shader_parameter("moon_dir", Vector3(horizon.x, SKY_HEIGHT[climate], horizon.y).normalized())
 	var sky := Sky.new()
 	sky.radiance_size = Sky.RADIANCE_SIZE_128
 	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL if OS.has_feature("web") else Sky.PROCESS_MODE_QUALITY
@@ -39,16 +42,16 @@ static func build(scene: Node3D, climate: int, forward: Vector2, sun_shadows: bo
 	environment.sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	environment.ambient_light_color = Color(SKYLIGHT[climate])
-	environment.ambient_light_sky_contribution = 0.49
-	environment.ambient_light_energy = 0.78 if climate == 4 else 0.67
+	environment.ambient_light_sky_contribution = 0.32 if climate in [2, 4, 6] else 0.49
+	environment.ambient_light_energy = [0.65, 0.62, 0.67, 0.69, 1.04, 0.68, 0.91, 0.67][climate]
 	environment.tonemap_mode = Environment.TONE_MAPPER_ACES
 	environment.tonemap_exposure = 1.0
 	environment.tonemap_white = 6.0
 	environment.fog_enabled = true
 	environment.fog_light_color = Color(HORIZON[climate])
-	environment.fog_light_energy = 0.78
-	environment.fog_density = [0.0061, 0.0075, 0.0051, 0.0069, 0.0055, 0.0085, 0.0052, 0.0064][climate]
-	environment.fog_aerial_perspective = 0.65
+	environment.fog_light_energy = [0.69, 0.73, 0.67, 0.64, 0.63, 0.68, 0.60, 0.63][climate]
+	environment.fog_density = [0.0046, 0.0058, 0.0053, 0.0046, 0.0051, 0.0094, 0.0039, 0.0063][climate]
+	environment.fog_aerial_perspective = [0.56, 0.48, 0.45, 0.42, 0.42, 0.55, 0.36, 0.53][climate]
 	environment.fog_sky_affect = 0.0
 	environment.fog_sun_scatter = 0.12
 	# Small-radius occlusion grounds limbs and mineral seams without obscuring their forms.
@@ -62,7 +65,7 @@ static func build(scene: Node3D, climate: int, forward: Vector2, sun_shadows: bo
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
 	sun.basis = sun_basis
-	sun.light_color = Color("#ffdfbc") if climate in [0, 2, 7] else Color("#f8f1e8")
+	sun.light_color = Color(SUN_COLORS[climate])
 	sun.light_energy = SUN_ENERGY[climate]
 	sun.light_specular = 0.46 if climate in [3, 5, 6, 7] else 0.65
 	sun.shadow_enabled = sun_shadows
@@ -71,7 +74,7 @@ static func build(scene: Node3D, climate: int, forward: Vector2, sun_shadows: bo
 	sun.shadow_bias = 0.1
 	sun.shadow_normal_bias = 0.62
 	sun.shadow_blur = 1.22
-	sun.shadow_opacity = 0.82
+	sun.shadow_opacity = 0.91 if climate == 2 else 0.82
 	scene.add_child(sun)
 	_wind(scene, climate)
 	return environment

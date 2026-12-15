@@ -5,6 +5,8 @@ const FieldPreparation = preload("res://scripts/scavenge/field_preparation.gd")
 const Mineral = preload("res://scripts/scavenge/mineral_forms.gd")
 const AlienGrove = preload("res://scripts/scavenge/alien_grove.gd")
 const MAX_WIDTH := [4.5, 5.03, 5.4, 5.4, 3.85, 4.75, 5.1, 4.9]
+const DENSITY := [0.36, 0.46, 0.54, 0.42, 0.39, 0.65, 0.63, 0.54]
+const HEIGHT := [1.14, 1.22, 1.33, 1.21, 1.14, 1.29, 1.26, 1.29]
 const CARDINAL := [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
 
 
@@ -13,6 +15,8 @@ static func populate(scene: Node3D, level: Level, slot: int, seed_value: int, pr
 	rng.seed = seed_value + 60331
 	var grove_rng := RandomNumberGenerator.new()
 	grove_rng.seed = seed_value + 5443
+	var fern_rng := RandomNumberGenerator.new()
+	fern_rng.seed = seed_value + 56261
 	var crowns: Array[Transform3D] = []
 	var shore: Array[Transform3D] = []
 	var crash := level.center_of(level.start)
@@ -37,12 +41,24 @@ static func populate(scene: Node3D, level: Level, slot: int, seed_value: int, pr
 				# Group colonies in sheltered pockets. Keep the shallow offshoots
 				# on the open side where a passing companion can brush them.
 				var near_crash := edge.distance_squared_to(crash) < 72.0
+				if near_crash or fern_rng.randf() < DENSITY[slot] - exposure * 0.32:
+					var bend := fern_rng.randf_range(-0.4, 0.4)
+					var size := fern_rng.randf_range(0.69, 1.35)
+					var shoots := 5 if near_crash else (1 if grove.reduced_detail and slot != 2 else 2)
+					for i in shoots:
+						var offset := tangent * (bend + 0.46 * (i - 1)) - inward * fern_rng.randf_range(0.10, 0.68)
+						if i > 2:
+							offset = tangent * fern_rng.randf_range(-0.87, 0.87) - inward * fern_rng.randf_range(0.62, 1.38)
+						var leaf := edge + offset
+						if level.is_open(level.cell_at(leaf)) and leaf.distance_squared_to(level.lander_at) > 2.5 and leaf.distance_squared_to(exit_at) > 4.0:
+							_sprout(grove.fringe, level, fern_rng, leaf, size * (1.08 if i == 1 or shoots == 1 else fern_rng.randf_range(0.36, 0.89)))
 				var chance := 0.53 if near_crash else 0.30 - exposure * 0.25
 				if grove_rng.randf() < chance and edge.distance_squared_to(exit_at) > 5.0 \
 						and edge.distance_squared_to(level.lander_at) > 3.7:
 					var spread := grove_rng.randf_range(-0.54, 0.54)
 					var p := edge - inward * 0.19 + tangent * spread
 					var height := grove_rng.randf_range(0.54, 1.04)
+					height *= HEIGHT[slot]
 					_sprout(shore, level, grove_rng, p, height)
 					if grove_rng.randf() < 0.62:
 						var offset := -0.54 if spread > 0.0 else 0.54
@@ -87,6 +103,10 @@ static func populate(scene: Node3D, level: Level, slot: int, seed_value: int, pr
 			# at the furthest offset of the growth shader's wind animation.
 			if slot in [0, 5, 7]:
 				height = maxf(height, 1.54 * width)
+			if slot == 2:
+				height = maxf(height, 6.1)
+				width = minf(height * 0.83, 5.65)
+				depth = width
 			var yaw := grove_rng.randf_range(-0.81, 0.81)
 			if slot == 0:
 				# The salt keel runs across the ribs, perpendicular to their arch.

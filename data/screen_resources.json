@@ -175,6 +175,7 @@
     "res://scripts/scavenge/alien_grove.gd",
     "res://scripts/scavenge/banks.gd",
     "res://scripts/scavenge/cliff_face.gd",
+    "res://scripts/scavenge/region_horizon.gd",
     "res://scripts/scavenge/escarpment.gd",
     "res://assets/art/scavenge/crash-alloy.gdshader",
     "res://assets/art/scavenge/field/survey-plating.jpg",

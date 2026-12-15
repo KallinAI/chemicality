@@ -265,6 +265,8 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 	if not await preparation.next_frame():
 		return
 	var builder := Terrain.new()
+	builder.grove.reduced_detail = params.light_field
+	builder.approach = sim.forward()
 	await builder.survey_canyon(sim.level, tid, preparation)
 	if preparation.cancelled:
 		return
