@@ -73,7 +73,9 @@ without reading pixels back from the GPU and prepare screen assets across frames
   `export/site/chemicality/packs/`, named with a hash of its content, and lists
   them in the game pack as `data/wild_packs.json`. That file exists in the project
   only during the export and is ignored by Git. Packed scenes use the visible mesh
-  to cast shadows so the browser only needs one copy of the geometry. Camp starts
+  to cast shadows so the browser only needs one copy of the geometry. The scene
+  stores its path inside the pack so changing the build folder leaves the content
+  hash intact. Camp starts
   fetching the equipped companion. Choosing a field starts the encounter download.
   The game verifies each pack against the hash in its name and loads it beside
   the game pack. SET OUT waits for them.

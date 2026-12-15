@@ -21,7 +21,7 @@ func _initialize() -> void:
 			var source: String = jobs[pack][inside]
 			if inside.ends_with(".scn"):
 				var compact := pack.get_basename() + ".scn"
-				if not _save_web_model(source, compact):
+				if not _save_web_model(source, inside, compact):
 					push_error("Could not prepare creature model " + source)
 					quit(1)
 					return
@@ -34,7 +34,7 @@ func _initialize() -> void:
 	quit(0)
 
 
-func _save_web_model(source: String, dest: String) -> bool:
+func _save_web_model(source: String, inside: String, dest: String) -> bool:
 	var scene := ResourceLoader.load(source) as PackedScene
 	if scene == null:
 		return false
@@ -45,4 +45,7 @@ func _save_web_model(source: String, dest: String) -> bool:
 		if piece.mesh is ArrayMesh:
 			piece.mesh.shadow_mesh = null
 	rig.free()
+	# The binary saver includes the resource path in the scene. Use the path
+	# inside the pack so the hash is independent of the build machine.
+	scene.resource_path = inside
 	return ResourceSaver.save(scene, dest, ResourceSaver.FLAG_COMPRESS) == OK

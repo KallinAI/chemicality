@@ -1,6 +1,11 @@
 import json
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from zipfile import ZipFile
 
 from build import FIELD_MODELS, ROOT, creature_artwork
@@ -15,6 +20,32 @@ class WebTemplateTests(unittest.TestCase):
             self.assertIsNone(archive.testzip())
             self.assertIn("godot.js", archive.namelist())
             self.assertEqual(archive.read("godot.wasm")[:4], b"\0asm")
+
+
+class WebCreaturePackTests(unittest.TestCase):
+    def test_same_creature_has_same_pack_in_different_checkouts(self):
+        engine = shutil.which(os.environ.get("GODOT", "godot"))
+        if not engine:
+            self.skipTest("Requires Godot to pack a scene")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            scratch = root / "packer"
+            scratch.mkdir()
+            archives = []
+            for checkout in ("first", "second"):
+                folder = root / checkout
+                folder.mkdir()
+                source = folder / "creature.tscn"
+                source.write_text('[gd_scene format=3]\n[node name="Rig" type="Node3D"]\n')
+                pack = folder / "creature.pck"
+                jobs = folder / "jobs.json"
+                jobs.write_text(json.dumps({str(pack): {"res://creature.scn": str(source)}}))
+                subprocess.run([engine, "--headless", "--path", str(scratch), "--script",
+                                str(ROOT / "tools/web/pack_models.gd"), "--", str(jobs)],
+                               check=True, capture_output=True, timeout=30)
+                archives.append(pack.read_bytes())
+            self.assertTrue(archives[0])
+            self.assertEqual(archives[0], archives[1])
 
 
 class CreatureArtworkTests(unittest.TestCase):
