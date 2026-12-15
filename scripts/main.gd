@@ -31,6 +31,8 @@ var navigation_id := 0
 var resource_cache := {}
 var resource_requests := {}
 var wild_packs := WildPacks.new()
+var last_field_load := {}
+var field_decode_usec := 0
 var loading_layer: CanvasLayer
 var loading_label: Label
 var loading_progress: ProgressBar
@@ -186,6 +188,7 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 	Perf.elapsed("navigation.feedback", began, {"screen": screen, "request": request})
 	if screen == "scavenge":
 		params = Game.plan_scavenge(params)
+		params["requested_at"] = began
 		if not params.partner.is_empty():
 			wild_packs.fetch(WildPacks.family_of(Game.model(params.partner.model)))
 		if params.wild != "":
@@ -215,6 +218,10 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 		var batch := OS.has_feature("web") or asset.get_extension() in ["gd", "gdshader", "json"]
 		if screen == "scavenge" and asset != path and batch and not resource_requests.has(asset):
 			var loaded := load(asset)
+			# Measure only work on bundled assets. Limit the influence of a single
+			# pause and exclude both network waits and time yielded to the browser.
+			if OS.has_feature("web"):
+				field_decode_usec += mini(200_000, Time.get_ticks_usec() - started)
 			if loaded == null:
 				_navigation_failed(request, asset)
 				return false
@@ -273,6 +280,8 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 			return false
 		Game.save["bench"] = params["launch_bench"]
 		Game.save_game()
+	if screen == "scavenge":
+		params["light_field"] = field_decode_usec >= 2_000_000
 	Perf.mark("navigation.construct", {"screen": screen})
 	var build_start := Time.get_ticks_usec()
 	var next: Control = resource_cache[path].new()
@@ -298,6 +307,12 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 	loading_layer.queue_free()
 	loading_layer = null
 	Perf.elapsed("navigation.interactive", began, {"screen": screen, "request": request})
+	# Only the equipped companion is predictable in camp. Leave the encounter
+	# roll and its download until the player chooses a region.
+	if screen == "hub":
+		var partner := Game.field_partner()
+		if not partner.is_empty():
+			wild_packs.fetch(WildPacks.family_of(Game.model(partner.model)))
 	navigation_finished.emit(screen)
 	return true
 
@@ -471,6 +486,13 @@ func open_settings() -> void:
 	manage.disabled = not cloud.available()
 	settings_panel.add_child(UI.place(manage, 154, 212, 160, 22))
 	_refresh_cloud_box()
+	if not last_field_load.is_empty():
+		var load_time := "LAST SCAVENGE   %.1f s" % last_field_load.total
+		var details := "Armory %.1f s   ·   Field %.1f s   ·   Creature wait %.1f s   ·   Spin wait %.1f s" % [
+			last_field_load.open, last_field_load.field, last_field_load.creatures, last_field_load.draw]
+		UI.rule(settings_panel, 152, 242, 336)
+		settings_panel.add_child(UI.place(UI.label(load_time, 10, UI.ACCENT), 154, 250, 330, 14))
+		settings_panel.add_child(UI.place(UI.wrap_label(details, 330, 8, UI.DIM), 154, 268, 330, 29))
 	settings_panel.add_child(UI.place(UI.button("Done", close_settings, 9), 406, 300, 82, 22))
 	sharing_check.grab_focus()
 

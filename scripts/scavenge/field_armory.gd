@@ -1,6 +1,7 @@
 extends Control
 ## Run briefing and automatic armory draw. The world stays idle until Set out.
 signal launch
+signal ready_to_launch(spin_finished_at: int)
 signal back
 signal change_region(region: String)
 signal sound(clip: String, volume: float)
@@ -20,6 +21,7 @@ var companions := OptionButton.new()
 var skill_hint := UI.label("", 8, Color("#84e6cb"))
 var elapsed_at_entry := 0.0
 var wheel := Wheel.new()
+var spin_finished_at := 0
 var deploy: Button
 var field_status: Label
 var field_ready := false
@@ -106,6 +108,7 @@ func _ready() -> void:
 		_show_weapon(index)
 		sound.emit("armory_tick", 0.54))
 	wheel.settled.connect(func():
+		spin_finished_at = Time.get_ticks_usec()
 		_set_state(true)
 		sound.emit("armory_latch", 0.78))
 
@@ -209,11 +212,12 @@ func set_companion_ready(ready: bool) -> void:
 
 func _set_state(issued: bool) -> void:
 	var prepared := field_ready and companion_ready
+	deploy.disabled = not (prepared and (touchdown or issued))
+	if not deploy.disabled:
+		ready_to_launch.emit(spin_finished_at)
 	if touchdown:
-		deploy.disabled = not prepared
 		deploy.text = "TAKE CONTROLS" if prepared else "DESCENDING…"
 		return
-	deploy.disabled = not (issued and prepared)
 	deploy.text = "DRAWING…" if not issued else ("SET OUT" if prepared else "PREPARING…")
 	issue.text = "WEAPON ISSUED" if issued else "WEAPON DRAW"
 	if issued:

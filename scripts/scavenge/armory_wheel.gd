@@ -45,7 +45,10 @@ func configure(pool: Array, winner: Dictionary, already_elapsed: float) -> void:
 func _process(dt: float) -> void:
 	# Spread a slow shader frame over the next few ticks without skipping a sector.
 	pending_time = minf(pending_time + dt, 0.16)
-	var step := minf(pending_time, minf(0.05, dt * 1.20))
+	# At 10 FPS a fixed 50 ms cap would double the wait on a cached field.
+	# Even at peak speed 100 ms moves less than a quarter of a turn.
+	var max_step := 0.05 if elapsed == 0.0 else 0.10
+	var step := minf(pending_time, minf(max_step, dt * 1.20))
 	pending_time -= step
 	elapsed = minf(elapsed + step, SPIN_TIME)
 	click_kick = maxf(0.0, click_kick - dt * 7.0)

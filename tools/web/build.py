@@ -18,8 +18,7 @@ EXPORT = ROOT / "export"
 GAME = EXPORT / "web/towers"
 SITE = EXPORT / "site"
 CHUNK_SIZE = 16 * 1024 * 1024
-# The wild creature models are more than half of the game's data and a run shows at most two,
-# so each ships as its own small pack that the game fetches when a field needs it.
+# A run shows at most two wild creature models. Each ships in its own pack.
 FIELD = ROOT / "assets/art/scavenge/field"
 FIELD_MODELS = {"field-relay.glb", "cell-cache.glb", "medical-case.glb", "reactor-cell.glb",
                 "weapon-press.glb", "ridge-pod.glb", "orange-chute.glb", "ridge-surveyor.glb", "flight-pilot.glb",
@@ -100,6 +99,7 @@ script_export_mode=2
 
 [preset.0.options]
 
+custom_template/release="res://tools/web/godot/godot-4.7.2-web.zip"
 variant/extensions_support=false
 variant/thread_support=false
 vram_texture_compression/for_desktop=true
@@ -123,7 +123,7 @@ def pack_wild_models():
         for settings in sorted(FIELD.glob("wild-*.glb.import")):
             family = settings.name[len("wild-"):-len(".glb.import")]
             imported = re.search(r'^path="res://(.+)"$', settings.read_text(), re.M)[1]
-            # What the game pack would hold for this model: its import settings and the scene they name.
+            # Keep the imported resource paths so the compact scene mounts beside the game pack.
             jobs[f"{scratch}/{family}.pck"] = {"res://" + settings.relative_to(ROOT).as_posix(): str(settings),
                                               "res://" + imported: str(ROOT / imported)}
         Path(scratch, "jobs.json").write_text(json.dumps(jobs))
@@ -147,7 +147,7 @@ def export_game(bundle_wild):
     if bundle_wild:
         godot(export, "web-export.log", "Godot export failed.")
         return
-    # Import first, so the packs hold the same models this export would have bundled.
+    # The packer reads the imported scenes and strips the extra shadow geometry.
     godot(["--path", str(ROOT), "--import"], "web-import.log", "Godot import failed.")
     packs = pack_wild_models()
     WILD_MANIFEST.write_text(json.dumps(packs, indent=2) + "\n")

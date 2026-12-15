@@ -27,6 +27,7 @@ func run() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	check(main.current == title and not main.navigating and title.can_process(), "cancel restores the active screen")
+	check(main.last_field_load.is_empty(), "a cancelled entry records no Scavenge time")
 	main.goto("guide")
 	await main.goto("hub")
 	check(main.current.get_script().resource_path.ends_with("hub.gd") and not main.navigating, "newest navigation wins")
@@ -77,12 +78,27 @@ func run() -> void:
 		for unit in board.battle.units:
 			attacks += unit.shot_count
 		check(attacks > 0, "crowded TD includes friendly attacks")
+		main.field_decode_usec = 2_100_000
 		await main.goto("scavenge", {"region": "nw", "seed": 2038, "wild": ""})
 		var field = main.current
 		while field.overlay.deploy.disabled:
 			await get_tree().process_frame
 		check(field.preparation == null and field.overlay.companion_ready and not field.overlay.wheel.is_processing()
 			and field.sim.time == 0.0, "deployment waits for the field, companion and draw without advancing gameplay")
+		check(field.world_view.size == Vector2i(640, 360) and field.world_view.msaa_3d == Viewport.MSAA_DISABLED
+			and not field.world.get_node("Sun").shadow_enabled, "slow local decoding starts with lighter rendering")
+		for frame in 1200:
+			field._track_frame_pacing(1.0 / 120)
+		check(main.field_decode_usec == 0 and field.world_view.msaa_3d == Viewport.MSAA_2X,
+			"sustained fast frames recover quality and clear the next field's slow start")
+		var timing: Dictionary = main.last_field_load
+		check(not timing.is_empty() and timing.total > 0.0 and is_equal_approx(
+			timing.total, timing.open + timing.field + timing.creatures + timing.draw),
+			"the load breakdown counts each interval once")
+		main.open_settings()
+		check(main.settings_panel.find_children("*", "Label", true, false).any(
+			func(line: Label): return line.text.contains("LAST SCAVENGE")), "the last load is visible in Settings")
+		main.close_settings()
 		field._begin()
 		field.sim.hp = 100000
 		field.keys = {KEY_RIGHT: true, field.KEY_MOUSE_FIRE: true}

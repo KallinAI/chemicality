@@ -10,7 +10,7 @@ const CLOUD_COVER := [0.25, 0.51, 0.29, 0.32, 0.54, 0.65, 0.33, 0.47]
 const SUN_ENERGY := [1.11, 1.02, 1.19, 1.04, 0.91, 0.73, 0.82, 0.91]
 
 
-static func build(scene: Node3D, climate: int, forward: Vector2) -> Environment:
+static func build(scene: Node3D, climate: int, forward: Vector2, sun_shadows: bool) -> Environment:
 	var panorama := ShaderMaterial.new()
 	panorama.shader = SKY
 	panorama.set_shader_parameter("stars", STARS)
@@ -58,7 +58,7 @@ static func build(scene: Node3D, climate: int, forward: Vector2) -> Environment:
 	sun.light_color = Color("#ffdfbc") if climate in [0, 2, 7] else Color("#f8f1e8")
 	sun.light_energy = SUN_ENERGY[climate]
 	sun.light_specular = 0.65
-	sun.shadow_enabled = true
+	sun.shadow_enabled = sun_shadows
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 28.0
 	sun.shadow_bias = 0.1

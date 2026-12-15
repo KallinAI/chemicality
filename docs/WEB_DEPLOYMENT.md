@@ -6,8 +6,9 @@ The public homepage lives at **https://vanillak.games/**. The Godot game lives a
 ## Build and deploy
 
 Install Godot **4.7.2** and its matching standard export templates through the
-editor's **Manage Export Templates** screen. The single-thread Web release
-template is required. Node 24 and Python 3 with Pillow are also used.
+editor's **Manage Export Templates** screen. The single-thread release uses the
+[project's Web template](../tools/web/godot/README.md). Normal exports need no
+compiler setup. Node 24 and Python 3 with Pillow are also used.
 
 From the repository root:
 
@@ -66,14 +67,16 @@ without reading pixels back from the GPU and prepare screen assets across frames
   tools, dependencies, and credentials stay out of the game pack. Animated
   creatures ship their active animation atlas, not the superseded static portraits.
   Creatures without an animation atlas retain every painted form.
-- The wild creature models (`assets/art/scavenge/field/wild-*.glb`) are more than
-  half of the game's data, and a Scavenge run shows at most two of them. They stay
+- Each Scavenge run shows at most two of the wild creature models in
+  `assets/art/scavenge/field/wild-*.glb`. The models stay
   out of the game pack. The build helper writes each one as its own small pack in
   `export/site/chemicality/packs/`, named with a hash of its content, and lists
   them in the game pack as `data/wild_packs.json`. That file exists in the project
-  only during the export and is ignored by Git. While a field is prepared, the game
-  fetches the packs for that run's wild creature and companion, checks each against
-  the hash in its name, and loads it beside the game pack. SET OUT waits for them.
+  only during the export and is ignored by Git. Packed scenes use the visible mesh
+  to cast shadows so the browser only needs one copy of the geometry. Camp starts
+  fetching the equipped companion. Choosing a field starts the encounter download.
+  The game verifies each pack against the hash in its name and loads it beside
+  the game pack. SET OUT waits for them.
   A pack that has not arrived intact after 30 seconds, one retry included, is given
   up, and the run sets out without that creature. Run from the source, the models
   are in the project and nothing is fetched. `--bundle-wild` builds the earlier
@@ -106,11 +109,21 @@ Cloudflare from compressing the gzip stream twice. The browser decompresses it
 normally; no custom browser download protocol or paid storage is needed.
 
 The creature packs are ordinary static assets under `/chemicality/packs/`. The
-largest is about 3 MiB, well under the file limit, and Cloudflare serves them
+largest is under 2 MiB, well under the file limit, and Cloudflare serves them
 without running the Worker. Only a request for a pack that is not there reaches
-the Worker, as a miss. With superseded portraits omitted, leaving the models out
-takes the first download from about 187 MiB to about 70 MiB. The build helper
-prints both figures; these are transfer sizes, not load-time guarantees.
+the Worker, as a miss. The build helper prints compressed transfer sizes.
+
+After Set Out first becomes available, Settings shows the most recent Scavenge
+wait in this session. Armory covers opening the screen. Field includes setup
+and graphics preparation. Creature wait and Spin wait count only time those
+tasks added to the wait. Overlapping work counts once. Closing the game clears
+the measurements. No timing report is sent to the server.
+
+On Web, two seconds of synchronous decoding of local field assets triggers a
+lighter initial 3D view at 640×360 without multisampling or sun shadows. Network
+time is excluded. Sustained fast frames restore resolution and multisampling.
+Sun shadows return on the next visit after recovery to avoid shader compilation
+during combat.
 
 The [Free plan's dynamic request allowance](https://developers.cloudflare.com/workers/platform/limits/) applies to the two virtual downloads,
 redirects, and Worker-handled misses. Ordinary static asset requests are [free and

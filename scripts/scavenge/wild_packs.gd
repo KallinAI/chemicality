@@ -54,7 +54,7 @@ const SHAPES := {
 const MODEL := "res://assets/art/scavenge/field/wild-%s.glb"
 ## Family -> pack file name, written by the web build. Absent when the models are bundled.
 const MANIFEST := "res://data/wild_packs.json"
-## Milliseconds a model may take to arrive, its one retry included. The largest pack is about 3 MB.
+## Milliseconds a model may take to arrive, its one retry included.
 const TIMEOUT := 30000
 const ATTEMPTS := 2
 

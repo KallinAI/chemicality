@@ -17,6 +17,31 @@ Before export, build.py verifies `tools/art/portrait_bounds.py --check` and `too
 
 `TIMING` records separate script/resource loads, screen construction, shader realization, preparation draws and gameplay. `PHASES` splits update, draw and time between frames. Assess preparation duration alongside playable-frame latency: moving a stall before Set Out does not make loading responsive.
 
+## December 15, 2026 Scavenge checks
+
+The first enabled Set Out button emits `scavenge.ready` with times in seconds.
+The total starts at the navigation request. Settings displays this breakdown
+until the next completed entry or the end of the session. The test below used
+a new browser session, an in-memory starter save, 250 ms in camp, region
+`nw`, seed 198, Li as the companion, and Ti as the encounter. Both actors
+had to be present and the simulation clock had to remain at zero.
+
+Chrome ran at 960×540. Creature files were delayed by 300 ms plus their size
+at the stated rate per request. Timing excludes the initial site and engine
+download. These are individual runs against local release fixtures with an
+automated entry script. The graphics driver can reuse shaders between runs.
+
+| First visit | d8c9037 | With changes |
+| --- | ---: | ---: |
+| Hardware graphics, 0.5 Mbit/s | 25.2 s | 14.1 s |
+| Software graphics, 4× CPU slowdown, 1 Mbit/s | 26.5 s | 20.1 s |
+
+The second condition used SwiftShader and CPU throttling from camp onward.
+In the new build the field took 15.2 seconds after the armory opened. Both
+creatures arrived during setup. The worst frame in the first 36 combat frames
+was still 339 ms. Recheck play immediately after launch as well as time to
+Set Out. Repeat visits can reuse the scene programs and both creature packs.
+
 ## December 12, 2026 validation
 
 Staged browser build: `1f4268c8f26de4ed`; core download about 69.8 MiB. Desktop browser at 1280×720, temporary no-store preview served through SSH. Network duration is not a production benchmark. Fresh game loads do not guarantee an empty graphics-driver cache.

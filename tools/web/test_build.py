@@ -1,8 +1,20 @@
 import json
 import re
 import unittest
+from zipfile import ZipFile
 
 from build import FIELD_MODELS, ROOT, creature_artwork
+
+
+class WebTemplateTests(unittest.TestCase):
+    def test_release_template(self):
+        preset = (ROOT / "export_presets.cfg").read_text()
+        template = re.search(r'^custom_template/release="res://(.+)"$', preset, re.M)
+        self.assertIsNotNone(template)
+        with ZipFile(ROOT / template[1]) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertIn("godot.js", archive.namelist())
+            self.assertEqual(archive.read("godot.wasm")[:4], b"\0asm")
 
 
 class CreatureArtworkTests(unittest.TestCase):

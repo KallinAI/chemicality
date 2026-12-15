@@ -190,6 +190,9 @@ var next_tap := 0.0
 var wild_packs: WildPacks
 ## Counts armory choices, so a model that arrives late cannot replace a newer choice.
 var companion_choice := 0
+var armory_at := 0
+var model_wait_usec := 0
+var field_ready_at := 0
 const FieldworkView = preload("res://scripts/scavenge/fieldwork_view.gd")
 var station_view: FieldworkView
 var ridge: RidgeView
@@ -237,6 +240,8 @@ func _ready() -> void:
 	shot_color = Color(sim.weapon["color"])
 	seen.resize(sim.level.size * sim.level.size)
 	var armory := _intro()
+	armory_at = Time.get_ticks_usec()
+	armory.ready_to_launch.connect(_record_load, CONNECT_ONE_SHOT)
 	sfx = Sfx.new()
 	add_child(sfx)
 	armory.sound.connect(sfx.play)
@@ -358,9 +363,11 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 			return
 	if _waiting_for_creatures(armory):
 		preparation.progress.emit("Waiting for creatures…")
-	while _waiting_for_creatures(armory):
-		if not await preparation.next_frame():
-			return
+		var waiting_since := Time.get_ticks_usec()
+		while _waiting_for_creatures(armory):
+			if not await preparation.next_frame():
+				return
+		model_wait_usec = Time.get_ticks_usec() - waiting_since
 	if wild_actor != null and wild_actor.first:
 		_sync_wild(0.0)
 	world_view.size = play_size
@@ -369,6 +376,7 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 	if not await preparation.draw_view():
 		return
 	Perf.mark("scavenge.deploy_ready")
+	field_ready_at = Time.get_ticks_usec()
 	armory.finish_preparation()
 	preparation.queue_free()
 	preparation = null
@@ -382,7 +390,8 @@ func _build_world_view(tid: String) -> Vector2i:
 	# beside the full-resolution HUD. Gameplay coordinates stay in logical pixels.
 	var drawable := Vector2(get_window().size) / SCREEN_SIZE
 	resolution_limit = clampf(minf(drawable.x,drawable.y), 1.0, 3.0)
-	var render_scale := minf(resolution_limit, 2.0)
+	var light_start: bool = params.light_field
+	var render_scale := 1.0 if light_start else minf(resolution_limit, 2.0)
 	var render_size := Vector2i(SCREEN_SIZE * render_scale)
 	container.stretch = false
 	container.scale = SCREEN_SIZE / Vector2(render_size)
@@ -394,7 +403,7 @@ func _build_world_view(tid: String) -> Vector2i:
 	world_view = SubViewport.new()
 	# Only shader preparation draws here until the first playable view is ready.
 	world_view.size = Vector2i(160, 90)
-	world_view.msaa_3d = Viewport.MSAA_2X
+	world_view.msaa_3d = Viewport.MSAA_DISABLED if light_start else Viewport.MSAA_2X
 	world_view.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
 	container.add_child(world_view)
 	world_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -402,7 +411,7 @@ func _build_world_view(tid: String) -> Vector2i:
 	world_view.add_child(world)
 	call_trail = CompanionTrail.new()
 	world.add_child(call_trail)
-	field_environment = FieldLighting.build(world, maxi(0, Visuals.ORDER.find(tid)), sim.forward())
+	field_environment = FieldLighting.build(world, maxi(0, Visuals.ORDER.find(tid)), sim.forward(), not light_start)
 	field_environment.ssao_enabled = render_scale >= 1.5
 	camera = Camera3D.new()
 	camera.fov = BASE_FOV
@@ -511,16 +520,9 @@ func _warm_web_combat() -> void:
 		actor.global_position = samples.position
 		if kind == "crawler" and warm_shield:
 			actor.flash_shield(actor.global_position + Vector3.UP * 0.4, 0.0)
-		var pieces: Array[GeometryInstance3D] = []
-		for node in actor.find_children("*", "GeometryInstance3D", true, false):
-			if node.is_visible_in_tree():
-				pieces.append(node)
-				node.hide()
-		for piece: GeometryInstance3D in pieces:
-			piece.show()
-			Perf.mark("scavenge.warm_hostile", {"kind": kind, "part": String(piece.name)})
-			if not await preparation.draw_view():
-				return
+		Perf.mark("scavenge.warm_hostile", {"kind": kind})
+		if not await preparation.draw_view():
+			return
 		if kind == "crawler" and warm_shield:
 			actor.clear_shield()
 			_web_shield_warmed = true
@@ -557,18 +559,8 @@ func _warm_web_field() -> void:
 		return
 	camera.far = far_plane
 	_aim_camera()
-	var spawn_basis := camera.basis
-	var eye_height := sim.eye_position().y - sim.level.floor_height(sim.pos)
-	# The exit has surfaces and light combinations occluded from the arrival corridor.
-	for at: Vector3 in [camera.position, sim.level.on_floor(sim.exit_pos(), eye_height)]:
-		camera.position = at
-		for side in 4:
-			camera.basis = Basis(Vector3.UP, side * PI * 0.5) * spawn_basis
-			muzzle_light.light_energy = 1.8
-			if not await preparation.draw_view():
-				return
-	muzzle_light.light_energy = 0.0
-	_aim_camera()
+	# The overhead pass covers distant surfaces and the material samples
+	# cover local lights. Only the spawn and its equipment need a close pass.
 	# A MultiMesh with zero visible instances never submits its instanced shader.
 	# Use the issued rounds' real buffers, then leave the simulation's pool empty.
 	for i in round_views.size():
@@ -616,13 +608,11 @@ func _add_web_effect_samples(samples: Node3D) -> void:
 		return
 	# A corridor can hide these shaders until the first turn. Give each a
 	# visible surface in the prewarm even on a run without a field companion.
-	var skin := ShaderMaterial.new()
-	skin.shader = WildView.SKIN
 	var sculpt_skin := ShaderMaterial.new()
-	sculpt_skin.shader = preload("res://assets/art/scavenge/field-creature.gdshader")
-	var materials := [skin, sculpt_skin, beacon_signal]
+	sculpt_skin.shader = WildView.SCULPT_SKIN
+	var materials := [sculpt_skin, beacon_signal]
 	for i in materials.size():
-		Perf.mark("scavenge.warm_effect", {"effect": ["wild_skin", "sculpt_skin", "beacon"][i]})
+		Perf.mark("scavenge.warm_effect", {"effect": ["sculpt_skin", "beacon"][i]})
 		var sample := MeshInstance3D.new()
 		sample.mesh = BoxMesh.new()
 		sample.material_override = materials[i]
@@ -696,12 +686,12 @@ func _warm_field_materials() -> void:
 		sample.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * zoom), Vector3.UP - bounds.get_center() * zoom)
 		sample.material_override = material
 		samples.add_child(sample)
-		for energy: float in [0.0, 1.8]:
-			muzzle_light.light_energy = energy
-			Perf.mark("scavenge.warm_surface", {"material": label, "name": material.resource_name,
-				"variant": _material_variant(material).hash(), "instanced": surface.instanced, "muzzle": energy > 0.0})
-			if not await preparation.draw_view():
-				return
+		# A zero-energy light still overlaps this mesh, so a second draw
+		# would use the same program. The full-field pass covers surfaces outside its range.
+		Perf.mark("scavenge.warm_surface", {"material": label, "name": material.resource_name,
+			"variant": _material_variant(material).hash(), "instanced": surface.instanced})
+		if not await preparation.draw_view():
+			return
 		# Never mark a cancelled preparation as complete. A different material
 		# variant in a later region still gets its own rehearsal.
 		_warmed_surfaces[surface.key] = true
@@ -838,6 +828,24 @@ func _refresh_relays() -> void:
 		var lit := i == active
 		var mat := relay_rings[i].mesh.material as ShaderMaterial
 		mat.set_shader_parameter("tint", UI.WARN if lit else Color(UI.DIM, 0.35))
+
+
+func _record_load(spin_finished_at: int) -> void:
+	# These intervals partition the wait up to the first enabled button. Neither
+	# background transfers nor the spin count twice when they overlap rendering.
+	var ready := Time.get_ticks_usec()
+	var requested: int = params.requested_at
+	var spin_wait := maxi(0, spin_finished_at - field_ready_at)
+	# A last-minute partner switch can outlast both the terrain and the spin.
+	var late_model := ready - field_ready_at - spin_wait
+	main.last_field_load = {
+		"total": (ready - requested) / 1e6,
+		"open": (armory_at - requested) / 1e6,
+		"field": (field_ready_at - armory_at - model_wait_usec) / 1e6,
+		"creatures": (model_wait_usec + late_model) / 1e6,
+		"draw": spin_wait / 1e6,
+	}
+	Perf.mark("scavenge.ready", main.last_field_load)
 
 
 func _waiting_for_creatures(armory: Armory) -> bool:
@@ -2006,6 +2014,10 @@ func _track_frame_pacing(dt: float) -> void:
 	var overloaded := stalled or slow_frames * 3 >= sampled_frames * 2
 	recovery_time = recovery_time + frame_window if fast_frames >= sampled_frames * 0.9 else 0.0
 	var recovered := recovery_time >= 8.0
+	# Restore shadows on the next field so a new lighting shader never
+	# interrupts play when frame pacing recovers.
+	if recovered and params.get("light_field", false):
+		main.field_decode_usec = 0
 	if overloaded or recovered:
 		stalled_time = 0.0
 		var reduction := 0.50 if stalled else 0.25

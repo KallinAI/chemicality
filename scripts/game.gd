@@ -1152,6 +1152,13 @@ func scavenge_regions() -> Array:
 	return out
 
 
+func field_partner(touchdown := false) -> Dictionary:
+	var partner := machine_by_id(int(save.get("field_companion", -1)))
+	if (touchdown or partner.is_empty()) and not save.get("machines", []).is_empty():
+		return save.machines[0]
+	return partner
+
+
 ## Decide the encounter once, before loading the field, so both models can arrive in parallel.
 func plan_scavenge(params: Dictionary) -> Dictionary:
 	var rid := String(params.get("region", scavenge_region()))
@@ -1178,11 +1185,8 @@ func plan_scavenge(params: Dictionary) -> Dictionary:
 		wild = String(params.wild)
 	else:
 		wild = roll_sighting(rid, run_seed, story_encounter, order.is_empty())
-	var partner := machine_by_id(int(save.get("field_companion", -1)))
-	if (touchdown or partner.is_empty()) and not save.get("machines", []).is_empty():
-		partner = save.machines[0]
 	return params.merged({"region": rid, "seed": run_seed, "order": order, "order_id": order_id,
-		"place_pod": place_pod, "discover_rescue": discover_rescue, "wild": wild, "partner": partner}, true)
+		"place_pod": place_pod, "discover_rescue": discover_rescue, "wild": wild, "partner": field_partner(touchdown)}, true)
 
 
 ## Roll a sighting, then a rarity and eligible build. Picking a rarity first keeps the size of

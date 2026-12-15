@@ -3086,6 +3086,11 @@ func _check_armory_spin(weapons: Array) -> void:
 			if wheel.is_processing():
 				wheel._process(1.0 / 60.0)
 		_check(not wheel.is_processing(), "the draw settles without adding an extra pause")
+		wheel.configure(weapons, weapons[winner_index], 0.0)
+		for frame in 38:
+			if wheel.is_processing():
+				wheel._process(0.1)
+		_check(not wheel.is_processing() and wheel.index == winner_index, "a ten FPS armory still settles within four seconds")
 		wheel.configure(weapons, weapons[winner_index], wheel_script.SPIN_TIME)
 		_check(wheel.index == winner_index and not wheel.is_processing(), "a completed weapon draw stays settled when changing regions")
 		wheel.free()

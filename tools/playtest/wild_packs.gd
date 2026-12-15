@@ -38,14 +38,19 @@ func run() -> void:
 	game.save["field_companion"] = game.save["machines"][1]["id"]
 	for id: String in [Wild, "Li", "Na", "Ne"]:
 		bundled[id] = wild_packs.has(family(id))
+	await main.goto("hub")
+	check(wild_packs.has(family("Na")) or main.wild_packs.fetching(family("Na")),
+		"camp starts the selected partner's download")
+	check(not main.wild_packs.fetching(family(Wild)) and not main.wild_packs.fetching(family("Li")),
+		"camp leaves other creature packs alone")
 	main.goto("scavenge", {"region": "nw", "seed": 99, "wild": Wild})
 	var requested_early := false
 	while main.navigating:
 		var packs = main.wild_packs
-		if (bundled[Wild] or packs.fetching(family(Wild))) and (bundled["Na"] or packs.fetching(family("Na"))):
+		if wild_packs.has(family(Wild)) or packs.fetching(family(Wild)):
 			requested_early = true
 		await process_frame
-	check(requested_early, "both creature requests start before the armory opens")
+	check(requested_early, "the encounter request starts before the armory opens")
 	await process_frame
 	var field = main.current
 	if await set_out_ready(field):

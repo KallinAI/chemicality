@@ -18,9 +18,31 @@ func _initialize() -> void:
 		var packer := PCKPacker.new()
 		var failed := packer.pck_start(pack) != OK
 		for inside: String in jobs[pack]:
-			failed = failed or packer.add_file(inside, jobs[pack][inside]) != OK
+			var source: String = jobs[pack][inside]
+			if inside.ends_with(".scn"):
+				var compact := pack.get_basename() + ".scn"
+				if not _save_web_model(source, compact):
+					push_error("Could not prepare creature model " + source)
+					quit(1)
+					return
+				source = compact
+			failed = failed or packer.add_file(inside, source) != OK
 		if failed or packer.flush() != OK:
 			push_error("Could not write " + pack)
 			quit(1)
 			return
 	quit(0)
+
+
+func _save_web_model(source: String, dest: String) -> bool:
+	var scene := ResourceLoader.load(source) as PackedScene
+	if scene == null:
+		return false
+	# These rigs use the same silhouette in both passes. Godot can cast the
+	# shadow from the original mesh instead of downloading a second index set.
+	var rig := scene.instantiate()
+	for piece: MeshInstance3D in rig.find_children("*", "MeshInstance3D", true, false):
+		if piece.mesh is ArrayMesh:
+			piece.mesh.shadow_mesh = null
+	rig.free()
+	return ResourceSaver.save(scene, dest, ResourceSaver.FLAG_COMPRESS) == OK
