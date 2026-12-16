@@ -7,7 +7,7 @@ The release build loads screens and their dependencies in slices. Portrait frami
 Pass development flags after `--`:
 
 - `--trace-performance`: record phase timings during manual play.
-- `--navigation-performance`: exercise cancellation, guide scrolling, stage payment, settings pause, 100 mixed TD enemies with friendly attacks, and Scavenge entry/combat. Uses an in-memory save.
+- `--navigation-performance`: exercise cancellation, guide scrolling, stage payment, settings pause, 100 mixed TD enemies with friendly attacks, the same crowd carrying native traits over 30 fallout patches (`td.crowd_traits`), background loading of the defense sound, and Scavenge entry/combat. Uses an in-memory save.
 - `--navigation-performance --navigation-menu-only`: stop before combat and field preparation.
 - `--scavenge-performance --perf-chapters=2,14`: measure preparation, first playable frames, and combat for the two chapters.
 - `--perf-web-warmup`: additionally exercise browser preparation on the native renderer. This validates control flow, not browser performance.

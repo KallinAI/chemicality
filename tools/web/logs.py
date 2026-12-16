@@ -1,9 +1,35 @@
 #!/usr/bin/env python3
-"""List online playtests or download a JSONL run for the existing replay tool."""
+"""List online playtests, download a JSONL run for the replay tool, or summarise them all (--report)."""
 import argparse
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from cloudflare import Cloudflare
+from report import render, summarise
+
+# Logs are up to 512 KiB each, so the report reads them a few at a time.
+PAGE = 20
+
+
+def stored_logs(api, stage=None, days=None, now=None):
+    """Every stored run log, oldest first."""
+    where, params = [], []
+    if stage:
+        where.append("stage = ?")
+        params.append(stage)
+    if days:
+        now = now if now is not None else datetime.now(timezone.utc).timestamp()
+        where.append("created_at >= ?")
+        params.append(int((now - days * 86400) * 1000))
+    clause = "WHERE " + " AND ".join(where) if where else ""
+    offset = 0
+    while True:
+        rows = api.query(f"SELECT log FROM runs {clause} ORDER BY created_at, id LIMIT ? OFFSET ?", params + [PAGE, offset])
+        for row in rows:
+            yield row["log"]
+        if len(rows) < PAGE:
+            return
+        offset += PAGE
 
 
 def main():
@@ -13,12 +39,23 @@ def main():
     parser.add_argument("--stage", help="Only list runs for this stage ID")
     parser.add_argument("--run", help="Download this online run UUID")
     parser.add_argument("--output", type=Path, help="JSONL destination for --run")
+    parser.add_argument("--report", action="store_true", help="Summarise stored runs: win rates, where runs die, pick rates")
+    parser.add_argument("--days", type=int, help="With --report, only runs from the last N days")
+    parser.add_argument("--json", type=Path, help="With --report, also save the summary as JSON (logs are deleted after 30 days)")
     args = parser.parse_args()
     if not 1 <= args.limit <= 100:
         parser.error("--limit must be between 1 and 100")
     if bool(args.run) != bool(args.output):
         parser.error("use --run and --output together")
     api = Cloudflare(args.token_file)
+    if args.report:
+        summary = summarise(stored_logs(api, args.stage, args.days))
+        if args.json:
+            args.json.parent.mkdir(parents=True, exist_ok=True)
+            args.json.write_text(json.dumps(summary, indent=2) + "\n")
+            print(f"Saved the summary to {args.json}")
+        print(render(summary))
+        return
     if args.run:
         rows = api.query("SELECT log, complete, truncated FROM runs WHERE id = ?", [args.run])
         if not rows:

@@ -17,3 +17,7 @@ export function isCloudSave(pathname) {
 export function isLeaderboard(pathname) {
   return pathname === "/api/chemicality/leaderboard";
 }
+
+export function isDaily(pathname) {
+  return pathname === "/api/chemicality/daily";
+}

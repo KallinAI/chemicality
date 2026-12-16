@@ -251,6 +251,32 @@ export function createCloudSaveClient({storage = null, fetch: send = globalThis.
       }
     },
 
+    // The daily defense board for a UTC day, as JSON text. Signed-in players also get their own rank.
+    async dailyBoard(day) {
+      try {
+        const headers = state.account ? {Authorization: "Bearer " + state.code} : {};
+        const response = await send("/api/chemicality/daily?day=" + encodeURIComponent(day), {headers, credentials: "omit", signal: AbortSignal.timeout(10000)});
+        if (!response.ok) throw new Error("Unavailable");
+        return {result: "ok", text: await response.text()};
+      } catch {
+        return {result: "offline", text: ""};
+      }
+    },
+
+    // Posts a finished daily run. The server keeps the player's best for the day and answers with the board.
+    async submitDaily(run) {
+      if (!state.account) return {result: "off", text: ""};
+      try {
+        const response = await send("/api/chemicality/daily", {method: "POST", headers: {Authorization: "Bearer " + state.code, "Content-Type": "application/json"},
+          body: JSON.stringify(run), credentials: "omit", signal: AbortSignal.timeout(10000)});
+        if (response.status === 401) { forget("signed-out"); return {result: "signed-out", text: ""}; }
+        if (!response.ok) throw new Error("Unavailable");
+        return {result: "ok", text: await response.text()};
+      } catch {
+        return {result: "offline", text: ""};
+      }
+    },
+
     push(save, delay = 3000) {
       if (!state.code) return;
       latest = save;

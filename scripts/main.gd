@@ -60,6 +60,12 @@ var name_layer: CanvasLayer
 var name_required := false
 var board_layer: CanvasLayer
 var board_box: Control
+var daily_layer: CanvasLayer
+const DEFENSE_SFX := "res://scripts/battle/defense_sfx.gd"
+enum {SFX_IDLE, SFX_LOADING, SFX_READY, SFX_NONE}
+var sfx_state := SFX_IDLE
+var sfx_script: Script
+var daily_box: Control
 var paste_callback: JavaScriptObject
 
 
@@ -171,6 +177,7 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 		push_error("Unknown screen: " + screen)
 		return false
 	close_settings()
+	close_daily()
 	navigation_id += 1
 	var request := navigation_id
 	var began := Time.get_ticks_usec()
@@ -262,8 +269,9 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 			var shader_started := Time.get_ticks_usec()
 			resource_cache[asset].get_shader_uniform_list()
 			Perf.elapsed("navigation.shader_ready", shader_started, {"path": asset, "screen": screen})
-		# Several small resources can finish inside one input frame.
-		if screen != "scavenge" or Time.get_ticks_usec() - slice_start >= 6500:
+		# Several small resources can finish inside one input frame. A load that took longer already
+		# yielded while it was polled, so no screen needs a second frame per file.
+		if Time.get_ticks_usec() - slice_start >= 6500:
 			await get_tree().process_frame
 			if request != navigation_id:
 				return false
@@ -328,7 +336,11 @@ func _screen_artwork(screen: String, params: Dictionary) -> Array[String]:
 	if screen != "scavenge":
 		files.append("title-creatures-v1.png")
 	var portraits: Array = []
-	if screen == "stage" and params.has("launch_bench"):
+	if screen == "stage" and params.has("daily"):
+		portraits.append_array(params["daily"]["bench"])
+	elif screen == "stage" and params.has("replay"):
+		portraits.append_array(params["replay"]["bench"])
+	elif screen == "stage" and params.has("launch_bench"):
 		for id in params["launch_bench"]:
 			portraits.append(Game.machine_by_id(int(id)))
 	elif screen == "scavenge":
@@ -473,7 +485,7 @@ func open_settings() -> void:
 	sharing_check = CheckButton.new()
 	sharing_check.text = "Share gameplay logs"
 	sharing_check.add_theme_font_size_override("font_size", 10)
-	settings_panel.add_child(UI.place(sharing_check, 150, 74, 338, 26))
+	settings_panel.add_child(UI.place(sharing_check, 150, 74, 194, 26))
 	var bridge: JavaScriptObject
 	if OS.has_feature("web"):
 		bridge = JavaScriptBridge.get_interface("VanillaKRunLogs")
@@ -488,6 +500,12 @@ func open_settings() -> void:
 	elif not available:
 		desc = "Online log sharing is unavailable in this session. Your game can continue as usual."
 	settings_panel.add_child(UI.place(UI.wrap_label(desc, 330, 8, UI.DIM), 154, 104, 330, 40))
+	var sound_check := CheckButton.new()
+	sound_check.text = "Defense sound"
+	sound_check.add_theme_font_size_override("font_size", 10)
+	sound_check.button_pressed = Game.defense_sound()
+	sound_check.toggled.connect(Game.set_defense_sound)
+	settings_panel.add_child(UI.place(sound_check, 350, 74, 138, 26))
 	UI.rule(settings_panel, 152, 150, 336)
 	settings_panel.add_child(UI.place(UI.label("CLOUD SAVE", 10, UI.ACCENT), 154, 158, 200, 14))
 	cloud_summary = UI.wrap_label("", 330, 8, UI.DIM)
@@ -790,6 +808,143 @@ func _show_board(data: Dictionary) -> void:
 	board_box.add_child(UI.place(UI.wrap_label("Stages: deeper stages are worth more, and so are regions taken on later, when their waves are harder. Up to half again for reactor health left. Creatures: each species you own, worth more the rarer it is and the higher its level.", 376, 7, UI.FAINT), 0, y + 18, 376, 32))
 
 
+## Loads the defense sound in the background so a stage never waits for it: the squad screen and
+## the daily panel ask shortly after they open, and a stage picks the player up when it is ready.
+func warm_defense_sound() -> void:
+	if sfx_state == SFX_IDLE:
+		var silent := DisplayServer.get_name() == "headless" or ResourceLoader.load_threaded_request(DEFENSE_SFX) != OK
+		sfx_state = SFX_NONE if silent else SFX_LOADING
+
+
+func warm_defense_sound_soon() -> void:
+	get_tree().create_timer(0.3).timeout.connect(warm_defense_sound)
+
+
+func defense_sound_loading() -> bool:
+	return sfx_state == SFX_IDLE or sfx_state == SFX_LOADING
+
+
+## A new sound player for a defense, or null while it is loading (or when there is no sound).
+func defense_sound() -> Node:
+	warm_defense_sound()
+	if sfx_state == SFX_LOADING and ResourceLoader.load_threaded_get_status(DEFENSE_SFX) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		sfx_script = ResourceLoader.load_threaded_get(DEFENSE_SFX)
+		sfx_state = SFX_READY if sfx_script != null else SFX_NONE
+	return sfx_script.new() if sfx_state == SFX_READY else null
+
+
+func daily_open() -> bool:
+	return is_instance_valid(daily_layer)
+
+
+## Today's shared defense: what it is, your best, the day's board, and the button that starts it.
+func open_daily() -> void:
+	if daily_open() or navigating or not Game.has_save():
+		return
+	warm_defense_sound_soon()
+	var key := Game.daily_key()
+	var spec := Game.daily_spec(key)
+	var stage := Game.stage_by_id(String(spec["stage"]))
+	var col := Game.stage_color(stage)
+	daily_layer = CanvasLayer.new()
+	daily_layer.layer = 22
+	add_child(daily_layer)
+	var root := Control.new()
+	root.theme = theme
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	daily_layer.add_child(UI.place(root, 0, 0, 640, 360))
+	root.add_child(UI.place(UI.rect(Color(0.01, 0.025, 0.04, 0.82)), 0, 0, 640, 360))
+	root.add_child(UI.place(UI.panel(), 116, 16, 408, 328))
+	root.add_child(UI.place(UI.label("DAILY DEFENSE", 14, UI.TEXT), 132, 28, 200, 20))
+	var date := UI.label(key + " UTC", 8, UI.DIM)
+	date.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	root.add_child(UI.place(date, 388, 34, 120, 12))
+	UI.rule(root, 132, 54, 376, UI.ACCENT)
+	root.add_child(UI.place(UI.label("%s  /  %s" % [stage["name"], Game.stage_place(stage)], 10, col.lightened(0.25)), 132, 60, 376, 14))
+	var wcfg := Game.wave_config(stage, int(spec["tier"]))
+	var brief := "%d waves, region step %d of 8. The same seed, squad and pressures for everyone today. It costs nothing and changes nothing in your campaign." % [int(wcfg["count"]), int(spec["tier"]) + 1]
+	root.add_child(UI.place(UI.wrap_label(brief, 376, 8, UI.DIM), 132, 76, 376, 24))
+	var names := []
+	for m in spec["bench"]:
+		names.append("%s%s" % [UI.salvage_icon(String(m["type"])), m["name"]])
+	root.add_child(UI.place(UI.label("SQUAD  /  LEVEL %d" % int(spec["level"]), 7, UI.ACCENT), 132, 104, 376, 10))
+	var squad := UI.rich("   ".join(names), 8, UI.TEXT)
+	squad.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root.add_child(UI.place(squad, 132, 115, 376, 24))
+	var conds := []
+	for id in spec["pressures"]:
+		var p := Game.mutator(String(id))
+		conds.append("{%s} %s: %s" % [String(p.get("icon", "wave")), p["name"], p["desc"]])
+	root.add_child(UI.place(UI.label("PRESSURES", 7, UI.ACCENT), 132, 142, 376, 10))
+	var pressure_text := UI.rich("   ".join(conds), 8, UI.WARN)
+	pressure_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root.add_child(UI.place(pressure_text, 132, 153, 376, 24))
+	UI.rule(root, 132, 180, 376)
+	var best := Game.daily_best(key)
+	var mine := "Your best today: %d" % best if best > 0 else "You haven't played today's defense yet."
+	root.add_child(UI.place(UI.label(mine, 9, UI.ACCENT if best > 0 else UI.DIM), 132, 186, 376, 14))
+	daily_box = Control.new()
+	root.add_child(UI.place(daily_box, 132, 204, 376, 100))
+	var note := "Scored on waves held, reactor health, unspent Charge and pace."
+	if cloud.available():
+		daily_box.add_child(UI.place(UI.label("Loading today's board...", 8, UI.DIM), 0, 0, 376, 12))
+		cloud.daily_board(key, _show_daily_board)
+	else:
+		daily_box.add_child(UI.place(UI.wrap_label(note + " Play in a browser and sign in to compare scores with other players.", 376, 8, UI.DIM), 0, 0, 376, 30))
+	root.add_child(UI.place(UI.button("Back", close_daily, 9), 132, 312, 82, 22))
+	var play := UI.primary(UI.button("PLAY TODAY'S DEFENSE" if best == 0 else "PLAY AGAIN", func():
+		close_daily()
+		goto("stage", {"stage": stage, "daily": spec}), 9), UI.WARN)
+	root.add_child(UI.place(play, 348, 312, 160, 22))
+	play.grab_focus()
+
+
+func _show_daily_board(data: Dictionary) -> void:
+	if not is_instance_valid(daily_box):
+		return
+	for c in daily_box.get_children():
+		daily_box.remove_child(c)
+		c.queue_free()
+	if data.is_empty():
+		daily_box.add_child(UI.place(UI.label("Can't reach today's board right now. Your best is still kept on this device.", 8, UI.WARN), 0, 0, 376, 12))
+		return
+	var top: Array = data.get("top", [])
+	var me = data.get("me")
+	var mine: String = String(me.get("name", "")) if me is Dictionary else ""
+	if top.is_empty():
+		daily_box.add_child(UI.place(UI.label("No scores yet today. Be the first.", 8, UI.DIM), 0, 0, 376, 12))
+	# Two columns of five keep the day's top ten on one panel.
+	for i in mini(top.size(), 10):
+		var row: Dictionary = top[i]
+		var x := 0 if i < 5 else 192
+		var y := (i % 5) * 14
+		var c := UI.ACCENT if String(row.get("name", "")) == mine else UI.TEXT
+		daily_box.add_child(UI.place(UI.label("%d" % int(row.get("rank", 0)), 8, c), x, y, 16, 12))
+		daily_box.add_child(UI.place(UI.label(String(row.get("name", "")), 8, c), x + 18, y, 110, 12))
+		var score := UI.label("%d" % int(row.get("score", 0)), 8, c)
+		score.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		daily_box.add_child(UI.place(score, x + 128, y, 48, 12))
+	var foot := "Sign in and pick a username to post your score."
+	if me is Dictionary:
+		foot = "You are #%d today with %d." % [int(me.get("rank", 0)), int(me.get("score", 0))]
+	elif cloud.account() != "":
+		foot = "Finish a run to post your score."
+	daily_box.add_child(UI.place(UI.label(foot, 8, UI.DIM), 0, 76, 376, 12))
+
+
+func close_daily() -> void:
+	if daily_open():
+		daily_layer.queue_free()
+	daily_layer = null
+	daily_box = null
+
+
+## After a daily run: back to camp with the day's board open.
+func return_to_daily() -> void:
+	if await goto("hub"):
+		open_daily()
+
+
 func close_settings() -> void:
 	if not settings_open():
 		return
@@ -816,6 +971,9 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif board_open() and event.is_action_pressed("ui_cancel"):
 		close_leaderboard()
+		get_viewport().set_input_as_handled()
+	elif daily_open() and event.is_action_pressed("ui_cancel"):
+		close_daily()
 		get_viewport().set_input_as_handled()
 	elif cloud_open() and event.is_action_pressed("ui_cancel"):
 		close_cloud()

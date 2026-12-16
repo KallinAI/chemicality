@@ -161,3 +161,28 @@ test("an expired session signs the browser out", async t => {
   assert.equal(client.account, "");
   assert.equal(values.has(stateKey), false);
 });
+
+test("the daily board reads for anyone, and a signed-in player's run is posted with their session", async t => {
+  const calls = [];
+  let status = 200;
+  const remote = {fetch: async (url, options) => {
+    calls.push({url, method: options.method ?? "GET", auth: options.headers.Authorization, body: options.body});
+    return {status, ok: status === 200, text: async () => '{"top":[]}', json: async () => ({})};
+  }};
+  const guest = browser(t, remote).client;
+  assert.deepEqual(await guest.dailyBoard("2026-12-16"), {result: "ok", text: '{"top":[]}'});
+  assert.deepEqual(calls[0], {url: "/api/chemicality/daily?day=2026-12-16", method: "GET", auth: undefined, body: undefined});
+  // Without an account there is nothing to post under.
+  assert.deepEqual(await guest.submitDaily({day: "2026-12-16", score: 10}), {result: "off", text: ""});
+  assert.equal(calls.length, 1);
+
+  const values = new Map([[stateKey, JSON.stringify({code: "s_token", account: "p@example.com", base: 1, dirty: false, synced: 0, fresh: false})]]);
+  const player = browser(t, remote, values).client;
+  assert.deepEqual(await player.submitDaily({day: "2026-12-16", score: 10}), {result: "ok", text: '{"top":[]}'});
+  assert.deepEqual(calls[1], {url: "/api/chemicality/daily", method: "POST", auth: "Bearer s_token", body: '{"day":"2026-12-16","score":10}'});
+  status = 503;
+  assert.deepEqual(await player.dailyBoard("2026-12-16"), {result: "offline", text: ""});
+  status = 401;
+  assert.equal((await player.submitDaily({day: "2026-12-16", score: 10})).result, "signed-out");
+  assert.equal(player.account, "");
+});

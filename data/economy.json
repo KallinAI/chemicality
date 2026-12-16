@@ -28,6 +28,9 @@
   "level_curve": 0.33,
   "bench_size": 8,
   "tier_waves": ["ring1", "ring1", "ring1", "ring2", "ring2", "ring2", "ring3", "ring3"],
+  "tier_hp": [1.0, 1.03, 1.06, 1.0, 1.03, 1.06, 1.0, 1.03],
+  "move_cost": 0.35,
+  "move_settle": 1.5,
   "crit_chance": 0.05,
   "crit_mult": 2.0,
   "card_cost": {
@@ -54,5 +57,15 @@
   "xp_growth": 1.008,
   "mastery_damage": 0.1,
   "bounty_scaling": 0.6,
-  "start_charge_bonus": 15
+  "start_charge_bonus": 15,
+  "daily": {
+    "_doc": "The daily defense: one stage with the same seed, squad and pressures for everyone. Squad level = level_base + level_per_tier * tier. Score rewards waves held, reactor health, unspent Charge and pace; nothing from the save counts.",
+    "squad": 6,
+    "per_class": 2,
+    "tiers": [2, 7],
+    "level_base": 10,
+    "level_per_tier": 6,
+    "pressures": [1, 2],
+    "score": {"wave": 100, "win": 1500, "core": 1500, "charge_cap": 500, "pace": 1000, "par_per_wave": 45}
+  }
 }

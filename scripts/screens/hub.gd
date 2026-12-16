@@ -50,9 +50,14 @@ func _ready() -> void:
 
 func _build() -> void:
 	add_child(UI.place(UI.rect(UI.PANEL_DARK), 0, 0, 640, 32))
-	add_child(UI.place(UI.label("COMMAND CENTER", 13, UI.TEXT), 12, 6, 196, 20))
+	add_child(UI.place(UI.label("COMMAND CENTER", 13, UI.TEXT), 12, 6, 140, 20))
 	var status := UI.rich("{check} %d/%d REGIONS SECURED" % [Game.regions_completed(), Game.regions.size()], 8, UI.DIM, HORIZONTAL_ALIGNMENT_RIGHT)
-	add_child(UI.place(status, 210, 11, 174, 12))
+	add_child(UI.place(status, 150, 11, 150, 12))
+	if Game.pressures_open():
+		var best := Game.daily_best(Game.daily_key())
+		var daily := UI.button("Daily  %d" % best if best > 0 else "Daily defense", func(): main.open_daily(), 8)
+		daily.tooltip_text = "One defense a day with the same seed, squad and pressures for everyone. Scored on how well you play it, not on your save."
+		add_child(UI.place(daily, 306, 6, 82, 20))
 	journal_button = UI.button("Journal", func(): main.goto("journal"), 8)
 	journal_button.tooltip_text = "Story and field notes from your journey."
 	add_child(UI.place(journal_button, 394, 6, 62, 20))
@@ -215,7 +220,11 @@ func _stage_tip(st: Dictionary) -> String:
 		tip += "\n" + Game.unlock_hint(st)
 	elif Game.save["cleared"].has(st["id"]):
 		tip += "\nCleared. Replay to train your creatures."
-	tip += "\nLaunch cost: %d reactor cells (you have %d)." % [Game.stage_cost(st), Game.cells()]
+	var price := Game.stage_price(st)
+	if price["kind"] == "salvage":
+		tip += "\nReplay cost: %s (cleared stages launch on salvage, no scavenge run needed)." % Game.price_text(price)
+	else:
+		tip += "\nLaunch cost: %d reactor cells (you have %d)." % [Game.stage_cost(st), Game.cells()]
 	if bool(st.get("boss_stage", false)):
 		tip += "\nDefeat the Warden to recover this region's element core."
 	if bool(st.get("mastery", false)):
@@ -252,7 +261,7 @@ func _mission_card() -> void:
 	var sub := "%s / STAGE %d OF %d" % [reg.get("name", "Crash Site"), chain.find(next_stage) + 1, chain.size()]
 	if bool(next_stage.get("finale", false)):
 		sub = "ALL EIGHT CORES RECOVERED"
-	sub += "   /   %d CELLS" % Game.stage_cost(next_stage)
+	sub += "   /   %s" % Game.price_text(Game.stage_price(next_stage)).to_upper()
 	add_child(UI.place(UI.label(sub, 7, UI.DIM), 388, 84, 232, 10))
 	var story := Game.defense_story(next_stage)
 	var blurb := UI.wrap_label(story if not story.is_empty() else String(next_stage.blurb), 232, 8, UI.TEXT)

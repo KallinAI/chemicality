@@ -130,9 +130,14 @@ func _draw() -> void:
 		hover_pos = get_local_mouse_position()
 		hover_cell = b.placement_cell_at(hover_pos)
 		var pc: Vector2 = b.placement_position(hover_cell)
-		var reason: String = b.placement_error(hover_cell)
-		if reason == "" and b.charge < b.deploy_cost(placing):
-			reason = "Need %d Charge" % b.deploy_cost(placing)
+		# A deployed creature being placed is a relocation: its own tiles count as free.
+		var moving: bool = placing.deployed
+		var price: int = b.move_cost(placing) if moving else b.deploy_cost(placing)
+		var reason: String = b.placement_error(hover_cell, placing if moving else null)
+		if moving and hover_cell == placing.cell:
+			reason = "Pick a new spot"
+		if reason == "" and b.charge < price:
+			reason = "Need %d Charge" % price
 		var valid := reason == ""
 		var prev_col := Color("#a5e7c5") if valid else Color("#ed8d7c")
 		draw_circle(pc, b.stat_range(placing), Color(prev_col, 0.06))
@@ -145,6 +150,8 @@ func _draw() -> void:
 			draw_line(pc + Vector2(-4, -4), pc + Vector2(4, 4), prev_col, 2)
 			draw_line(pc + Vector2(4, -4), pc + Vector2(-4, 4), prev_col, 2)
 		var hint := "RELEASE TO DEPLOY" if get_viewport().gui_is_dragging() else "CLICK TO DEPLOY"
+		if moving:
+			hint = "CLICK TO MOVE FOR %d" % price
 		if not valid:
 			hint = reason
 		var hint_width := minf(180, font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 7).x + 16)
@@ -157,6 +164,10 @@ func _draw() -> void:
 		draw_arc(selected.pos, b.stat_range(selected), 0, TAU, 48, Color(sc, 0.5), 1.0)
 
 	_draw_puddles(b, t)
+	for h in b.hazards:
+		var fade: float = clampf(h.time / 0.6, 0.0, 1.0)
+		draw_circle(h.pos, h.radius, Color(0.62, 0.9, 0.35, 0.07 * fade))
+		draw_arc(h.pos, h.radius, 0, TAU, 32, Color(0.62, 0.9, 0.35, 0.4 * fade), 1.0)
 
 	# Creatures
 	for u in b.units:
@@ -191,6 +202,15 @@ func _draw() -> void:
 					var corner: Vector2 = u.pos + Vector2(sx * 17, sy * 15)
 					draw_line(corner, corner - Vector2(sx * 4, 0), Color("#fff0ce"), 1.5)
 					draw_line(corner, corner - Vector2(0, sy * 4), Color("#fff0ce"), 1.5)
+		if u.daze_time > 0.0:
+			for k in 3:
+				var orbit: float = b.time * 5.0 + k * TAU / 3.0
+				draw_circle(u.pos + Vector2(cos(orbit) * 8.0, -15.0 + sin(orbit) * 2.5), 1.3, Color("#ffd166"))
+		elif u.jammed:
+			draw_arc(u.pos, 13.0, 0, TAU, 24, Color(0.75, 0.8, 0.95, 0.55), 1.0)
+			draw_line(u.pos + Vector2(-9, -9), u.pos + Vector2(9, 9), Color(0.75, 0.8, 0.95, 0.55), 1.0)
+		if u.chill > 0.0:
+			draw_arc(u.pos, 11.0, PI * 0.15, PI * 0.85, 12, Color(0.62, 0.9, 0.35, 0.8), 1.5)
 
 	# Enemies
 	for e in b.enemies:
@@ -311,6 +331,10 @@ func _draw_hover_info(b) -> void:
 			lines.append([s, Game.type_color(e.etype)])
 			if e.kind == "shardwing":
 				lines.append(["Banks on bends and dives in bursts", Color("#8deadd")])
+			if e.trait_id != "":
+				lines.append(["%s: %s" % [e.trait_def["name"], e.trait_def["desc"]], Color("#ffb38a")])
+			if not e.mech.is_empty():
+				lines.append(["%s: %s" % [e.mech["name"], e.mech["desc"]], Color("#ff9a80")])
 			var effects := PackedStringArray()
 			if e.stun_time > 0.0:
 				effects.append("Stunned")
@@ -344,9 +368,13 @@ func _draw_hover_info(b) -> void:
 		return
 	var h := 4.0 + 10.0 * lines.size()
 	var top := Vector2(4, size.y - h - 4)
-	draw_rect(Rect2(top, Vector2(190, h)), Color(0, 0, 0, 0.75))
+	var w := 182.0
+	for line in lines:
+		w = maxf(w, font.get_string_size(line[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 7).x)
+	w = minf(w, size.x - 16.0)
+	draw_rect(Rect2(top, Vector2(w + 8.0, h)), Color(0, 0, 0, 0.75))
 	for i in lines.size():
-		_text(top + Vector2(4, 10 + i * 10), lines[i][0], 182, 7, lines[i][1])
+		_text(top + Vector2(4, 10 + i * 10), lines[i][0], w, 7, lines[i][1])
 
 
 func _text(pos: Vector2, s: String, width: float, fsize: int, col: Color, align := HORIZONTAL_ALIGNMENT_LEFT) -> void:

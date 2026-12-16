@@ -29,8 +29,11 @@ func _build() -> void:
 	add_child(UI.backdrop())
 	UI.rule(self, 40, 8, 160, accent)
 	UI.rule(self, 440, 8, 160, accent)
+	var daily: Dictionary = res.get("daily", {})
 	var title_text := "STAGE CLEAR" if victory else "MISSION ENDED"
-	if recovered:
+	if not daily.is_empty():
+		title_text = "DAILY DEFENSE"
+	elif recovered:
 		title_text = "CORE RECOVERED"
 	elif res.get("ending", false):
 		title_text = "LIFT-OFF"
@@ -39,7 +42,10 @@ func _build() -> void:
 	add_child(UI.place(title, 0, 8, 640, 26))
 	var sub := "%s     {wave} %d/%d     {core} %d/%d" % [stage["name"], int(res["waves_cleared"]), int(res["waves_total"]), int(res["core_hp"]), int(res["core_max"])]
 	add_child(UI.place(UI.rich(sub, 8, UI.DIM, HORIZONTAL_ALIGNMENT_CENTER), 0, 36, 640, 12))
-	if String(res.get("mastery", "")) != "":
+	if not daily.is_empty():
+		var line := "SCORE %d     BEST TODAY %d%s" % [int(daily["score"]), int(daily["best"]), "     NEW BEST" if daily["improved"] else ""]
+		add_child(UI.place(UI.rich(line, 10, UI.WARN if daily["improved"] else UI.TEXT, HORIZONTAL_ALIGNMENT_CENTER), 0, 48, 640, 14))
+	elif String(res.get("mastery", "")) != "":
 		var mt := String(res["mastery"])
 		var mc := Game.type_color(mt)
 		add_child(UI.place(UI.rich("{crown:%s}  %s MASTERY: every %s creature deals +10%% damage, forever." % [UI.hex(mc), Game.type_name(mt).to_upper(), Game.type_name(mt)], 10, mc.lightened(0.3), HORIZONTAL_ALIGNMENT_CENTER), 0, 48, 640, 14))
@@ -55,9 +61,12 @@ func _build() -> void:
 		var camp_note := UI.label(message, 8, UI.ACCENT)
 		camp_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		add_child(UI.place(camp_note, 0, 48, 640, 13))
-	if not victory:
+	if not victory and daily.is_empty():
 		var refund := int(res.get("refund", 0))
-		var fl := UI.label("No creature is ever lost. Everyone keeps the XP they earned.%s" % ("   %d reactor cells recovered (%d banked)." % [refund, Game.cells()] if refund > 0 else ""), 8, UI.DIM)
+		var back := ""
+		if refund > 0:
+			back = "   %d salvage recovered." % refund if res.get("refund_kind", "cells") == "salvage" else "   %d reactor cells recovered (%d banked)." % [refund, Game.cells()]
+		var fl := UI.label("No creature is ever lost. Everyone keeps the XP they earned.%s" % back, 8, UI.DIM)
 		fl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		add_child(UI.place(fl, 0, 48, 640, 12))
 
@@ -108,8 +117,10 @@ func _build() -> void:
 		if r["mvp"]:
 			add_child(UI.place(UI.rich("{crown} MVP", 8 if recovered else 10, UI.WARN), hx[5], y + 2, table_w - columns[5] - 4, 12))
 		y += row
-	var lo := UI.rich("Unspent {bolt}%d  ->  +%d {xp} each" % [int(res["leftover"]), roundi(float(res["leftover_share"]))], 8, UI.CHARGE)
-	add_child(UI.place(lo, table_x + 6, y + 2, 300, 12))
+	var unspent := "Unspent {bolt}%d  ->  +%d {xp} each" % [int(res["leftover"]), roundi(float(res["leftover_share"]))]
+	if not daily.is_empty():
+		unspent = "Unspent {bolt}%d counts toward the score. The daily defense leaves the campaign as it was: no XP, salvage or cells." % int(res["leftover"])
+	add_child(UI.place(UI.rich(unspent, 8, UI.CHARGE), table_x + 6, y + 2, 540 if not daily.is_empty() else 300, 12))
 
 	# Salvage and draft summary
 	var cy := maxi(y + 22, 214)
@@ -124,7 +135,7 @@ func _build() -> void:
 	var x := table_x + 10.0
 	var cell_w := (table_w - 16.0) / Game.type_order.size()
 	if earned.is_empty():
-		add_child(UI.place(UI.label("None. Salvage is banked each time a wave is cleared.", 8, UI.DIM), x, cy + 20, table_w - 20, 12))
+		add_child(UI.place(UI.label("None today: daily runs are scored, not banked." if not daily.is_empty() else "None. Salvage is banked each time a wave is cleared.", 8, UI.DIM), x, cy + 20, table_w - 20, 12))
 	var shown := Game.type_order.filter(func(t): return earned.has(t))
 	shown.sort_custom(func(a, b): return int(earned[a]) > int(earned[b]))
 	for t in shown:
@@ -161,7 +172,7 @@ func _build() -> void:
 
 	if String(res.get("run_id", "")) != "":
 		var conds := []
-		for id in res.get("mutators", []):
+		for id in res.get("mutators", []) + res.get("pressures", []):
 			conds.append("{%s}%s" % [String(Game.mutator(String(id)).get("icon", "wave")), Game.mutator(String(id))["name"]])
 		var rl := UI.rich("RUN %s   %s" % [String(res["run_id"]), "  ".join(conds)], 6, UI.FAINT, HORIZONTAL_ALIGNMENT_RIGHT)
 		add_child(UI.place(rl, 300, 22, 300, 10))
@@ -170,10 +181,15 @@ func _build() -> void:
 		add_child(UI.place(UI.wrap_label("Log: " + String(stage["log"]), 460, 7, UI.DIM), 46, 322, 460, 30))
 
 	var continue_text := "MEET CREATURE" if not discovery.is_empty() else "CONTINUE"
+	if not daily.is_empty():
+		continue_text = "DAILY BOARD"
 	if recovered:
 		continue_text = "RETURN TO SHIP"
 	add_child(UI.place(UI.primary(UI.button(continue_text, _continue, 9), accent if recovered else UI.ACCENT), 520, 330, 110, 24))
 
 
 func _continue() -> void:
+	if res.has("daily"):
+		main.return_to_daily()
+		return
 	main.goto("hub", {"core_delivery": String(res.get("core", "")), "show_camp": Game.pending_field_id() != ""})

@@ -34,6 +34,10 @@ var starter_rules: Dictionary = {}
 var class_defaults: Dictionary = {}
 var enemies: Dictionary = {}
 var affixes: Dictionary = {}
+## What a region's own enemies and each boss do beyond walking (enemies.json "natives", "bosses").
+var natives: Dictionary = {}
+var native_traits: Dictionary = {}
+var boss_mechs: Dictionary = {}
 var waves: Dictionary = {}
 var cards: Array = []
 var upgrades: Dictionary = {}
@@ -106,6 +110,9 @@ func _load_data() -> void:
 	var en: Dictionary = _read_json("res://data/enemies.json")
 	enemies = en["kinds"]
 	affixes = en["affixes"]
+	natives = en.get("natives", {})
+	native_traits = natives.get("traits", {})
+	boss_mechs = en.get("bosses", {})
 	waves = _read_json("res://data/waves.json")
 	var c: Dictionary = _read_json("res://data/cards.json")
 	cards = c["cards"]
@@ -266,6 +273,19 @@ func wave_config(stage: Dictionary, tier: int = -1) -> Dictionary:
 	var first := (tier if tier >= 0 else region_tier(String(stage["region"]))) == 0 and not stage.has("requires")
 	patrol["count"] = base["opening_count"] if first else base["patrol_count"]
 	return patrol
+
+
+## Enemy health for the Nth region started (economy.json "tier_hp"). The wave sets only change every
+## few regions; this gives every region its own step.
+func tier_hp(tier: int) -> float:
+	var steps: Array = econ.get("tier_hp", [])
+	return float(steps[clampi(tier, 0, steps.size() - 1)]) if not steps.is_empty() else 1.0
+
+
+## The first wave whose natives carry their region's trait, by the wave set's ring.
+func native_from(ring: int) -> int:
+	return int((natives.get("from", {}) as Dictionary).get(str(ring), 1))
+
 
 
 ## The ring (1-3) of the wave set a stage uses now; it sets how many conditions roll and the opening
@@ -501,7 +521,32 @@ func mutator(id: String) -> Dictionary:
 	for m in mutators["mutators"]:
 		if m["id"] == id:
 			return m
+	for m in pressures():
+		if m["id"] == id:
+			return m
 	return {}
+
+
+## Conditions a player can add to a defense for more XP and salvage (mutators.json "pressures").
+func pressures() -> Array:
+	return mutators.get("pressures", [])
+
+
+func pressure_bonus(ids: Array) -> float:
+	var total := 0.0
+	for id in ids:
+		total += float(mutator(String(id)).get("bonus", 0.0))
+	return total
+
+
+## Pressures open once the squad has won a defense, so a new game's first launch stays simple.
+func pressures_open() -> bool:
+	return not (save.get("cleared", {}) as Dictionary).is_empty()
+
+
+## The most pressures a stage has been won under.
+func pressure_best(stage_id: String) -> int:
+	return int((save.get("pressure", {}) as Dictionary).get(stage_id, 0))
 
 
 ## The conditions for one run of a stage, decided by the run's seed (and the wave set's ring).
@@ -1007,7 +1052,7 @@ func add_xp(m: Dictionary, amount: float) -> int:
 
 # --- Salvage ----------------------------------------------------------------
 
-## Salvage of one element. Banked from cleared waves; nothing spends it yet.
+## Salvage of one element. Banked from cleared waves; it pays for replays of cleared stages.
 func points(type_id: String) -> int:
 	return int((save.get("points", {}) as Dictionary).get(type_id, 0))
 
@@ -1041,6 +1086,28 @@ func set_look_speed(value: float) -> void:
 		cf.save(PREFS_PATH)
 
 
+var _defense_sound := -1
+
+
+## Sound in defenses. A device preference like the look speed.
+func defense_sound() -> bool:
+	if _defense_sound < 0:
+		_defense_sound = 1
+		var cf := ConfigFile.new()
+		if persist and cf.load(PREFS_PATH) == OK:
+			_defense_sound = 1 if bool(cf.get_value("defense", "sound", true)) else 0
+	return _defense_sound == 1
+
+
+func set_defense_sound(on: bool) -> void:
+	_defense_sound = 1 if on else 0
+	if persist:
+		var cf := ConfigFile.new()
+		cf.load(PREFS_PATH)
+		cf.set_value("defense", "sound", on)
+		cf.save(PREFS_PATH)
+
+
 ## Reactor cells banked from scavenge runs.
 func cells() -> int:
 	return int(save.get("cells", 0))
@@ -1068,17 +1135,61 @@ func stage_cost(stage: Dictionary) -> int:
 	return roundi(cost / 5.0) * 5
 
 
+## Salvage a replay of a cleared stage takes instead of cells (scavenge.json "stage_cost.salvage"): the
+## region's own element, or for the finale that much of every element.
+func salvage_cost(stage: Dictionary) -> int:
+	var c: Dictionary = scavenge["stage_cost"]
+	var s: Dictionary = c.get("salvage", {})
+	if s.is_empty():
+		return 0
+	if stage.get("finale", false):
+		return int(s["finale_each"])
+	var rings: Array = s["ring"]
+	var cost := float(rings[clampi(stage_ring(stage) - 1, 0, rings.size() - 1)])
+	if stage.get("boss_stage", false):
+		cost *= float(c["boss_mult"])
+	return roundi(cost / 5.0) * 5
+
+
+func _salvage_types(stage: Dictionary) -> Array:
+	return [stage_type(stage)] if stage_type(stage) != "" else type_order
+
+
+## What launching a stage takes right now: {"kind": "cells" or "salvage", "amount", "type"}. A stage
+## the squad has already cleared runs on salvage when there is enough of it, so replaying one doesn't
+## need a scavenge run first.
+func stage_price(stage: Dictionary) -> Dictionary:
+	var amount := salvage_cost(stage)
+	if amount > 0 and (save.get("cleared", {}) as Dictionary).has(stage["id"]) \
+			and _salvage_types(stage).all(func(t): return points(String(t)) >= amount):
+		return {"kind": "salvage", "amount": amount, "type": stage_type(stage)}
+	return {"kind": "cells", "amount": stage_cost(stage), "type": ""}
+
+
+func price_text(price: Dictionary) -> String:
+	if price["kind"] == "cells":
+		return "%d cells" % int(price["amount"])
+	if String(price["type"]) == "":
+		return "%d of each salvage" % int(price["amount"])
+	return "%d %s salvage" % [int(price["amount"]), type_name(String(price["type"]))]
+
+
 func can_afford(stage: Dictionary) -> bool:
-	return cells() >= stage_cost(stage)
+	return stage_price(stage)["kind"] == "salvage" or cells() >= stage_cost(stage)
 
 
-## Spends a stage's cells as it launches. A lost stage hands part of them back (apply_results).
+## Spends a stage's price as it launches. A lost stage hands part of it back (apply_results).
 func pay_stage(stage: Dictionary) -> bool:
-	var cost := stage_cost(stage)
-	if not stage_unlocked(stage) or cells() < cost:
+	if not stage_unlocked(stage) or not can_afford(stage):
 		return false
-	save["cells"] = cells() - cost
-	save["paid"] = {"stage": String(stage["id"]), "cells": cost}
+	var price := stage_price(stage)
+	var amount := int(price["amount"])
+	if price["kind"] == "salvage":
+		for t in _salvage_types(stage):
+			save["points"][t] = points(String(t)) - amount
+	else:
+		save["cells"] = cells() - amount
+	save["paid"] = {"stage": String(stage["id"]), "cells": amount, "kind": String(price["kind"])}
 	save_game()
 	return true
 
@@ -1426,8 +1537,18 @@ func apply_results(sum: Dictionary) -> Dictionary:
 	# Creatures come from scavenging now; a stage clear opens rarer finds in its region instead.
 	var discovery := {}
 	var refund := 0 if victory else stage_refund(stage, int(sum["waves_cleared"]), int(sum["waves_total"]))
-	save["cells"] = cells() + refund
+	var refund_kind := String((save.get("paid", {}) as Dictionary).get("kind", "cells"))
+	if refund_kind == "salvage":
+		for t in _salvage_types(stage):
+			save["points"][t] = points(String(t)) + refund
+	else:
+		save["cells"] = cells() + refund
 	save.erase("paid")
+	var used: Array = sum.get("pressures", [])
+	if victory and not used.is_empty():
+		if not save.has("pressure"):
+			save["pressure"] = {}
+		save["pressure"][stage["id"]] = maxi(pressure_best(String(stage["id"])), used.size())
 
 	save_game()
 	return {
@@ -1446,9 +1567,101 @@ func apply_results(sum: Dictionary) -> Dictionary:
 		"discovery": discovery,
 		"reactions": sum.get("reactions", {}),
 		"mutators": sum.get("mutators", []),
+		"pressures": used,
 		"core_hp": sum["core_hp"],
 		"core_max": sum["core_max"],
 		"waves_cleared": sum["waves_cleared"],
 		"waves_total": sum["waves_total"],
 		"refund": refund,
+		"refund_kind": refund_kind,
+	}
+
+
+# --- Daily defense ----------------------------------------------------------
+# One stage a day with the same seed, squad and conditions for everyone (economy.json "daily"). It
+# costs nothing and changes nothing in the campaign: only the day's best score is kept.
+
+func daily_key(unix: int = -1) -> String:
+	var d := Time.get_date_dict_from_unix_time(unix if unix >= 0 else int(Time.get_unix_time_from_system()))
+	return "%04d-%02d-%02d" % [int(d["year"]), int(d["month"]), int(d["day"])]
+
+
+func daily_spec(key: String) -> Dictionary:
+	var cfg: Dictionary = econ["daily"]
+	var r := RandomNumberGenerator.new()
+	r.seed = hash("daily:" + key)
+	var pool := stages.filter(func(s): return String(s.get("region", "")) != "" and not s.get("boss_stage", false))
+	var stage: Dictionary = pool[r.randi() % pool.size()]
+	var tiers: Array = cfg["tiers"]
+	var tier := r.randi_range(int(tiers[0]), int(tiers[1]))
+	var level := int(cfg["level_base"]) + int(cfg["level_per_tier"]) * tier
+	var ids := models.keys()
+	ids.sort()
+	var per_class := {}
+	var bench := []
+	while bench.size() < int(cfg["squad"]) and not ids.is_empty():
+		var id := String(ids.pop_at(r.randi() % ids.size()))
+		var cls := String(models[id]["class"])
+		if int(per_class.get(cls, 0)) >= int(cfg["per_class"]):
+			continue
+		per_class[cls] = int(per_class.get(cls, 0)) + 1
+		bench.append({"id": -1 - bench.size(), "name": model_name(id), "type": cls, "model": id, "element": element_symbol(id),
+			"level": level, "xp": 0.0, "kills": 0, "damage": 0.0, "stages_cleared": 0, "mvps": 0, "deployments": 0})
+	var choices: Array = pressures().map(func(p): return String(p["id"]))
+	var picked := []
+	var count: Array = cfg["pressures"]
+	for i in r.randi_range(int(count[0]), int(count[1])):
+		if not choices.is_empty():
+			picked.append(choices.pop_at(r.randi() % choices.size()))
+	return {"key": key, "stage": String(stage["id"]), "tier": tier, "seed": (r.randi() % 2000000000) + 1, "level": level,
+		"bench": bench, "pressures": picked}
+
+
+## Skill only: waves held, reactor health, Charge left unspent and pace. Nothing carries in from the save.
+func daily_score(sum: Dictionary) -> int:
+	var s: Dictionary = econ["daily"]["score"]
+	var score := int(sum["waves_cleared"]) * int(s["wave"])
+	if sum["victory"]:
+		score += int(s["win"])
+		score += roundi(float(s["core"]) * float(sum["core_hp"]) / maxf(1.0, float(sum["core_max"])))
+		score += mini(int(sum["leftover"]), int(s["charge_cap"]))
+		var par := float(s["par_per_wave"]) * float(sum["waves_total"])
+		score += roundi(float(s["pace"]) * clampf(1.0 - float(sum.get("seconds", par)) / par, 0.0, 1.0))
+	return score
+
+
+func daily_best(key: String) -> int:
+	var d: Dictionary = save.get("daily", {})
+	return int(d.get("best", 0)) if String(d.get("key", "")) == key else 0
+
+
+## Records a finished daily run and returns what the results screen shows. Creatures gain nothing.
+func apply_daily(sum: Dictionary, key: String) -> Dictionary:
+	var score := daily_score(sum)
+	var before := daily_best(key)
+	var d: Dictionary = save.get("daily", {})
+	var tries := int(d.get("tries", 0)) + 1 if String(d.get("key", "")) == key else 1
+	var days := int(d.get("days", 0)) + (0 if String(d.get("key", "")) == key else 1)
+	save["daily"] = {"key": key, "best": maxi(before, score), "tries": tries, "days": days}
+	save_game()
+	var mvp_idx := -1
+	var top := 0.0
+	var rows: Array = sum["rows"]
+	for i in rows.size():
+		if rows[i]["deployed"] and float(rows[i]["damage"]) > top:
+			top = float(rows[i]["damage"])
+			mvp_idx = i
+	var out_rows := []
+	for i in rows.size():
+		var r: Dictionary = rows[i]
+		out_rows.append({"m": r["m"], "level_before": int(r["m"]["level"]), "levels_gained": 0, "xp": 0.0, "damage": float(r["damage"]),
+			"kills": int(r["kills"]), "deployed": r["deployed"], "mvp": i == mvp_idx})
+	return {
+		"run_id": sum.get("run_id", ""), "stage": sum["stage"], "victory": sum["victory"], "rows": out_rows,
+		"leftover": int(sum["leftover"]), "leftover_share": 0.0, "points": {}, "cards": sum.get("cards", []),
+		"first_clear": false, "core": "", "mastery": "", "ending": false, "discovery": {},
+		"reactions": sum.get("reactions", {}), "mutators": sum.get("mutators", []), "pressures": sum.get("pressures", []),
+		"core_hp": sum["core_hp"], "core_max": sum["core_max"], "waves_cleared": sum["waves_cleared"],
+		"waves_total": sum["waves_total"], "refund": 0, "refund_kind": "cells",
+		"daily": {"key": key, "score": score, "best": maxi(before, score), "improved": score > before, "tries": tries},
 	}

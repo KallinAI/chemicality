@@ -89,6 +89,26 @@ func run() -> void:
 		for unit in board.battle.units:
 			attacks += unit.shot_count
 		check(attacks > 0, "crowded TD includes friendly attacks")
+		# The same crowd again with every enemy carrying a region trait and creatures dazed, jammed and
+		# chilled in turn, so the cost of what natives do is measured apart from the plain crowd.
+		var traits := ["carbon", "metalloid", "radioactive", "halogen", "transition"]
+		for i in board.battle.enemies.size():
+			var native = board.battle.enemies[i]
+			native.trait_def = Game.native_traits[traits[i % traits.size()]]
+			native.trait_id = String(native.trait_def["id"])
+		for i in 30:
+			var fallout = board.battle.Hazard.new()
+			fallout.pos = board.battle.pos_at(i * 23.0)
+			fallout.time = 1000.0
+			fallout.max_time = 1000.0
+			fallout.slow = 0.3
+			board.battle.hazards.append(fallout)
+		Perf.mark("td.crowd_traits", {"enemies": board.battle.enemies.size()})
+		await sample(300, "td.crowd_traits")
+		check(board.battle.units.any(func(unit): return unit.jammed or unit.chill > 0.0), "natives reach the squad in the trait sample")
+		var silent := DisplayServer.get_name() == "headless"
+		check(not board.sfx_wait and (board.sfx == null) == silent and (silent or board.sfx.bank != null),
+			"defense sound loads in the background after the stage opens")
 		main.field_decode_usec = 2_100_000
 		await main.goto("scavenge", {"region": "nw", "seed": 2038, "wild": ""})
 		var field = main.current

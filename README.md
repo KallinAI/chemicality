@@ -47,6 +47,7 @@ The window opens at the largest integer multiple of 640x360 that fits your scree
 | Click a deployed creature | Select it: range, stats, upgrade paths, targeting, active |
 | `Space` | Start the next wave, or call it early for bonus Charge (this closes an open draft) |
 | `Q` | Fire the selected creature's active ability |
+| `M` / Move button, then open ground | Move the selected creature for 35% of a deploy; it keeps its upgrades and needs 1.5s to settle |
 | `T` / targeting button | Cycle targeting: first, last, strongest, weakest |
 | `D` | Show or hide the field draft |
 | `F` / top-bar buttons in defense | Cycle speed 1x / 2x / 3x |
@@ -83,6 +84,27 @@ The window opens at the largest integer multiple of 640x360 that fits your scree
 - **Open grid placement.** Drag reserve creatures onto any open ground on the 20 px grid. Each creature occupies a 2×2 footprint. Paths, the beacon and occupied footprints block placement. Invalid drops cost nothing. Vents and their bonuses have been removed.
 - **Conditions.** Each run rolls weather-like modifiers (Acid Rain, Ion Storm, Swarm, Volatile Air and more). Harder wave
   sets roll more of them. The squad screen shows them before you launch.
+- **Native traits.** Each region's own natives carry one trait tied to their element (`natives` in `enemies.json`):
+  Volatile (alkali) dazes creatures beside it when it dies, Flaring (earth) speeds up at low health, Tempered
+  (transition) caps any single hit at 40% of its health, Jamming (metalloid) silences actives and auras beside it,
+  Bonded (carbon) takes less damage in pairs, Shrouded (halogen) shrugs off long-range hits, Inert (noble) ignores
+  slows and stuns, and Irradiating (radioactive) leaves fallout that slows attacks. Traits start a few waves in, once the squad is out, and slightly
+  earlier on later wave sets. A save's first region has none: its squad is still three creatures.
+  Hover a native to read its trait.
+- **Boss mechanics.** The Titan stomps and dazes creatures near it, the Warden rallies a pack at 66% and 33% health,
+  the Behemoth charges at 75%, 50% and 25%, and the Colossus sieges the creature that has hurt it most. Each warns
+  before it lands, so moving a creature or holding an active answers it (`bosses` in `enemies.json`). Bosses in a
+  save's first region keep to walking.
+- **Pressures.** After your first clear, the squad screen offers optional harder conditions (tougher or faster
+  natives, plating, regeneration, a cracked reactor, extra elite affixes). Each one adds XP and salvage for that run,
+  and the screen keeps your best count per stage (`pressures` in `mutators.json`).
+- **Daily defense.** One defense a day with the same stage, seed, squad and pressures for everyone, opened from camp
+  or the title menu after your first clear. The squad is issued at a fixed level, so the score reflects the run and
+  not the save: waves held, core left, unspent Charge and pace. It grants no XP, salvage or cells. Browser players
+  who are signed in share a board for the day (`daily` in `economy.json`).
+- **Defense sound.** Reactions, leaks, elite and boss arrivals, boss warnings, the draft and wave results each have
+  a cue. Settings has a Defense sound switch. `godot --headless --script tools/defense_audio/bake_sounds.gd`
+  rebuilds `assets/audio/defense.res` after changing a cue.
 - **Stage difficulty.** Enemy health, traits, waves and Charge scaling come from the stage and its region's wave set.
   Clearing other stages does not make old stages harder. Opening stages have gentler enemies every time you play them.
 - **Squads of 8.** Bring up to 8 creatures into a stage (`bench_size` in `economy.json`). Each deploy costs more than the
@@ -107,7 +129,8 @@ The window opens at the largest integer multiple of 640x360 that fits your scree
   - **3B:** two lanes and a Behemoth. Beating it masters the class: +10% damage for that class's creatures, forever.
 
   Each region gets harder with how many regions you've already secured: `tier_waves` in `economy.json` gives the wave
-  set for the 1st through 8th region (now ring-1 waves for regions 1-3, ring-2 for 4-6, ring-3 for 7-8). Within a
+  set for the 1st through 8th region (now ring-1 waves for regions 1-3, ring-2 for 4-6, ring-3 for 7-8), and `tier_hp`
+  adds a health step for each region so that no two regions in a row are equally tough. Within a
   region, `hp_mult` in `stages.json` rises from 0.8 to 1.45 toward the Behemoth. The opening defense lasts eight
   waves. Other Titan patrols last 12, 15 or 17 waves and grant extra XP on victory to prepare the squad for full-length boss fights. Securing all 8 regions unlocks
   **The Beacon**, the finale.
@@ -129,7 +152,9 @@ The window opens at the largest integer multiple of 640x360 that fits your scree
 - **Wreck Camp.** Use the ship to open the survey map, the radio to read your journal and the reactor to inspect your camp record. The launch button shows the next assignment. Mara pitches her shelter after the rescue. Your squad gathers by the fire as the ship gains power, recovered instruments accumulate and the Beacon comes online.
 - **Field guide.** Every species by element, including its forms and attacks. Species you haven't met show as
   silhouettes. Region book icons show progress for local species.
-- **Salvage.** Defeated natives still drop salvage of their element, but nothing spends it right now.
+- **Salvage.** Defeated natives drop salvage of their element. A stage you have already cleared can be replayed for
+  its region's salvage instead of reactor cells (the launch button reads REPLAY), so farming a stage doesn't need a
+  scavenge run first. A lost replay refunds salvage on the same scale as cells (`stage_cost.salvage` in `scavenge.json`).
 
 ## Run logs
 
@@ -143,23 +168,27 @@ godot --headless --path . -- --replay=R-0007                 # verify it reprodu
 godot --path . -- --replay=R-0007 --shots=/tmp/r7            # watch it; screenshot each wave
 ```
 
+Shared browser logs can be summarised by stage: win rate, the wave where losses end, and creature and card pick rates.
+See [playtest logs](docs/PLAYTEST_LOGS.md).
+
 ## Tuning
 
 Balance lives in `data/*.json`, with no code changes needed:
 
 | File | Contents |
 | --- | --- |
-| `economy.json` | Charge, squad size, deploy costs and economy scaling, wave set per region (`tier_waves`), XP curve and level scaling, crits, cards, mastery |
+| `economy.json` | Charge, squad size, deploy and move costs and economy scaling, wave set and health step per region (`tier_waves`, `tier_hp`), XP curve and level scaling, crits, cards, mastery, the daily defense |
 | `creatures/*.json` | One file per creature: stats, attack, active, passives, upgrade paths, look ([guide](docs/CREATURES.md)) |
 | `machines.json` | The starting creatures for a new game |
 | `upgrades.json` | Upgrade tier costs and the one-capstone rule |
 | `reactions.json` | The 12 reactions |
-| `mutators.json` | Conditions, and how many each wave set's ring rolls |
+| `mutators.json` | Conditions, how many each wave set's ring rolls, and the optional pressures |
 | `cards.json` | Field draft cards |
-| `enemies.json` | Enemy kinds (bosses: Titan, Warden, Behemoth, Colossus) and traits |
+| `enemies.json` | Enemy kinds (bosses: Titan, Warden, Behemoth, Colossus), traits, each region's native trait and each boss's mechanic |
 | `waves.json` | Wave sets for rings 1-3 and the finale, each with its `ring` and `hp_scale` |
 | `stages.json` | Regions and all 49 stages: paths, lanes, unlock chain, boss, HP, and legacy creature rewards |
 | `types.json` | The element chart |
+| `scavenge.json` | Field runs, and what a defense costs in cells or, for a cleared stage, salvage (`stage_cost`) |
 
 ## Tests
 
@@ -172,6 +201,7 @@ python3 tools/test.py creatures --creature=K   # one creature after editing data
 python3 tools/test.py balance --ring=2 --squad=Na:30,Cu:30,Cl:30,Si:28,Ne:28,U:28,Fe:26,Li:26 --tier=3
 python3 tools/test.py campaign         # play all 49 defenses and 16 field chapters, recruiting and paying for each attempt
 python3 tools/test.py ui               # headless click-through playtest
+python3 tools/test.py campaign --tier-hp=1,1.05,1.1,1,1.05,1.1,1,1.05   # try other per-region health steps
 godot --headless --fixed-fps 60 --script tools/playtest/third_person.gd  # field camera, cover, cockpit, companion and all four loadouts
 godot --headless --script tools/playtest/shardwing_fps.gd  # flight, aiming, dodge and recovery
 godot --headless --script tools/playtest/shardwing_td.gd   # wave composition, movement and targeting
@@ -189,10 +219,12 @@ godot --path . -- --presentation-test=/tmp/towers_presentation  # all 358 forms 
 ```
 
 `balance` runs one Godot process per stage in parallel. Add `--log=1` to write bot run logs you can inspect.
+The campaign bot plays every stage on a fresh seed, so one run can lose a stage five times that the next run clears
+at once. Judge a balance change from three or four campaign runs, not one.
 Dev modes never touch your real save.
 
 ### Not yet (from the design doc)
 
-Stacking (Compounds and Molecules), quirks, pair bonds, milestone abilities, the save export code, and audio.
+Stacking (Compounds and Molecules), quirks, pair bonds, milestone abilities, the save export code, and defense music.
 
 Animation review capture (add `--review-class=alkali` to inspect a whole family): `godot --path . --fixed-fps 30 -- --drawn-review=/tmp/towers_drawn_review`.

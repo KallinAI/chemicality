@@ -911,7 +911,12 @@
     "finale": 220,
     "start_cells": 180,
     "refund_min": 0.60,
-    "refund_max": 0.95
+    "refund_max": 0.95,
+    "salvage": {
+      "_doc": "A stage the squad has already cleared can be replayed for its region's salvage instead of cells (ring 1, 2, 3; core stages cost boss_mult more). The finale takes finale_each of every element.",
+      "ring": [120, 280, 400],
+      "finale_each": 90
+    }
   },
   "discovery": {
     "open_after": {

@@ -76,6 +76,18 @@ python3 tools/web/logs.py --token-file /absolute/path/to/private-token \
 godot --headless --path . -- --replay=/tmp/towers-run.jsonl
 ```
 
+Summarise every stored run: win rate by stage, the wave where lost runs end, and how often each creature and
+field-draft card was picked, with the win rate of the runs that used it.
+
+```sh
+python3 tools/web/logs.py --token-file /absolute/path/to/private-token --report
+python3 tools/web/logs.py --token-file /absolute/path/to/private-token --report --stage nw1 --days 7 --json /tmp/report.json
+python3 tools/web/report.py "$HOME/Library/Application Support/Godot/app_userdata/Towers/runs"   # the same report from local run logs
+```
+
+Uploaded logs are deleted after 30 days, so save the JSON summary when you want to compare builds over time.
+Runs that were cut off before they ended count toward pick rates and appear as unfinished.
+
 For completed runs, use the same game build/data revision for exact replay.
 The database is also visible in Cloudflare under **Storage & databases > D1 >
 towers-playtests > Studio**. Reads require authenticated Cloudflare access.

@@ -93,6 +93,10 @@ without reading pixels back from the GPU and prepare screen assets across frames
 - `/api/chemicality/runs` (and the legacy `/api/towers/runs` alias) accepts private playtest log uploads into D1. Browser retries,
   retention, opt-out, and authenticated retrieval are documented in
   [PLAYTEST_LOGS.md](PLAYTEST_LOGS.md).
+- `/api/chemicality/daily` serves the daily defense board. `GET ?day=YYYY-MM-DD` returns the day's top 20 and the
+  signed-in player's rank. `POST` takes a signed-in player's score for today or yesterday (UTC) and keeps their
+  best. Scores live in `daily_scores` (`web/migrations/0005_daily.sql`, applied by the deploy helper) and are
+  deleted after 60 days. The server only bounds the score; it does not replay the run.
 - `web/redirect.mjs` sends `.com`, its `www` hostname, `www.vanillak.games`, and
   plain HTTP on the main domain to canonical HTTPS, preserving paths and queries.
 

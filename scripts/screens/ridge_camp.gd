@@ -156,7 +156,7 @@ func _defense_prompt(stage: Dictionary) -> void:
 		objective.text = "Bring your squad to the beacon and hold it through the final transmission."
 	else:
 		var story := Game.defense_story(stage)
-		objective.text = "%d cells   ·   %s" % [Game.stage_cost(stage), story if not story.is_empty() else stage.blurb]
+		objective.text = "%s   ·   %s" % [Game.price_text(Game.stage_price(stage)), story if not story.is_empty() else stage.blurb]
 	defense_button.tooltip_text = String(stage.blurb)
 
 

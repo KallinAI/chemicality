@@ -7,9 +7,9 @@ extends Node
 ##
 ## Covers: persistent Settings, grid drag-and-drop (valid/blocked/overlapping/cancelled/unaffordable),
 ## new game, hub, squad picker (conditions, reactions), deploying, the squad details card, waves, early calls, speed,
-## actives, targeting, upgrade paths, the field draft (buy, reroll, hide/show, closes when a wave
+## actives, targeting, relocating a creature, upgrade paths, the field draft (buy, reroll, hide/show, closes when a wave
 ## starts), reactions, results + salvage, core recovery, and keeping or declining a creature brought back to camp
-## (level 1, joins the squad), the field guide and its EVOLUTIONS viewer, retreat, a full squad (compact layouts, last hotkey), and replaying
+## (level 1, joins the squad), optional pressures, replaying a cleared stage on salvage, the daily defense, the field guide and its EVOLUTIONS viewer, retreat, a full squad (compact layouts, last hotkey), and replaying
 ## the UI run from its log.
 
 const Bot = preload("res://scripts/dev/bot.gd")
@@ -182,6 +182,7 @@ func _run() -> void:
 
 	# Play the stage through the UI.
 	var called_early := false
+	var moved := false
 	var used_active := false
 	var bought_up := false
 	var checked_close := false
@@ -274,6 +275,32 @@ func _run() -> void:
 					check(u.active_cd > 0.0, "Q fires %s's active" % u.active["name"])
 					used_active = true
 				break
+		# Relocate a deployed creature with M, then send it home with the Move button.
+		if r < 0 and not moved:
+			for u in b.units:
+				if not u.deployed or b.charge < b.move_cost(u) * 2 + 20:
+					continue
+				var to := Bot.best_cell(b, u)
+				if to.x < 0:
+					continue
+				await _select(st, u)
+				if st.selected != u:
+					break
+				var home: Vector2i = u.cell
+				var tiers_before: Array = u.tiers.duplicate()
+				var paid_before := int(b.ledger_out.get("move", 0))
+				var move_cost: int = b.move_cost(u)
+				await key(KEY_M)
+				check(st.placing == u, "M starts relocating the selected creature")
+				await click(_cell_screen(b, to))
+				check(u.cell == to and int(b.ledger_out.get("move", 0)) == paid_before + move_cost, "clicking open ground moves %s for {bolt}%d" % [u.m["name"], move_cost])
+				await shot("moved")
+				await _select(st, u)
+				await click(st.move_button.global_position + st.move_button.size / 2.0)
+				await click(_cell_screen(b, home))
+				check(u.cell == home and u.tiers == tiers_before, "the Move button sends it back with its upgrades intact")
+				moved = true
+				break
 		# Upgrade through the sidebar path buttons once the squad is out: path A to 4, then B to 2.
 		if r < 0:
 			for u in b.units:
@@ -304,6 +331,7 @@ func _run() -> void:
 	check(b.over, "stage finished")
 	check(b.victory, "won Rust Hollow I through the UI (core %d/%d, %d cards)" % [b.core_hp, b.core_max, b.cards_bought.size()])
 	check(used_active and bought_up and bought_card, "used an active, bought upgrades and drafted cards")
+	check(moved, "relocated a creature and moved it back")
 	var react_total := 0
 	for k in b.reaction_counts:
 		react_total += int(b.reaction_counts[k])
@@ -407,9 +435,16 @@ func _run() -> void:
 	# Retreat path on the region's next stage, with the new creature on the bench.
 	await click(_stage_node("nw1b"))
 	check(main.current.bench.size() == 4, "squad picker shows the new creature on the bench")
+	# Pressures open after the first clear: switching one on makes this launch harder for more XP and salvage.
+	var pressure_id := String(Game.pressures()[0]["id"])
+	await click(Vector2(5 + 420.0 / Game.pressures().size() / 2.0, 317))
+	await frames(2)
+	check(Game.pressures_open() and main.current.pressure_ids == [pressure_id], "a pressure chip on the squad screen switches that condition on")
+	await shot("bench_pressure")
 	await click(Vector2(586, 343))
 	b = main.current.battle
 	check(b.units.size() == 4, "new creature is in the stage squad")
+	check(b.pressure_ids == [pressure_id], "the stage runs with the chosen pressure")
 	await key(KEY_SPACE)
 	await frames(20)
 	await click(Vector2(608, 10)) # Retreat
@@ -422,6 +457,7 @@ func _run() -> void:
 	check(_screen() == "hub", "back to hub after retreat")
 
 	# Short of cells, the squad picker sends the survivor out to scavenge instead of launching.
+	Game.save["points"]["transition"] = 0
 	Game.save["cells"] = Game.stage_cost(Game.stage_by_id("nw1")) - 1
 	await click(_stage_node("nw1"))
 	var launch_ctl := _control_at(main.current, Vector2(586, 343))
@@ -431,6 +467,52 @@ func _run() -> void:
 	await main.goto("hub")
 	await frames(2)
 	Game.save["cells"] = Game.stage_cost(Game.stage_by_id("nw1"))
+
+	# A cleared stage runs on its region's salvage, so a replay needs no scavenge trip.
+	var replay_stage: Dictionary = Game.stage_by_id("nw1")
+	Game.save["cells"] = 0
+	Game.save["points"]["transition"] = Game.salvage_cost(replay_stage)
+	await click(_stage_node("nw1"))
+	check(_screen() == "bench" and Game.stage_price(replay_stage)["kind"] == "salvage", "with no cells, a cleared stage offers a replay on salvage")
+	await shot("bench_salvage_replay")
+	await click(Vector2(586, 343))
+	check(_screen() == "stage" and Game.points("transition") == 0 and Game.cells() == 0, "REPLAY launches on salvage and leaves the cells alone")
+	await click(Vector2(608, 10)) # Retreat
+	await wait_for_screen("results", 240)
+	check(String(main.current.res.get("refund_kind", "")) == "salvage" and Game.points("transition") > 0 and Game.cells() == 0, "a lost replay hands salvage back")
+	await click(Vector2(575, 342))
+	check(_screen() == "hub", "back to hub after the salvage replay")
+	Game.save["points"]["transition"] = 0
+	Game.save["cells"] = Game.stage_cost(replay_stage)
+
+	# The daily defense: a fixed squad and seed, scored, and nothing in the campaign changes.
+	var day := Game.daily_key()
+	var save_before := JSON.stringify([Game.save["machines"], Game.save["points"], Game.save["cells"], Game.save["cleared"]])
+	await click(Vector2(347, 16)) # Daily defense
+	check(main.daily_open(), "the hub's Daily defense button opens today's defense")
+	await frames(3)
+	await shot("daily")
+	await key(KEY_ESCAPE)
+	check(not main.daily_open() and _screen() == "hub", "Escape closes it")
+	await click(Vector2(347, 16))
+	await click(Vector2(428, 323)) # PLAY TODAY'S DEFENSE
+	await wait_for_screen("stage", 240)
+	b = main.current.battle
+	var daily_spec := Game.daily_spec(day)
+	check(_screen() == "stage" and b.plain and b.run_seed == int(daily_spec["seed"]) and b.units.size() == (daily_spec["bench"] as Array).size(),
+		"PLAY starts the day's stage with its fixed seed and squad of %d" % b.units.size())
+	await key(KEY_SPACE)
+	await frames(20)
+	await shot("daily_stage")
+	await click(Vector2(608, 10)) # Retreat
+	await wait_for_screen("results", 240)
+	check(_screen() == "results" and (main.current.res.get("daily", {}) as Dictionary).has("score") and int(Game.save["daily"]["tries"]) == 1, "the run is scored and counted as one try")
+	check(JSON.stringify([Game.save["machines"], Game.save["points"], Game.save["cells"], Game.save["cleared"]]) == save_before, "and leaves the roster, salvage, cells and clears as they were")
+	await shot("daily_results")
+	await click(Vector2(575, 342)) # DAILY BOARD
+	await wait_for_screen("hub", 240)
+	check(_screen() == "hub" and main.daily_open(), "DAILY BOARD returns to camp with the day's board open")
+	await key(KEY_ESCAPE)
 
 	# A full squad: fill the roster to the squad size, then check the compact layouts and the last hotkey.
 	var slots := Game.bench_size()

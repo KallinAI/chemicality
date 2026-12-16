@@ -39,6 +39,8 @@ static func draw(c: CanvasItem, b, e, hovered: bool) -> void:
 	var phase_offset := float(e.uid % 13) * 0.47
 	var flinch := clampf(e.flash / 0.06, 0.0, 1.0)
 	var tint := Color.WHITE.lerp(Color(1.85, 1.53, 1.25), flinch)
+	if e.flared:
+		tint = tint.lerp(Color(1.6, 1.4, 0.95), 0.6)
 
 	var drift := sin(distance * 0.27 + phase_offset) * 0.8 if e.kind == "skitter" else 0.0
 	var center := p + direction.orthogonal() * drift - direction * flinch * (0.4 if heavy else 0.85)
@@ -68,6 +70,12 @@ static func draw(c: CanvasItem, b, e, hovered: bool) -> void:
 	c.draw_texture_rect_region(ATLAS, body, source, tint)
 
 	c.draw_set_transform(Vector2.ZERO)
+	if e.bonded:
+		var link := Color(Game.type_color(e.etype).lightened(0.35), 0.7)
+		c.draw_rect(Rect2(p + Vector2(-length * 0.5, -1), Vector2(2, 2)), link)
+		c.draw_rect(Rect2(p + Vector2(length * 0.5 - 2.0, -1), Vector2(2, 2)), link)
+	if e.charge_time > 0.0:
+		c.draw_arc(p, length * 0.5 + 3.0, 0, TAU, 24, Color(1.0, 0.42, 0.42, 0.85), 1.5)
 	if e.shield > 0.0 and e.max_shield > 0.0:
 		var radius := length * 0.5 + 1.9
 		var charge := clampf(e.shield / e.max_shield, 0.0, 1.0)
@@ -98,6 +106,9 @@ static func _draw_readouts(c: CanvasItem, e, anchor: Vector2, length: float, hea
 	var element := Rect2(element_pos, Vector2(4, 2))
 	c.draw_rect(element.grow(0.75), Color("#0d141b"))
 	c.draw_rect(element, Game.type_color(e.etype))
+	if e.trait_id != "":
+		# A notch over the element pip marks a native that carries its region's trait.
+		c.draw_rect(Rect2(element_pos + Vector2(1, -2), Vector2(2, 1)), Color("#fff3c4"))
 	if show_health:
 		var life := clampf(e.hp / e.max_hp, 0.0, 1.0)
 		var bar := Rect2(origin, Vector2(width, 2.0))

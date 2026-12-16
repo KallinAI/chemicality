@@ -2,7 +2,7 @@ extends Control
 ## In-stage screen: top bar, map, squad sidebar, selected-creature panel (upgrade paths, targeting,
 ## active), field draft and wave control. The simulation advances in fixed Battle.STEP ticks so runs
 ## are deterministic and replayable.
-## params: {stage, bot?: bool, replay?: {seed, bench, actions}}
+## params: {stage, bot?: bool, pressures?: [ids], daily?: Game.daily_spec(), replay?: {seed, bench, actions}}
 
 const UI = preload("res://scripts/ui.gd")
 const FieldRadio = preload("res://scripts/presentation/field_radio.gd")
@@ -10,7 +10,6 @@ const Evolution = preload("res://scripts/evolution.gd")
 const Battle = preload("res://scripts/battle/battle.gd")
 const MapView = preload("res://scripts/battle/map_view.gd")
 const RunLog = preload("res://scripts/battle/run_log.gd")
-const Bot = preload("res://scripts/dev/bot.gd")
 
 const SIDE_X := 480.0
 const TOP_H := 20.0
@@ -24,6 +23,13 @@ var params := {}
 
 var battle
 var map
+## Sound arrives from main once it has loaded in the background (main.defense_sound).
+var sfx: Node
+var sfx_wait := true
+## Dev runs only (params.bot), so the bot script stays out of a normal stage's loading.
+var bot: Script
+## The day's shared run (Game.daily_spec) when this is the daily defense; it never touches the campaign.
+var daily := {}
 var run_log
 var speed := 1
 var paused := false
@@ -52,6 +58,7 @@ var info_stats: RichTextLabel
 var target_button: Button
 var path_rows: Array = [] # [{label, pips: [ColorRect], button}]
 var active_button: Button
+var move_button: Button
 var detail_label: Label
 var hover_detail := ""
 var reserve_hint: Label
@@ -83,15 +90,21 @@ var hover_draft := -1
 func _ready() -> void:
 	var stage: Dictionary = params["stage"]
 	bot_enabled = bool(params.get("bot", false))
+	if bot_enabled:
+		bot = load("res://scripts/dev/bot.gd")
 	var replay: Dictionary = params.get("replay", {})
 	replay_mode = not replay.is_empty()
 	battle = Battle.new()
+	daily = params.get("daily", {})
 	if replay_mode:
-		battle.setup(stage, replay["bench"], int(replay["seed"]), int(replay.get("tier", -1)))
+		battle.setup(stage, replay["bench"], int(replay["seed"]), int(replay.get("tier", -1)), replay.get("opts", {}))
 		replay_actions = replay["actions"]
 		speed = 3
 	else:
-		battle.setup(stage, Game.bench_machines(), int(params.get("seed", 0)))
+		if daily.is_empty():
+			battle.setup(stage, Game.bench_machines(), int(params.get("seed", 0)), -1, {"pressures": params.get("pressures", [])})
+		else:
+			battle.setup(stage, daily["bench"], int(daily["seed"]), int(daily["tier"]), {"pressures": daily["pressures"], "plain": true})
 		run_log = RunLog.new()
 		var id: String = Game.next_run_id()
 		run_log.open(id, String(stage["id"]))
@@ -109,10 +122,12 @@ func _ready() -> void:
 			_on_toast("Defend the wreck! Drag a creature beside the path, then start the wave.", UI.WARN)
 		else:
 			_on_toast("Drag a squad creature onto open ground. Keep paths clear and give creatures room.", UI.DIM)
-		_on_toast("Space: wave   Q: active   T: target   D: draft   1-%d: squad   F: speed   P: pause" % mini(battle.units.size(), 9), UI.DIM)
-		for id in battle.mutator_ids:
+		_on_toast("Space: wave   Q: active   M: move   T: target   D: draft   1-%d: squad   F: speed   P: pause" % mini(battle.units.size(), 9), UI.DIM)
+		for id in battle.mutator_ids + battle.pressure_ids:
 			var m := Game.mutator(String(id))
 			_on_toast("{%s} %s: %s" % [String(m.get("icon", "wave")), m["name"], m["desc"]], UI.WARN)
+		if battle.native_from <= 1:
+			_announce_natives()
 
 
 func _build() -> void:
@@ -168,7 +183,7 @@ func _build() -> void:
 	toast_box.add_theme_constant_override("separation", 0)
 	add_child(UI.place(toast_box, 40, TOP_H + 4, 400, 80))
 
-	if not replay_mode and not Game.save.cleared.has(battle.stage.id):
+	if not replay_mode and daily.is_empty() and not Game.save.cleared.has(battle.stage.id):
 		transmission = Game.defense_contact(battle.stage)
 		if not transmission.is_empty() or battle.stage.get("finale", false):
 			radio = FieldRadio.new()
@@ -192,11 +207,17 @@ func _build() -> void:
 	idle_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(UI.place(idle_info, SIDE_X + 6, 192, 148, 108))
 	idle_info.add_child(UI.place(UI.label("CONDITIONS", 7, UI.ACCENT), 0, 0, 148, 10))
-	var cond := "Clear skies" if battle.mutator_ids.is_empty() else ""
-	for id in battle.mutator_ids:
+	var conditions: Array = battle.mutator_ids + battle.pressure_ids
+	var cond := ""
+	for id in conditions:
 		var m := Game.mutator(String(id))
 		cond += "{%s} %s   " % [String(m.get("icon", "wave")), m["name"]]
-	var cl := UI.rich(cond, 7, UI.WARN if not battle.mutator_ids.is_empty() else UI.DIM)
+	if not battle.gentle:
+		cond += "{skull} %s natives" % (String(battle.native_trait["name"]) if not battle.native_trait.is_empty() else "Every element's")
+	if cond == "":
+		cond = "Clear skies"
+	var cl := UI.rich(cond, 7, UI.WARN if not conditions.is_empty() else UI.DIM)
+	cl.tooltip_text = _natives_text()
 	cl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	idle_info.add_child(UI.place(cl, 0, 10, 146, 22))
 	idle_info.add_child(UI.place(UI.label("REACTIONS IN THIS SQUAD", 7, UI.ACCENT), 0, 34, 148, 10))
@@ -246,7 +267,12 @@ func _build() -> void:
 		path_rows.append({"label": lbl, "pips": pips, "button": b})
 	active_button = UI.rich_button("", _use_active, 7)
 	active_button.mouse_entered.connect(func(): hover_detail = "")
-	info_root.add_child(UI.place(active_button, 4, 67, 152, 15))
+	info_root.add_child(UI.place(active_button, 4, 67, 104, 15))
+	move_button = UI.rich_button("", _start_move, 7)
+	move_button.tooltip_text = "Move this creature to another spot (M). It keeps its upgrades and needs a moment to settle in."
+	move_button.mouse_entered.connect(func(): hover_detail = "move")
+	move_button.mouse_exited.connect(func(): hover_detail = "")
+	info_root.add_child(UI.place(move_button, 110, 67, 46, 15))
 	detail_label = UI.wrap_label("", 148, 6, UI.DIM)
 	detail_label.max_lines_visible = 3
 	detail_label.clip_text = true
@@ -422,9 +448,16 @@ func _build_draft() -> void:
 # --- Loop -------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	if sfx_wait:
+		sfx = main.defense_sound()
+		sfx_wait = sfx == null and main.defense_sound_loading()
+		if sfx != null:
+			add_child(sfx)
+			battle.cue.connect(sfx.play)
+			sfx.set_paused(paused)
 	if not finished and not paused:
 		if bot_enabled:
-			Bot.step(battle)
+			bot.step(battle)
 		accum += delta * speed
 		var n := 0
 		while accum >= Battle.STEP and n < MAX_STEPS_PER_FRAME and not battle.over:
@@ -513,6 +546,7 @@ func _refresh_info() -> void:
 
 	var deployed: bool = u.deployed
 	active_button.visible = deployed
+	move_button.visible = deployed
 	detail_label.visible = deployed
 	target_button.visible = deployed
 	reserve_hint.visible = not deployed
@@ -555,8 +589,17 @@ func _refresh_info() -> void:
 				b.disabled = not info["can"]
 				UI.set_button_rich(b, "%s {bolt}%d" % [info["next_name"], int(info["cost"])], UI.TEXT if info["can"] else UI.BAD)
 
+	if placing == u:
+		move_button.disabled = false
+		UI.set_button_rich(move_button, "Cancel")
+	else:
+		move_button.disabled = battle.charge < battle.move_cost(u)
+		UI.set_button_rich(move_button, "[M] {bolt}%d" % battle.move_cost(u), UI.TEXT if not move_button.disabled else UI.BAD)
 	var a: Dictionary = u.active
-	if u.active_time > 0.0:
+	if u.daze_time > 0.0 or u.jammed:
+		active_button.disabled = true
+		UI.set_button_rich(active_button, "Dazed {rate}%.0fs" % ceilf(u.daze_time) if u.daze_time > 0.0 else "Jammed by a native", UI.BAD)
+	elif u.active_time > 0.0:
 		active_button.disabled = true
 		UI.set_button_rich(active_button, "%s  active {rate}%.0fs" % [a["name"], ceilf(u.active_time)])
 	elif u.active_cd > 0.0:
@@ -566,7 +609,11 @@ func _refresh_info() -> void:
 		active_button.disabled = battle.charge < battle.active_cost(u)
 		UI.set_button_rich(active_button, "[Q] %s  {bolt}%d" % [a["name"], battle.active_cost(u)])
 	var detail := String(a["desc"])
-	if hover_detail.begins_with("path"):
+	if placing == u:
+		detail = "Choose open ground for %s. Right-click or Esc cancels." % String(u.m["name"])
+	elif hover_detail == "move":
+		detail = "Move to another spot for %d Charge. Upgrades stay; it settles in for %.1fs." % [battle.move_cost(u), float(battle.econ.get("move_settle", 1.5))]
+	elif hover_detail.begins_with("path"):
 		var info: Dictionary = battle.upgrade_info(u, int(hover_detail.trim_prefix("path")))
 		if info.has("next_desc"):
 			detail = "%s: %s" % [info["next_name"], info["next_desc"]]
@@ -720,7 +767,7 @@ func _on_cell_clicked(cell: Vector2i) -> void:
 	if not _can_act():
 		return
 	if placing != null:
-		if battle.act("deploy", {"unit": placing.uid, "cell": [cell.x, cell.y]}):
+		if battle.act("move" if placing.deployed else "deploy", {"unit": placing.uid, "cell": [cell.x, cell.y]}):
 			selected = placing
 			placing = null
 	else:
@@ -748,6 +795,33 @@ func _cancel() -> void:
 	selected = null
 
 
+## Relocating reuses the placement preview: the map treats a deployed `placing` creature as a move.
+func _start_move() -> void:
+	if not _can_act() or selected == null or not selected.deployed:
+		return
+	if placing == selected:
+		placing = null
+		return
+	placing = selected
+	_set_draft_hidden(true)
+
+
+func _natives_text() -> String:
+	if battle.gentle:
+		return ""
+	var from: int = battle.native_from
+	if battle.native_trait.is_empty():
+		return "Every enemy here carries its own element's trait%s. Hover one to read it." % ("" if from <= 1 else " from wave %d" % from)
+	return "%s natives are %s%s. %s" % [Game.type_name(battle.region_type), battle.native_trait["name"],
+		"" if from <= 1 else " from wave %d" % from, battle.native_trait["desc"]]
+
+
+func _announce_natives() -> void:
+	var text := _natives_text()
+	if text != "":
+		_on_toast("{skull} " + text, UI.WARN)
+
+
 func _upgrade(p: int) -> void:
 	if _can_act() and selected != null:
 		battle.act("upgrade", {"unit": selected.uid, "path": p})
@@ -768,6 +842,8 @@ func _cycle_target() -> void:
 
 func _wave_started(number: int) -> void:
 	_set_draft_hidden(true)
+	if number == battle.native_from and number > 1 and not replay_mode:
+		_announce_natives()
 	if radio == null:
 		return
 	var line := ""
@@ -810,6 +886,8 @@ func _set_speed(s: int) -> void:
 
 func _toggle_pause() -> void:
 	paused = not paused
+	if sfx != null:
+		sfx.set_paused(paused)
 	banner.text = "PAUSED"
 	banner.visible = paused
 	battle.log_ui("pause", {"value": paused})
@@ -835,6 +913,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			_use_active()
 		KEY_T:
 			_cycle_target()
+		KEY_M:
+			_start_move()
 		KEY_F:
 			_set_speed(SPEEDS[(SPEEDS.find(speed) + 1) % SPEEDS.size()])
 		KEY_P:
@@ -894,7 +974,9 @@ func _on_ended(victory: bool) -> void:
 		run_log.close({"stage": battle.stage["id"], "victory": victory, "core": battle.core_hp,
 			"waves": battle.waves_cleared, "ticks": battle.tick, "seed": battle.run_seed})
 	# Bank the outcome now: a tab closed while the banner shows must not lose the clear or the refund.
-	var results: Dictionary = Game.apply_results(battle.summary())
+	var results: Dictionary = Game.apply_results(battle.summary()) if daily.is_empty() else Game.apply_daily(battle.summary(), String(daily["key"]))
+	if not daily.is_empty():
+		main.cloud.submit_daily(results["daily"], results)
 	get_tree().create_timer(1.8).timeout.connect(_go_results.bind(results))
 
 

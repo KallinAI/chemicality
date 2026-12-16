@@ -77,7 +77,7 @@ def export_preset(bundle_wild=False):
             continue
         creature = json.loads(path.read_text())
         artwork.update(creature_artwork(creature))
-    resources = ["res://icon.svg", "res://assets/audio/scavenge.res"]
+    resources = ["res://icon.svg", "res://assets/audio/scavenge.res", "res://assets/audio/defense.res"]
     for folder in ["scripts", "scenes"]:
         resources += ["res://" + p.relative_to(ROOT).as_posix() for p in sorted((ROOT / folder).rglob("*")) if p.suffix in [".gd", ".tscn"]]
     resources += ["res://assets/art/planet.gdshader"]

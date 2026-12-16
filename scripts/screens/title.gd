@@ -68,6 +68,8 @@ func _menu() -> void:
 		y += 22
 		add_child(UI.place(UI.button("Settings", func(): main.open_settings(), 8), 270, y, 100, 18))
 		add_child(UI.place(UI.button("Leaderboard", func(): main.open_leaderboard(), 8), 270, y + 22, 100, 18))
+		if Game.has_save() and Game.pressures_open():
+			add_child(UI.place(UI.button("Daily defense", func(): main.open_daily(), 8), 270, y + 44, 100, 18))
 		y = -1
 	elif Game.has_save():
 		add_child(UI.place(UI.primary(UI.button("CONTINUE", func(): main.goto("hub"), 10)), 260, y, 120, 24))
@@ -78,8 +80,12 @@ func _menu() -> void:
 		y += 30
 	if y >= 0:
 		add_child(UI.place(UI.button("Settings", func(): main.open_settings(), 9), 260, y + 24, 120, 20))
+		var row := y + 48
 		if cloud != null and cloud.available():
-			add_child(UI.place(UI.button("Leaderboard", func(): main.open_leaderboard(), 9), 260, y + 48, 120, 20))
+			add_child(UI.place(UI.button("Leaderboard", func(): main.open_leaderboard(), 9), 260, row, 120, 20))
+			row += 24
+		if Game.has_save() and Game.pressures_open():
+			add_child(UI.place(UI.button("Daily defense", func(): main.open_daily(), 9), 260, row, 120, 20))
 	if cloud != null and cloud.account() != "" and not cloud.checking:
 		var who := UI.outlined(UI.label("Signed in as " + cloud.who(), 8, UI.TEXT), 2)
 		who.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

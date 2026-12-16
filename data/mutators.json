@@ -148,5 +148,67 @@
    2,
    2
   ]
- }
+ },
+ "pressures": [
+  {
+   "id": "p_hardened",
+   "name": "Hardened",
+   "icon": "shield",
+   "desc": "Enemies have 30% more health.",
+   "bonus": 0.2,
+   "enemy": {
+    "hp_mult": 1.3
+   }
+  },
+  {
+   "id": "p_stampede",
+   "name": "Stampede",
+   "icon": "play",
+   "desc": "Enemies move 25% faster.",
+   "bonus": 0.2,
+   "enemy": {
+    "speed_mult": 1.25
+   }
+  },
+  {
+   "id": "p_plated",
+   "name": "Plated",
+   "icon": "shield",
+   "desc": "Every enemy has +3 armor.",
+   "bonus": 0.15,
+   "enemy": {
+    "armor_add": 3
+   }
+  },
+  {
+   "id": "p_relentless",
+   "name": "Relentless",
+   "icon": "wave",
+   "desc": "Enemies regenerate 2% health a second.",
+   "bonus": 0.15,
+   "enemy": {
+    "regen": 0.02
+   }
+  },
+  {
+   "id": "p_brittle_core",
+   "name": "Cracked Reactor",
+   "icon": "core",
+   "desc": "The reactor starts at half health.",
+   "bonus": 0.25,
+   "rules": {
+    "core_mult": 0.5
+   }
+  },
+  {
+   "id": "p_elite_guard",
+   "name": "Elite Guard",
+   "icon": "crown",
+   "desc": "Elites carry two more traits.",
+   "bonus": 0.15,
+   "rules": {
+    "elite_affixes_add": 2
+   }
+  }
+ ]
 }

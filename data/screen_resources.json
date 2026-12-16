@@ -277,8 +277,7 @@
     "res://assets/art/expedition/td-mineral-hostiles-v1.png",
     "res://scripts/battle/enemy_view.gd",
     "res://scripts/battle/map_view.gd",
-    "res://scripts/battle/run_log.gd",
-    "res://scripts/dev/bot.gd"
+    "res://scripts/battle/run_log.gd"
   ],
   "survey_map": [
     "res://scripts/performance.gd",

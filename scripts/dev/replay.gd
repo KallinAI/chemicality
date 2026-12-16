@@ -65,12 +65,13 @@ static func load_run(path: String) -> Dictionary:
 		elif l.get("ev", "") == "end":
 			end = l
 	return {"run": start["run"], "stage": Game.stage_by_id(String(start["stage"])), "seed": int(start["seed"]), "tier": int(start.get("tier", -1)),
+		"opts": {"pressures": start.get("pressures", []), "plain": bool(start.get("plain", false))},
 		"bench": bench, "actions": actions, "end": end, "data_hash": String(start.get("data_hash", ""))}
 
 
 static func run_headless(data: Dictionary) -> Dictionary:
 	var b = Battle.new()
-	b.setup(data["stage"], data["bench"], int(data["seed"]), int(data.get("tier", -1)))
+	b.setup(data["stage"], data["bench"], int(data["seed"]), int(data.get("tier", -1)), data.get("opts", {}))
 	var actions: Array = data["actions"]
 	var end: Dictionary = data["end"]
 	var limit: int = int(end.get("tick", 10000000)) + 120 if not end.is_empty() else 600000
@@ -93,7 +94,7 @@ static func run_headless(data: Dictionary) -> Dictionary:
 
 
 func _watch(data: Dictionary) -> void:
-	await main.goto("stage", {"stage": data["stage"], "replay": {"seed": data["seed"], "tier": data.get("tier", -1), "bench": data["bench"], "actions": data["actions"], "run": data["run"]}})
+	await main.goto("stage", {"stage": data["stage"], "replay": {"seed": data["seed"], "tier": data.get("tier", -1), "opts": data.get("opts", {}), "bench": data["bench"], "actions": data["actions"], "run": data["run"]}})
 	await get_tree().process_frame
 	var screen = main.current
 	if shots_dir != "":

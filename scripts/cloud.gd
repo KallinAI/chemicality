@@ -22,6 +22,7 @@ var message_good := false
 var username := ""
 var _username_done: Callable
 var _board_done: Callable
+var _daily_done: Callable
 var _callbacks := {}
 
 
@@ -135,6 +136,30 @@ func leaderboard(done: Callable) -> void:
 func _on_board(args: Array) -> void:
 	var data = Game._parse_quietly(String(args[1])) if String(args[0]) == "ok" else null
 	_board_done.call(data if typeof(data) == TYPE_DICTIONARY else {})
+
+
+## `done` gets the day's board ({"day", "top": [...], "me": {...} or null}), or {} when it can't be reached.
+func daily_board(day: String, done: Callable) -> void:
+	_daily_done = done
+	if not available():
+		done.call({})
+		return
+	bridge.dailyBoard(day, _callback("daily", _on_daily))
+
+
+func _on_daily(args: Array) -> void:
+	var data = Game._parse_quietly(String(args[1])) if String(args[0]) == "ok" else null
+	if _daily_done.is_valid():
+		_daily_done.call(data if typeof(data) == TYPE_DICTIONARY else {})
+
+
+## Posts a finished daily run for a signed-in player. Guests and offline players keep their local best.
+func submit_daily(daily: Dictionary, results: Dictionary) -> void:
+	if not available() or account() == "":
+		return
+	var run := {"day": String(daily["key"]), "score": int(daily["score"]), "waves": int(results["waves_cleared"]), "victory": bool(results["victory"]),
+		"version": Game.VERSION, "data_hash": Game.data_hash}
+	bridge.submitDaily(JSON.stringify(run), _callback("daily_submit", func(_args): pass))
 
 
 func create() -> void:

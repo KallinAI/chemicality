@@ -17,6 +17,8 @@ signal ended(victory: bool)
 signal wave_started(number: int)
 signal offer_changed()
 signal reactor_hit(lane: int, damage: int)
+## A moment worth a sound (scripts/battle/defense_sfx.gd). Nothing in the simulation depends on it.
+signal cue(name: String)
 
 const WaveGen = preload("res://scripts/battle/wave_gen.gd")
 const Schema = preload("res://scripts/creature_schema.gd")
@@ -40,6 +42,8 @@ const TARGET_MODES := ["first", "last", "strong", "weak"]
 const REGEN_DELAY := 1.0
 const SUPPORT_SHARE := 0.25
 const MAX_FALLOUT_PER_TICK := 40
+const MAX_HAZARDS := 40
+const BOND_EVERY := 6
 
 
 class Enemy:
@@ -84,6 +88,18 @@ class Enemy:
 	var flash := 0.0
 	var tag_cd := 0.0
 	var flight_time := 0.0
+	## Native trait (enemies.json "natives"): its id and numbers. "" for none.
+	var trait_id := ""
+	var trait_def := {}
+	var bonded := false
+	var flared := false
+	## Boss mechanic (enemies.json "bosses") and where it is in its cycle.
+	var mech := {}
+	var mech_cd := 0.0
+	var mech_windup := -1.0
+	var mech_step := 0
+	var mech_target = null
+	var charge_time := 0.0
 
 	func sweep_phase(at: float) -> float:
 		return clampf((fmod(at, 2.6) - 0.9) / 1.5, 0.0, 1.0)
@@ -151,6 +167,12 @@ class Unit:
 	var evolution_flash := 0.0
 	var visual_scale := 1.35
 	var channel_windup := -1.0
+	## What enemies have done to it: dazed creatures can't attack, jammed ones lose their active and
+	## aura, and fallout chills the attack rate.
+	var daze_time := 0.0
+	var daze_guard := 0.0
+	var jammed := false
+	var chill := 0.0
 
 
 class Shot:
@@ -181,6 +203,15 @@ class Puddle:
 	var src: Unit = null
 
 
+## Fallout left on the ground by an Irradiating native. It slows creatures, not enemies.
+class Hazard:
+	var pos := Vector2.ZERO
+	var radius := 30.0
+	var time := 0.0
+	var max_time := 1.0
+	var slow := 0.0
+
+
 class Fx:
 	var kind := ""
 	var pos := Vector2.ZERO
@@ -201,6 +232,15 @@ var region_type := ""
 ## The region's tier: how many regions were finished before it. Picks the wave set.
 var tier := 0
 var mutator_ids: Array = []
+## Conditions the player opted into on the squad screen (mutators.json "pressures").
+var pressure_ids: Array = []
+## The region's native trait, the wave it starts on, and whether this is the save's first region
+## (no traits or boss mechanics there: its squad is still three creatures).
+var native_trait := {}
+var native_from := 1
+var gentle := false
+## A run that takes nothing from the save (the daily defense): no mastery bonus.
+var plain := false
 var rules := {}
 var enemy_mod := {"hp_mult": 1.0, "speed_mult": 1.0, "count_mult": 1.0, "armor_add": 0.0, "regen": 0.0}
 var reaction_counts := {}
@@ -228,6 +268,7 @@ var units: Array[Unit] = []
 var enemies: Array[Enemy] = []
 var shots: Array[Shot] = []
 var puddles: Array[Puddle] = []
+var hazards: Array[Hazard] = []
 var fx: Array[Fx] = []
 
 var charge := 0
@@ -274,6 +315,8 @@ var fx_rng := RandomNumberGenerator.new()
 var _enemy_uid := 0
 var _attack_kills := 0
 var _burst_queue: Array = []
+var _jam_points := PackedVector2Array()
+var _bonded: Array[Enemy] = []
 
 
 func _notification(what: int) -> void:
@@ -290,7 +333,9 @@ func _notification(what: int) -> void:
 # --- Setup ------------------------------------------------------------------
 
 ## `tier_override` < 0 uses the region's saved wave set; replays pass its logged tier.
-func setup(stage_def: Dictionary, bench: Array, seed_value: int = 0, tier_override: int = -1) -> void:
+## `opts`: {"pressures": [ids]} adds opt-in conditions; {"plain": true} leaves out the save's
+## masteries so everyone plays the same run (the daily run).
+func setup(stage_def: Dictionary, bench: Array, seed_value: int = 0, tier_override: int = -1, opts: Dictionary = {}) -> void:
 	run_seed = seed_value if seed_value != 0 else (randi() % 2000000000) + 1
 	rng.seed = run_seed
 	fx_rng.seed = run_seed * 7919 + 13
@@ -299,9 +344,18 @@ func setup(stage_def: Dictionary, bench: Array, seed_value: int = 0, tier_overri
 	upgrades = Game.upgrades
 	region_type = Game.stage_type(stage)
 	tier = tier_override if tier_override >= 0 else (Game.region_tier(String(stage["region"])) if String(stage.get("region", "")) != "" else 0)
-	_apply_mutators(Game.roll_mutators(stage, run_seed, tier))
+	mutator_ids = Game.roll_mutators(stage, run_seed, tier)
+	plain = bool(opts.get("plain", false))
+	pressure_ids = (opts.get("pressures", []) as Array).filter(func(id): return not Game.mutator(String(id)).is_empty())
+	_apply_conditions(mutator_ids + pressure_ids)
+	var bonus := Game.pressure_bonus(pressure_ids)
+	if bonus > 0.0:
+		rules["xp_mult"] = float(rules.get("xp_mult", 1.0)) * (1.0 + bonus)
+		if not mods.has("all"):
+			mods["all"] = {}
+		_merge_mods(mods["all"], {"points_mult": bonus})
 	for t in Game.type_order:
-		if Game.has_mastery(t):
+		if Game.has_mastery(t) and not plain:
 			if not mods.has(t):
 				mods[t] = {}
 			_merge_mods(mods[t], {"damage": float(econ.get("mastery_damage", 0.1))})
@@ -311,10 +365,15 @@ func setup(stage_def: Dictionary, bench: Array, seed_value: int = 0, tier_overri
 	wave_cfg["budget_mult"] = float(enemy_mod["count_mult"])
 	wave_cfg["elite_affixes_add"] = int(rules.get("elite_affixes_add", 0))
 	hp_growth = float(wave_cfg.get("hp_growth", econ.get("wave_hp_growth", 0.12)))
-	hp_mult = float(stage.get("hp_mult", 1.0)) * float(wave_cfg.get("hp_scale", 1.0)) * float(enemy_mod["hp_mult"])
+	var in_region := String(stage.get("region", "")) != ""
+	hp_mult = float(stage.get("hp_mult", 1.0)) * float(wave_cfg.get("hp_scale", 1.0)) * float(enemy_mod["hp_mult"]) \
+		* (Game.tier_hp(tier) if in_region else 1.0)
 	econ_f = clampf(1.0 + float(econ.get("bounty_scaling", 0.0)) * (hp_mult - 1.0), 1.0, 3.0)
-	core_max = int(econ["core_hp"])
+	core_max = maxi(1, roundi(int(econ["core_hp"]) * float(rules.get("core_mult", 1.0))))
 	core_hp = core_max
+	gentle = in_region and tier == 0
+	native_trait = Game.native_traits.get(region_type, {})
+	native_from = 1 << 30 if gentle else Game.native_from(Game.stage_ring(stage, tier))
 
 	var lane_defs: Array = [stage["path"]] + stage.get("extra_paths", [])
 	for lp in lane_defs:
@@ -378,12 +437,11 @@ func log_start(id: String) -> void:
 	_log("start", {
 		"run": id, "stage": stage["id"], "seed": run_seed, "version": Game.VERSION, "data_hash": Game.data_hash,
 		"bench": bench, "charge": charge, "core": core_hp, "waves": wave_list,
-		"tier": tier, "waveset": Game.wave_key(stage, tier), "mutators": mutator_ids,
+		"tier": tier, "waveset": Game.wave_key(stage, tier), "mutators": mutator_ids, "pressures": pressure_ids, "plain": plain,
 	})
 
 
-func _apply_mutators(ids: Array) -> void:
-	mutator_ids = ids
+func _apply_conditions(ids: Array) -> void:
 	for id in ids:
 		var m := Game.mutator(String(id))
 		var m_mods: Dictionary = m.get("mods", {})
@@ -441,7 +499,8 @@ func placement_cell_at(pos: Vector2) -> Vector2i:
 	return Vector2i(roundi(pos.x / TILE), roundi(pos.y / TILE)) - FOOTPRINT / 2
 
 
-func placement_error(cell: Vector2i) -> String:
+## `moving` is a creature being relocated: its own footprint doesn't block it.
+func placement_error(cell: Vector2i, moving: Unit = null) -> String:
 	if cell.x < 0 or cell.y < 0 or cell.x + FOOTPRINT.x > GRID_SIZE.x or cell.y + FOOTPRINT.y > GRID_SIZE.y:
 		return "Keep the creature inside the map."
 	for y in FOOTPRINT.y:
@@ -449,7 +508,7 @@ func placement_error(cell: Vector2i) -> String:
 			var tile := cell + Vector2i(x, y)
 			if blocked_cells.has(tile):
 				return "Keep paths and the beacon clear."
-			if occupied_cells.has(tile):
+			if occupied_cells.has(tile) and occupied_cells[tile] != moving:
 				return "Leave room for the other creatures."
 	return ""
 
@@ -539,6 +598,10 @@ func act(action: String, args: Dictionary = {}) -> bool:
 			ok = reroll()
 		"target":
 			ok = set_target_mode(units[int(args["unit"])], String(args["mode"]))
+		"move":
+			var cell = args.get("cell", [])
+			if cell is Array and cell.size() == 2:
+				ok = move(units[int(args["unit"])], Vector2i(int(cell[0]), int(cell[1])))
 		_:
 			push_warning("Unknown action " + action)
 	rec["ok"] = ok
@@ -761,7 +824,7 @@ func stat_range(u: Unit) -> float:
 
 
 func stat_rate(u: Unit) -> float:
-	var r := float(u.cd["stats"]["rate"]) * (1.0 + _mod(u, "rate")) * (1.0 + u.buff_rate)
+	var r := float(u.cd["stats"]["rate"]) * (1.0 + _mod(u, "rate")) * (1.0 + u.buff_rate) * (1.0 - u.chill)
 	if u.active_time > 0.0:
 		r *= 1.0 + float(u.buff.get("rate", 0.0))
 	return maxf(0.05, r)
@@ -866,6 +929,45 @@ func deploy(u: Unit, cell: Vector2i) -> bool:
 		for x in FOOTPRINT.x:
 			occupied_cells[cell + Vector2i(x, y)] = u
 	_fx_ring(u.pos, 22.0, Game.type_color(u.cls), 0.4)
+	cue.emit("deploy")
+	return true
+
+
+## Charge to relocate a deployed creature: a share of its own deploy price, however many are out.
+func move_cost(u: Unit) -> int:
+	var base := float(econ["deploy_base"]) + float(econ["deploy_per_level"]) * Game.level_growth(u.level)
+	return roundi(base * float(econ.get("move_cost", 0.35)) * econ_f)
+
+
+## Relocates a deployed creature. It keeps its upgrades and needs a moment to settle before attacking.
+func move(u: Unit, cell: Vector2i) -> bool:
+	if over or not u.deployed or cell == u.cell:
+		return false
+	var reason := placement_error(cell, u)
+	if reason != "":
+		toast.emit(reason, BAD)
+		return false
+	var cost := move_cost(u)
+	if charge < cost:
+		toast.emit("Need {bolt}%d to move %s." % [cost, u.m["name"]], BAD)
+		return false
+	_spend(cost, "move")
+	for tile in occupied_cells.keys():
+		if occupied_cells[tile] == u:
+			occupied_cells.erase(tile)
+	_fx_ring(u.pos, 16.0, DIM, 0.3)
+	u.cell = cell
+	u.pos = placement_position(cell)
+	for y in FOOTPRINT.y:
+		for x in FOOTPRINT.x:
+			occupied_cells[cell + Vector2i(x, y)] = u
+	u.cooldown = maxf(u.cooldown, float(econ.get("move_settle", 1.5)))
+	u.windup_left = -1.0
+	u.channel_windup = -1.0
+	u.beam_targets.clear()
+	u.beam_target = null
+	_fx_ring(u.pos, 22.0, Game.type_color(u.cls), 0.4)
+	cue.emit("move")
 	return true
 
 
@@ -930,6 +1032,7 @@ func buy_upgrade(u: Unit, p: int) -> bool:
 	_fx_ring(u.pos, 18.0, WARN, 0.35)
 	if int(u.tiers[p]) == 4:
 		_fx_text(u.pos + Vector2(0, -16), String(tier["name"]).to_upper(), WARN, 9)
+	cue.emit("capstone" if int(u.tiers[p]) == 4 else "upgrade")
 	return true
 
 
@@ -961,6 +1064,9 @@ func use_active(u: Unit) -> bool:
 	if not u.deployed or over:
 		return false
 	var a: Dictionary = u.active
+	if u.daze_time > 0.0 or u.jammed:
+		toast.emit("%s is %s and can't use %s." % [u.m["name"], "dazed" if u.daze_time > 0.0 else "jammed", a["name"]], BAD)
+		return false
 	if u.active_cd > 0.0:
 		toast.emit("%s is still cooling down." % a["name"], DIM)
 		return false
@@ -1039,6 +1145,7 @@ func use_active(u: Unit) -> bool:
 	u.active_pose = 0.9
 	u.attack_left = 0.55
 	_signature(u, center, minf(area, 65.0), true)
+	cue.emit("active")
 	return true
 
 
@@ -1093,6 +1200,7 @@ func _make_offer() -> void:
 	offer_wave = waves_cleared
 	_log("draft_offer", {"cards": offer.map(func(c): return c["id"])})
 	offer_changed.emit()
+	cue.emit("draft")
 
 
 func card_cost(card: Dictionary) -> int:
@@ -1119,6 +1227,7 @@ func buy_card(index: int) -> bool:
 	var scope := String(card["scope"])
 	toast.emit("Drafted %s: %s" % [card["name"], card["desc"]], Game.type_color(scope) if scope != "all" else Game.rarity_color(String(card["rarity"])))
 	offer_changed.emit()
+	cue.emit("card")
 	return true
 
 
@@ -1209,6 +1318,7 @@ func call_wave() -> bool:
 		toast.emit("{crown} Elite wave: kill elites for {bolt} and a free draft pick.", WARN)
 	_log("wave_start", {"number": wave_idx, "desc": WaveGen.describe(wave), "early_bonus": bonus})
 	wave_started.emit(wave_idx)
+	cue.emit("wave_boss" if wave["boss"] else ("wave_elite" if wave["elite"] else "wave"))
 	return true
 
 
@@ -1254,7 +1364,18 @@ func _spawn(p: Dictionary) -> void:
 	e.max_shield = hp * shield_frac
 	e.shield = e.max_shield
 	e.pos = _flight_position(e, 0.0, 0.0) if kind == "shardwing" else pos_at(0.0, e.lane)
+	if e.boss:
+		if not gentle:
+			e.mech = Game.boss_mechs.get(kind, {})
+			e.mech_cd = float(e.mech.get("every", 0.0)) * 0.5
+	elif e.wave >= native_from and (region_type == "" or e.etype == region_type):
+		e.trait_def = Game.native_traits.get(e.etype, {})
+		e.trait_id = String(e.trait_def.get("id", ""))
 	enemies.append(e)
+	if e.boss:
+		if not e.mech.is_empty():
+			toast.emit("{skull} %s: %s" % [String(e.mech["name"]), String(e.mech["desc"])], BAD)
+		cue.emit("boss_enter")
 
 
 func _spawn_split(parent: Enemy) -> void:
@@ -1275,6 +1396,8 @@ func _spawn_split(parent: Enemy) -> void:
 		e.leak = 1
 		e.radius = 4.0
 		e.lane = parent.lane
+		e.trait_id = parent.trait_id
+		e.trait_def = parent.trait_def
 		e.dist = maxf(0.0, parent.dist - 4.0 * i)
 		e.pos = pos_at(e.dist, e.lane)
 		enemies.append(e)
@@ -1298,6 +1421,7 @@ func update(dt: float) -> void:
 			i += 1
 	_update_puddles(dt)
 	_update_enemies(dt)
+	_update_threats(dt)
 	_update_auras()
 	for u in units:
 		if u.deployed:
@@ -1328,6 +1452,8 @@ func _prune() -> void:
 
 
 func _update_enemies(dt: float) -> void:
+	_jam_points.clear()
+	_bonded.clear()
 	for e in enemies:
 		if not e.alive:
 			continue
@@ -1364,6 +1490,21 @@ func _update_enemies(dt: float) -> void:
 				e.residue[k]["time"] = float(e.residue[k]["time"]) - dt
 				if float(e.residue[k]["time"]) <= 0.0:
 					e.residue.erase(k)
+		if e.trait_id != "":
+			match e.trait_id:
+				"flaring":
+					if not e.flared and e.hp < e.max_hp * float(e.trait_def["threshold"]):
+						e.flared = true
+						e.speed *= 1.0 + float(e.trait_def["speed"])
+						_fx_ring(e.pos, e.radius + 6.0, Color("#fff3c4"), 0.35)
+				"jamming":
+					_jam_points.append(e.pos)
+				"bonded":
+					_bonded.append(e)
+		if not e.mech.is_empty():
+			_update_boss(e, dt)
+			if not e.alive:
+				continue
 		if e.kind == "shardwing":
 			var next := e.flight_after(dt)
 			e.dist = e.distance_at(next)
@@ -1373,10 +1514,198 @@ func _update_enemies(dt: float) -> void:
 			var spd := 0.0 if e.stun_time > 0.0 else e.speed * (1.0 - e.slow)
 			if e.boss:
 				spd = maxf(spd, e.speed * 0.4)
+				if e.charge_time > 0.0:
+					e.charge_time -= dt
+					spd = e.speed * float(e.mech["speed"])
+				elif e.mech_windup >= 0.0 and String(e.mech["id"]) == "stomp":
+					spd = 0.0
 			e.dist += spd * dt
 			e.pos = pos_at(e.dist, e.lane)
 		if e.dist >= lane_len(e.lane):
 			_leak(e)
+	if tick % BOND_EVERY == 0:
+		_update_bonds()
+
+
+## Bonded natives shelter each other. The pairing is rechecked a few times a second.
+func _update_bonds() -> void:
+	for e in _bonded:
+		e.bonded = false
+	for i in _bonded.size():
+		var a := _bonded[i]
+		var reach := float(a.trait_def["radius"])
+		for j in range(i + 1, _bonded.size()):
+			var b := _bonded[j]
+			if a.pos.distance_squared_to(b.pos) <= reach * reach:
+				a.bonded = true
+				b.bonded = true
+
+
+# --- Boss mechanics (enemies.json "bosses") -----------------------------------
+
+func _update_boss(e: Enemy, dt: float) -> void:
+	var m := e.mech
+	match String(m["id"]):
+		"stomp":
+			if e.mech_windup >= 0.0:
+				e.mech_windup -= dt
+				if e.mech_windup <= 0.0:
+					e.mech_windup = -1.0
+					e.mech_cd = float(m["every"])
+					var hit := _daze_near(e.pos, float(m["radius"]), float(m["daze"]), true)
+					_fx_blast(e.pos, float(m["radius"]), Color("#ffd9a0"))
+					if hit > 0:
+						_fx_text(e.pos + Vector2(0, -22), "STOMP", BAD, 10)
+					_log("boss_move", {"kind": e.kind, "move": "stomp", "dazed": hit})
+					cue.emit("stomp")
+				return
+			e.mech_cd -= dt
+			# It only rears up with someone in reach, so the tell always means something.
+			if e.mech_cd <= 0.0 and e.stun_time <= 0.0 and _unit_within(e.pos, float(m["radius"])):
+				e.mech_windup = float(m["windup"])
+				_fx_ring(e.pos, float(m["radius"]), BAD, float(m["windup"]))
+				cue.emit("boss_windup")
+		"siege":
+			if e.mech_windup >= 0.0:
+				e.mech_windup -= dt
+				if e.mech_windup <= 0.0:
+					e.mech_windup = -1.0
+					e.mech_cd = float(m["every"])
+					var u: Unit = e.mech_target
+					e.mech_target = null
+					if u != null and u.deployed and _daze(u, float(m["daze"]), true):
+						_fx_arc(PackedVector2Array([e.pos, u.pos]), BAD)
+						_fx_blast(u.pos, 18.0, BAD)
+						_fx_text(u.pos + Vector2(0, -18), "KNOCKED OUT", BAD, 9)
+						_log("boss_move", {"kind": e.kind, "move": "siege", "unit": u.uid})
+						cue.emit("stomp")
+				return
+			e.mech_cd -= dt
+			if e.mech_cd <= 0.0:
+				var best: Unit = null
+				var most := 0.0
+				for u in units:
+					var dealt := float(e.damage_by.get(u.uid, 0.0))
+					if u.deployed and dealt > most:
+						most = dealt
+						best = u
+				if best == null:
+					e.mech_cd = 1.0
+					return
+				e.mech_target = best
+				e.mech_windup = float(m["windup"])
+				_fx_ring(best.pos, 20.0, BAD, float(m["windup"]))
+				_fx_arc(PackedVector2Array([e.pos, best.pos]), Color(BAD, 0.6))
+				cue.emit("boss_windup")
+		"rally", "charge":
+			var marks: Array = m["at"]
+			var crossed := false
+			while e.mech_step < marks.size() and e.hp <= e.max_hp * float(marks[e.mech_step]):
+				e.mech_step += 1
+				crossed = true
+				if String(m["id"]) == "rally":
+					_rally(e)
+			if crossed and String(m["id"]) == "charge":
+				e.charge_time = float(m["time"])
+				e.slow = 0.0
+				e.slow_time = 0.0
+				e.stun_time = 0.0
+				e.brittle_time = 0.0
+				e.dots.clear()
+				e.tracer.clear()
+				_fx_ring(e.pos, e.radius + 10.0, BAD, 0.5)
+				_fx_text(e.pos + Vector2(0, -22), "CHARGE", BAD, 10)
+				toast.emit("{skull} The %s shakes everything off and charges!" % String(Game.enemies[e.kind]["name"]), BAD)
+				_log("boss_move", {"kind": e.kind, "move": "charge", "step": e.mech_step})
+				cue.emit("boss_windup")
+
+
+## The Warden calls natives in from the lane's entrance. They belong to its wave.
+func _rally(e: Enemy) -> void:
+	var w := e.wave
+	var budget := float(wave_cfg["budget_base"]) * pow(float(wave_cfg["budget_growth"]), w - 1) * float(wave_cfg.get("budget_mult", 1.0))
+	var n := clampi(roundi(budget * float(e.mech["pack"])), 3, int(e.mech.get("max", 10)))
+	var t := time + 0.4
+	for i in n:
+		var kind := "skitter" if i % 3 == 2 else "crawler"
+		pending.append({"at": t, "kind": kind, "wave": w, "etype": e.etype, "affixes": [], "elite": false, "boss": false, "lane": e.lane})
+		t += float(Game.enemies[kind]["interval"]) * 0.6
+	var s: Dictionary = wave_stats.get(w, {})
+	if not s.is_empty():
+		s["total"] = int(s["total"]) + n
+	_fx_text(e.pos + Vector2(0, -22), "RALLY", BAD, 10)
+	toast.emit("{skull} The %s calls %d natives into the lane!" % [String(Game.enemies[e.kind]["name"]), n], BAD)
+	_log("boss_move", {"kind": e.kind, "move": "rally", "count": n})
+	cue.emit("boss_windup")
+
+
+# --- What enemies do to creatures ---------------------------------------------
+
+func _unit_within(pos: Vector2, radius: float) -> bool:
+	for u in units:
+		if u.deployed and u.pos.distance_squared_to(pos) <= radius * radius:
+			return true
+	return false
+
+
+## A dazed creature can't attack or use its active. After one daze it shrugs off the next for a
+## moment, so a swarm of Volatile natives can't lock it down; bosses force theirs through.
+func _daze(u: Unit, seconds: float, force := false) -> bool:
+	if not u.deployed or (not force and u.daze_guard > 0.0):
+		return false
+	u.daze_time = maxf(u.daze_time, seconds)
+	u.daze_guard = u.daze_time + float(Game.natives.get("daze_guard", 2.5))
+	u.windup_left = -1.0
+	u.channel_windup = -1.0
+	u.beam_targets.clear()
+	u.beam_target = null
+	return true
+
+
+func _daze_near(pos: Vector2, radius: float, seconds: float, force := false) -> int:
+	var n := 0
+	for u in units:
+		if u.deployed and u.pos.distance_squared_to(pos) <= radius * radius and _daze(u, seconds, force):
+			n += 1
+	if n > 0:
+		cue.emit("daze")
+	return n
+
+
+## Jamming natives and fallout, applied to every deployed creature each tick.
+func _update_threats(dt: float) -> void:
+	if not hazards.is_empty():
+		var live: Array[Hazard] = []
+		for h in hazards:
+			h.time -= dt
+			if h.time > 0.0:
+				live.append(h)
+		hazards = live
+	var jam_reach := float(Game.native_traits["metalloid"]["radius"]) if not _jam_points.is_empty() else 0.0
+	for u in units:
+		if not u.deployed:
+			continue
+		u.jammed = false
+		for p in _jam_points:
+			if u.pos.distance_squared_to(p) <= jam_reach * jam_reach:
+				u.jammed = true
+				break
+		u.chill = 0.0
+		for h in hazards:
+			if h.slow > u.chill and u.pos.distance_squared_to(h.pos) <= h.radius * h.radius:
+				u.chill = h.slow
+
+
+## Slows, stuns and knockback don't take on Inert natives or a charging boss.
+func _immune(e: Enemy) -> bool:
+	return e.trait_id == "inert" or e.charge_time > 0.0
+
+
+func _slow(e: Enemy, amount: float, seconds: float) -> void:
+	if _immune(e):
+		return
+	e.slow = maxf(e.slow, amount)
+	e.slow_time = maxf(e.slow_time, seconds)
 
 
 func _update_puddles(dt: float) -> void:
@@ -1413,6 +1742,7 @@ func _leak(e: Enemy) -> void:
 		reactor_hit.emit(e.lane, before - core_hp)
 	if e.boss:
 		toast.emit("{skull} The %s reached the reactor!" % String(Game.enemies[e.kind]["name"]), BAD)
+	cue.emit("leak")
 	_log("leak", {"kind": e.kind, "etype": e.etype, "elite": e.elite, "boss": e.boss, "hp_left": roundi(e.hp), "core": core_hp})
 	_resolve(e, true)
 
@@ -1462,6 +1792,7 @@ func _check_waves() -> void:
 			else:
 				msg += ".  {gem} Next draft after wave %d" % ((int(w) / draft_every() + 1) * draft_every()) if (int(w) / draft_every() + 1) * draft_every() < waves.size() else ""
 		toast.emit(msg, GOOD if int(s["leaked"]) == 0 else WARN)
+		cue.emit("wave_clear")
 
 		# Bank this wave's salvage.
 		var wp: Dictionary = wave_points.get(w, {})
@@ -1506,6 +1837,7 @@ func finish(won: bool) -> void:
 	over = true
 	victory = won
 	offer = []
+	cue.emit("victory" if won else "defeat")
 	var unit_rows := []
 	for u in units:
 		unit_rows.append({"name": u.m["name"], "model": u.model_id, "deployed": u.deployed, "level_start": u.start_level,
@@ -1535,7 +1867,7 @@ func _update_auras() -> void:
 		u.buff_rate = 0.0
 		u.supporters.clear()
 	for m in units:
-		if not m.deployed or not has_aura(m):
+		if not m.deployed or m.jammed or not has_aura(m):
 			continue
 		var v := _aura_values(m)
 		for u in units:
@@ -1574,6 +1906,10 @@ func _update_unit(u: Unit, dt: float) -> void:
 	u.attack_left = maxf(0.0, u.attack_left - dt)
 	u.active_pose = maxf(0.0, u.active_pose - dt)
 	u.evolution_flash = maxf(0.0, u.evolution_flash - dt)
+	u.daze_guard = maxf(0.0, u.daze_guard - dt)
+	if u.daze_time > 0.0:
+		u.daze_time -= dt
+		return
 	if String(u.atk["delivery"]) == "beam" and DrawnAnimation.available(u.cd):
 		var target := pick_target(u)
 		if target == null:
@@ -1710,8 +2046,7 @@ func _apply_effect(u: Unit, e: Enemy, eff: Dictionary) -> void:
 		"dot":
 			apply_dot(u, e, float(eff["dps"]) * dmg_mult(u), float(eff["time"]), int(eff["stacks"]))
 		"slow":
-			e.slow = maxf(e.slow, float(eff["amount"]))
-			e.slow_time = maxf(e.slow_time, float(eff["time"]))
+			_slow(e, float(eff["amount"]), float(eff["time"]))
 		"stun":
 			_stun(e, float(eff["time"]))
 		"shred":
@@ -1731,7 +2066,7 @@ func _apply_effect(u: Unit, e: Enemy, eff: Dictionary) -> void:
 			if strength > current or (strength == current and duration >= float(e.tracer.get("duration", 0.0))):
 				e.tracer = {"amount": strength, "left": duration, "duration": duration, "owner": u.uid}
 		"knockback":
-			if not e.boss:
+			if not e.boss and not _immune(e):
 				e.dist = maxf(0.0, e.dist - float(eff["distance"]) * (0.5 if e.elite else 1.0))
 				e.pos = _flight_position(e, e.dist, e.flight_time) if e.kind == "shardwing" else pos_at(e.dist, e.lane)
 		"execute":
@@ -2076,6 +2411,17 @@ func deal(u: Unit, e: Enemy, amount: float, is_dot: bool = false, can_crit: bool
 		crit = true
 	if not is_dot and not pierce and e.armor > 0.0:
 		d *= 1.0 - minf(ARMOR_MAX, e.armor * ARMOR_PER_POINT)
+	if not is_dot and e.trait_id != "":
+		match e.trait_id:
+			"bonded":
+				if e.bonded:
+					d *= 1.0 - float(e.trait_def["reduce"])
+			"shrouded":
+				var reach := float(e.trait_def["range"])
+				if u.pos.distance_squared_to(e.pos) > reach * reach:
+					d *= 1.0 - float(e.trait_def["reduce"])
+			"tempered":
+				d = minf(d, e.max_hp * float(e.trait_def["cap"]))
 	var absorbed := 0.0
 	if e.shield > 0.0:
 		absorbed = minf(e.shield, d)
@@ -2106,6 +2452,8 @@ func deal(u: Unit, e: Enemy, amount: float, is_dot: bool = false, can_crit: bool
 
 
 func _stun(e: Enemy, seconds: float) -> void:
+	if _immune(e):
+		return
 	e.stun_time = maxf(e.stun_time, seconds * (0.4 if e.boss else 1.0))
 
 
@@ -2169,14 +2517,12 @@ func _trigger_reaction(r: Dictionary, u: Unit, owner: Unit, e: Enemy) -> void:
 			_fx_ring(pos, radius, col, 0.5)
 		"vitrify":
 			for o in _enemies_near(pos, radius):
-				o.slow = maxf(o.slow, float(r["slow"]))
-				o.slow_time = maxf(o.slow_time, float(r["time"]))
+				_slow(o, float(r["slow"]), float(r["time"]))
 				_mark(o, float(r["brittle"]), float(r["time"]))
 			_fx_blast(pos, radius, col)
 		"slow_area":
 			for o in _enemies_near(pos, radius):
-				o.slow = maxf(o.slow, float(r["slow"]))
-				o.slow_time = maxf(o.slow_time, float(r["time"]))
+				_slow(o, float(r["slow"]), float(r["time"]))
 			_fx_blast(pos, radius, Color.WHITE)
 		"shards":
 			var n := int(r["shards"])
@@ -2195,6 +2541,7 @@ func _trigger_reaction(r: Dictionary, u: Unit, owner: Unit, e: Enemy) -> void:
 	_earn(int(Game.reactions.get("charge", 0)), "reactions")
 	_fx_text(pos + Vector2(0, -16), String(r["name"]).to_upper() + "!", col, 10)
 	_log("reaction", {"id": id, "by": u.m["name"], "with": owner.m["name"]})
+	cue.emit("reaction_" + String(r["effect"]))
 	_in_reaction = false
 
 
@@ -2236,10 +2583,28 @@ func _kill(e: Enemy, by: Unit) -> void:
 		_fx_text(e.pos + Vector2(0, -14), "ELITE DOWN", WARN, 10)
 		_log("elite_kill", {"kind": e.kind, "affixes": e.affixes, "by": by.m["name"]})
 		offer_changed.emit()
+		cue.emit("elite_kill")
 	if e.boss:
 		toast.emit("{skull} The %s falls!" % String(Game.enemies[e.kind]["name"]), GOOD)
 		_fx_blast(e.pos, 50.0, Color.WHITE)
 		_log("boss_kill", {"kind": e.kind, "by": by.m["name"]})
+		cue.emit("boss_kill")
+	else:
+		cue.emit("kill")
+	match e.trait_id:
+		"volatile":
+			_fx_blast(e.pos, float(e.trait_def["radius"]), Game.type_color(e.etype).lightened(0.3))
+			_daze_near(e.pos, float(e.trait_def["radius"]), float(e.trait_def["daze"]) * (1.5 if e.elite else 1.0))
+		"irradiating":
+			var h := Hazard.new()
+			h.pos = e.pos
+			h.radius = float(e.trait_def["radius"])
+			h.time = float(e.trait_def["time"])
+			h.max_time = h.time
+			h.slow = float(e.trait_def["slow"])
+			hazards.append(h)
+			if hazards.size() > MAX_HAZARDS:
+				hazards.pop_front()
 	# The killer's on-kill effects.
 	for eff in by.atk["effects"]:
 		match String(eff["type"]):
@@ -2317,12 +2682,14 @@ func _gain_xp(u: Unit, amount: float) -> void:
 				_signature(u, u.pos, 42.0, true, 1.6)
 				_fx_text(u.pos + Vector2(0, -25), "EVOLVED!", Color.WHITE, 11)
 			_log("evolution", {"unit": u.uid, "level": u.level, "form": form_name})
+			cue.emit("evolve")
 		u.level_flash = 1.5
 		toast.emit("{up} %s reached level %d!" % [u.m["name"], u.level], WARN)
 		if u.deployed:
 			_fx_text(u.pos + Vector2(0, -18), "LEVEL UP", WARN, 10)
 			_fx_ring(u.pos, 20.0, WARN, 0.6)
 		_log("level_up", {"unit": u.uid, "name": u.m["name"], "level": u.level})
+		cue.emit("level_up")
 
 
 func _begin_attack() -> void:
@@ -2433,6 +2800,8 @@ func summary() -> Dictionary:
 		"cards": cards_bought,
 		"reactions": reaction_counts,
 		"mutators": mutator_ids,
+		"pressures": pressure_ids,
+		"seconds": time,
 		"core_hp": core_hp,
 		"core_max": core_max,
 		"waves_cleared": waves_cleared,

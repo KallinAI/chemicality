@@ -53,6 +53,10 @@ func _ready() -> void:
 		_check(Game.econ.has(key), "--econ: economy.json has '%s'" % key)
 		Game.econ[key] = float(pair.get_slice(":", 1))
 		print("economy override: %s = %s" % [key, Game.econ[key]])
+	# --tier-hp=1,1.1,1.2,... tries another set of per-region health steps (economy.json "tier_hp").
+	if opts.has("tier-hp"):
+		Game.econ["tier_hp"] = Array(String(opts["tier-hp"]).split(",", false)).map(func(v): return float(v))
+		print("economy override: tier_hp = %s" % str(Game.econ["tier_hp"]))
 	for suite in suites:
 		var t0 := Time.get_ticks_msec()
 		print("\n=== %s ===" % suite)
@@ -99,6 +103,13 @@ func _suite_unit() -> void:
 	_check_migration()
 	_check_discovery_migration()
 	_check_defeat()
+	_check_natives()
+	_check_boss_mechanics()
+	_check_relocation()
+	_check_pressures()
+	_check_salvage_replays()
+	_check_daily()
+	_check_defense_sound()
 	_check_scavenge()
 	_check_wild_models()
 
@@ -1293,6 +1304,579 @@ func _cell_near(b, pos: Vector2) -> Vector2i:
 			bd = distance
 			best = cell
 	return best
+
+
+# --- natives, bosses, relocation, pressures, salvage replays, the daily ------------------------
+
+const DefenseSfx = preload("res://scripts/battle/defense_sfx.gd")
+
+
+## A defense in the region of `cls`, as the Nth region started, with one creature deployed.
+func _region_battle(cls: String, tier: int, opts := {}):
+	Game.new_game(["A", "B", "C"])
+	var rid := String(Game.regions.filter(func(r): return r["type"] == cls)[0]["id"])
+	var b = Battle.new()
+	b.setup(_first_stage(rid), Game.bench_machines(), 777, tier, opts)
+	b.charge = 100000
+	# Right beside the lane, where natives and bosses can reach it.
+	b.act("deploy", {"unit": 0, "cell": _cell_args(_cell_near(b, b.pos_at(b.lane_len(0) * 0.4, 0)))})
+	return b
+
+
+func _spawn_enemy(b, kind: String, etype: String, wave := 6):
+	b._spawn({"kind": kind, "wave": wave, "etype": etype, "elite": false, "boss": kind in ["titan", "warden", "behemoth", "colossus"], "affixes": []})
+	var e = b.enemies[-1]
+	e.max_hp = 1000000.0
+	e.hp = e.max_hp
+	e.speed = 0.0
+	return e
+
+
+## The lane distance closest to a point, to stand an enemy next to a creature.
+func _dist_near(b, pos: Vector2) -> float:
+	var best := 0.0
+	var bd := INF
+	var d := 0.0
+	while d < b.lane_len(0):
+		var gap: float = b.pos_at(d, 0).distance_to(pos)
+		if gap < bd:
+			bd = gap
+			best = d
+		d += 2.0
+	return best
+
+
+func _stand(b, e, pos: Vector2) -> void:
+	e.dist = _dist_near(b, pos)
+	e.pos = b.pos_at(e.dist, e.lane)
+
+
+func _check_natives() -> void:
+	for t in Game.type_order:
+		var nt: Dictionary = Game.native_traits.get(t, {})
+		_check(nt.has("id") and nt.has("name") and String(nt.get("desc", "")) != "", "%s natives have a trait with a name and description" % t)
+	_check(Game.native_from(1) > Game.native_from(2) and Game.native_from(2) > Game.native_from(3) and Game.native_from(3) > 1, "native traits arrive earlier in later rings")
+	var steps: Array = Game.econ["tier_hp"]
+	var rising := steps.size() == Game.regions.size() and float(steps[0]) == 1.0
+	var keys: Array = Game.econ["tier_waves"]
+	for i in range(1, steps.size()):
+		var toughness := float(steps[i]) * float(Game.waves[keys[i]]["hp_scale"])
+		rising = rising and toughness > float(steps[i - 1]) * float(Game.waves[keys[i - 1]]["hp_scale"])
+	_check(rising, "every region started later is tougher than the one before it (tier_hp x wave set)")
+
+	# A save's first region keeps its natives and bosses plain, starting with the opening defense.
+	Game.new_game(["A", "B", "C"])
+	var opening = Battle.new()
+	opening.setup(_first_stage("n"), Game.bench_machines(), 777)
+	var plain_native = _spawn_enemy(opening, "crawler", opening.region_type, 12)
+	var plain_boss = _spawn_enemy(opening, "titan", opening.region_type, 12)
+	_check(opening.gentle and plain_native.trait_id == "" and plain_boss.mech.is_empty(), "the opening defense has no native traits or boss mechanics")
+
+	var b = _region_battle("alkali", 3)
+	var u = b.units[0]
+	var from: int = b.native_from
+	var early = _spawn_enemy(b, "crawler", "alkali", from - 1)
+	var native = _spawn_enemy(b, "crawler", "alkali", from)
+	var visitor = _spawn_enemy(b, "crawler", "noble", from)
+	var boss = _spawn_enemy(b, "warden", "alkali", from)
+	_check(not b.gentle and from == Game.native_from(2) and early.trait_id == "" and native.trait_id == "volatile" and visitor.trait_id == ""
+		and boss.trait_id == "" and String(boss.mech.get("id", "")) == "rally", "only the region's own natives carry its trait, from the ring's wave; bosses get a mechanic instead")
+	# Every stage of a save's first region stays plain, whenever it is played.
+	var second = Battle.new()
+	second.setup(Game.stage_by_id("n3b"), Game.bench_machines(), 777, 0)
+	_check(second.gentle and _spawn_enemy(second, "crawler", second.region_type, 12).trait_id == ""
+		and _spawn_enemy(second, "behemoth", second.region_type, 12).mech.is_empty(), "the rest of a save's first region has no native traits or boss mechanics either")
+	native.split = 1
+	_stand(b, native, u.pos)
+	var guard_radius := float(native.trait_def["radius"])
+	_check(native.pos.distance_to(u.pos) <= guard_radius, "test setup: the native stands within its burst of the creature")
+	b._kill(native, u)
+	var child = b.enemies[-1]
+	var dazed: float = u.daze_time
+	_check(dazed > 0.0 and child.trait_id == "volatile", "a Volatile native dazes creatures near where it dies, and its split young inherit the trait")
+	_stand(b, child, u.pos)
+	b._kill(child, u)
+	_check(is_equal_approx(u.daze_time, dazed), "a creature just dazed shrugs off the next burst")
+	var target = _spawn_enemy(b, "crawler", "noble", from)
+	_stand(b, target, u.pos)
+	var shots: int = u.shot_count
+	var hp_before: float = target.hp
+	for i in 20:
+		b._update_unit(u, Battle.STEP)
+	_check(u.shot_count == shots and target.hp == hp_before and not b.use_active(u), "a dazed creature can't attack or use its active")
+	for i in 400:
+		b.update(Battle.STEP)
+	_check(u.daze_time <= 0.0 and target.hp < hp_before, "the daze wears off and the creature attacks again")
+
+	b = _region_battle("alkaline", 3)
+	native = _spawn_enemy(b, "crawler", "alkaline")
+	native.speed = 30.0
+	b._update_enemies(Battle.STEP)
+	var calm: float = native.speed
+	native.hp = native.max_hp * (float(native.trait_def["threshold"]) + 0.05)
+	b._update_enemies(Battle.STEP)
+	var still_calm: bool = is_equal_approx(native.speed, calm)
+	native.hp = native.max_hp * (float(native.trait_def["threshold"]) - 0.05)
+	b._update_enemies(Battle.STEP)
+	var flared: float = native.speed
+	b._update_enemies(Battle.STEP)
+	_check(is_equal_approx(calm, 30.0) and is_equal_approx(flared, 30.0 * (1.0 + float(native.trait_def["speed"]))) and flared > calm and still_calm and is_equal_approx(native.speed, flared), "a Flaring native speeds up once, at low health")
+
+	b = _region_battle("transition", 3)
+	u = b.units[0]
+	native = _spawn_enemy(b, "crawler", "transition")
+	native.max_hp = 100.0
+	native.hp = 100.0
+	var capped: float = b.deal(u, native, 100000.0)
+	_check(is_equal_approx(capped, 100.0 * float(native.trait_def["cap"])) and capped < 100.0 and native.alive, "no single hit takes more than the Tempered cap of a native's health")
+	b.deal(u, native, 100000.0, true)
+	_check(not native.alive, "damage over time ignores the Tempered cap")
+
+	b = _region_battle("metalloid", 3)
+	u = b.units[0]
+	u.passives = [{"type": "aura", "radius": 90.0, "damage": 0.5, "range": 0.0, "crit": 0.0, "rate": 0.0, "strength": 1.0}]
+	b.act("deploy", {"unit": 1, "cell": _cell_args(_cell_near(b, u.pos + Vector2(40, 0)))})
+	native = _spawn_enemy(b, "crawler", "metalloid")
+	_stand(b, native, u.pos)
+	b.update(Battle.STEP)
+	_check(u.jammed and b.units[1].deployed and not b.use_active(u) and b.units[1].buff_dmg == 0.0, "a Jamming native locks nearby actives and silences their auras")
+	native.dist = 0.0
+	native.pos = b.pos_at(0.0, 0)
+	b.update(Battle.STEP)
+	_check(not u.jammed and b.units[1].buff_dmg > 0.0, "the jam lifts once the native has moved on")
+
+	b = _region_battle("carbon", 3)
+	u = b.units[0]
+	var pair_a = _spawn_enemy(b, "crawler", "carbon")
+	var pair_b = _spawn_enemy(b, "crawler", "carbon")
+	var loner = _spawn_enemy(b, "crawler", "carbon")
+	pair_a.dist = 60.0
+	pair_b.dist = 70.0
+	loner.dist = 200.0
+	b._update_enemies(Battle.STEP)
+	var sheltered: float = b.deal(u, pair_a, 100.0)
+	var exposed: float = b.deal(u, loner, 100.0)
+	_check(pair_a.bonded and pair_b.bonded and not loner.bonded and is_equal_approx(sheltered, exposed * 0.7), "Bonded natives take 30% less while another is close")
+
+	b = _region_battle("halogen", 3)
+	u = b.units[0]
+	var near_one = _spawn_enemy(b, "crawler", "halogen")
+	var far_one = _spawn_enemy(b, "crawler", "halogen")
+	near_one.pos = u.pos + Vector2(30, 0)
+	far_one.pos = u.pos + Vector2(90, 0)
+	var close_hit: float = b.deal(u, near_one, 100.0)
+	var long_hit: float = b.deal(u, far_one, 100.0)
+	_check(is_equal_approx(long_hit, close_hit * 0.65) and is_equal_approx(b.deal(u, far_one, 100.0, true), close_hit), "Shrouded natives shrug off part of a long shot, but not damage over time")
+
+	b = _region_battle("noble", 3)
+	u = b.units[0]
+	native = _spawn_enemy(b, "crawler", "noble")
+	visitor = _spawn_enemy(b, "crawler", "alkali")
+	native.dist = 100.0
+	for e in [native, visitor]:
+		b._slow(e, 0.5, 2.0)
+		b._stun(e, 1.0)
+		b._apply_effect(u, e, {"type": "knockback", "distance": 30.0})
+	_check(native.slow == 0.0 and native.stun_time == 0.0 and is_equal_approx(native.dist, 100.0) and visitor.slow == 0.5 and visitor.stun_time > 0.0, "Inert natives can't be slowed, stunned or knocked back; other enemies still can")
+
+	b = _region_battle("radioactive", 3)
+	u = b.units[0]
+	native = _spawn_enemy(b, "crawler", "radioactive")
+	_stand(b, native, u.pos)
+	var rate: float = b.stat_rate(u)
+	b._kill(native, u)
+	b._update_threats(Battle.STEP)
+	var fallout := float(native.trait_def["slow"])
+	_check(b.hazards.size() == 1 and fallout > 0.0 and is_equal_approx(u.chill, fallout) and is_equal_approx(b.stat_rate(u), rate * (1.0 - fallout)), "an Irradiating native leaves fallout that slows the attacks of creatures in it")
+	b._update_threats(10.0)
+	b._update_threats(Battle.STEP)
+	_check(b.hazards.is_empty() and u.chill == 0.0, "the fallout fades")
+	for i in Battle.MAX_HAZARDS + 10:
+		var extra = _spawn_enemy(b, "crawler", "radioactive")
+		b._kill(extra, u)
+	_check(b.hazards.size() == Battle.MAX_HAZARDS, "fallout patches are capped")
+
+	Game.new_game(["A", "B", "C"])
+	var finale = Battle.new()
+	finale.setup(Game.stage_by_id("beacon"), Game.bench_machines(), 777)
+	var mixed := true
+	for t in Game.type_order:
+		mixed = mixed and _spawn_enemy(finale, "crawler", String(t), finale.native_from).trait_id == String(Game.native_traits[t]["id"])
+	_check(mixed, "at the beacon every enemy carries its own element's trait")
+
+
+func _check_boss_mechanics() -> void:
+	var used := {}
+	for key in Game.waves:
+		if Game.waves[key] is Dictionary and Game.waves[key].has("boss"):
+			used[String(Game.waves[key]["boss"])] = true
+	for st in Game.stages:
+		if st.has("boss"):
+			used[String(st["boss"])] = true
+	var ids := {}
+	for kind in used:
+		var mech: Dictionary = Game.boss_mechs.get(kind, {})
+		ids[String(mech.get("id", ""))] = true
+		_check(mech.has("id") and String(mech.get("desc", "")) != "", "the %s has a mechanic with a description" % kind)
+	_check(ids.size() == used.size(), "every boss has a different mechanic")
+
+	var b = _region_battle("alkali", 1)
+	var u = b.units[0]
+	var boss = _spawn_enemy(b, "titan", "alkali")
+	boss.speed = 10.0
+	_stand(b, boss, u.pos)
+	boss.mech_cd = 0.0
+	b._update_enemies(Battle.STEP)
+	var held: float = boss.dist
+	_check(boss.mech_windup > 0.0 and u.daze_time == 0.0, "the Titan rears up before it stomps")
+	for i in 30:
+		b._update_enemies(Battle.STEP)
+	_check(is_equal_approx(boss.dist, held), "it holds still while it winds up")
+	u.daze_guard = 5.0
+	for i in 40:
+		b._update_enemies(Battle.STEP)
+	_check(u.daze_time > 0.0 and boss.mech_windup < 0.0 and boss.mech_cd > 0.0 and boss.dist > held, "the stomp dazes creatures in reach, even ones that just shook off a daze, then it walks on")
+	boss.dist = 0.0
+	boss.pos = b.pos_at(0.0, 0)
+	boss.mech_cd = 0.0
+	b._update_enemies(Battle.STEP)
+	_check(boss.mech_windup < 0.0, "it doesn't stomp with nobody in reach")
+
+	b = _region_battle("alkali", 3)
+	boss = _spawn_enemy(b, "warden", "alkali", 15)
+	b.wave_stats[15] = {"total": 1, "resolved": 0, "killed": 0, "leaked": 0, "done": false}
+	b._update_enemies(Battle.STEP)
+	_check(b.pending.is_empty(), "the Warden holds its pack back until it is hurt")
+	boss.hp = boss.max_hp * 0.6
+	b._update_enemies(Battle.STEP)
+	var first_pack: int = b.pending.size()
+	b._update_enemies(Battle.STEP)
+	_check(first_pack >= 3 and first_pack <= 10 and b.pending.size() == first_pack and int(b.wave_stats[15]["total"]) == 1 + first_pack
+		and b.pending.all(func(p): return int(p["wave"]) == 15 and not p["boss"]), "at 66% health the Warden calls one pack into its own wave")
+	boss.hp = boss.max_hp * 0.1
+	b._update_enemies(Battle.STEP)
+	b._update_enemies(Battle.STEP)
+	_check(b.pending.size() == 2 * first_pack and boss.mech_step == 2, "and a second at 33%, then no more")
+
+	b = _region_battle("alkali", 6)
+	u = b.units[0]
+	boss = _spawn_enemy(b, "behemoth", "alkali")
+	boss.speed = 12.0
+	b._slow(boss, 0.5, 5.0)
+	b.apply_dot(u, boss, 5.0, 5.0)
+	boss.hp = boss.max_hp * 0.7
+	var start: float = boss.dist
+	b._update_enemies(Battle.STEP)
+	_check(boss.charge_time > 0.0 and boss.slow == 0.0 and boss.dots.is_empty() and is_equal_approx(boss.dist - start, 12.0 * float(boss.mech["speed"]) * Battle.STEP) and float(boss.mech["speed"]) > 1.0, "the Behemoth shakes off slows and damage over time and charges")
+	b._slow(boss, 0.5, 5.0)
+	b._stun(boss, 2.0)
+	_check(boss.slow == 0.0 and boss.stun_time == 0.0, "nothing holds it while it charges")
+	for i in 200:
+		b._update_enemies(Battle.STEP)
+	b._slow(boss, 0.5, 5.0)
+	_check(boss.charge_time <= 0.0 and boss.slow == 0.5 and boss.mech_step == 1, "the charge ends and it can be slowed again")
+
+	Game.new_game(["A", "B", "C"])
+	b = Battle.new()
+	b.setup(Game.stage_by_id("beacon"), Game.bench_machines(), 777)
+	b.charge = 100000
+	for i in 2:
+		b.act("deploy", {"unit": i, "cell": _cell_args(Bot.best_cell(b, b.units[i]))})
+	boss = _spawn_enemy(b, "colossus", "noble")
+	boss.damage_by[0] = 50.0
+	boss.damage_by[1] = 900.0
+	boss.mech_cd = 0.0
+	b._update_enemies(Battle.STEP)
+	_check(boss.mech_target == b.units[1] and b.units[1].daze_time == 0.0, "the Colossus marks the creature that has hurt it most")
+	for i in 80:
+		b._update_enemies(Battle.STEP)
+	_check(b.units[1].daze_time > 2.0 and b.units[0].daze_time == 0.0 and boss.mech_target == null, "and knocks that one out")
+
+
+func _check_relocation() -> void:
+	var b = _solo_battle(String(Game.starters[0]))
+	var u = b.units[0]
+	b.act("upgrade", {"unit": 0, "path": 0})
+	var tiers: Array = u.tiers.duplicate()
+	var old: Vector2i = u.cell
+	var spots: Array = b.placement_cells.filter(func(c): return b.placement_error(c, u) == "" and c != old)
+	spots.sort_custom(func(x, y): return Vector2(x - old).length() > Vector2(y - old).length())
+	var far: Vector2i = spots[0]
+	var cost: int = b.move_cost(u)
+	var deploy_price: int = roundi((float(Game.econ["deploy_base"]) + float(Game.econ["deploy_per_level"]) * Game.level_growth(u.level)) * b.econ_f)
+	_check(cost > 0 and cost < deploy_price, "moving costs less than deploying (%d vs %d)" % [cost, deploy_price])
+	var before: int = b.charge
+	var deploys: int = b.deploys
+	_check(b.act("move", {"unit": 0, "cell": _cell_args(far)}), "a deployed creature can be moved to open ground")
+	_check(u.cell == far and u.pos == b.placement_position(far) and b.charge == before - cost and u.tiers == tiers and b.deploys == deploys
+		and u.cooldown >= float(Game.econ["move_settle"]), "it pays the move cost, keeps its upgrades and settles in before attacking")
+	_check(b.placement_error(old) == "" and b.placement_error(far) != "" and b.unit_at(u.pos) == u, "its old ground is free and its new ground is taken")
+	var nudge: Array = b.placement_cells.filter(func(c): return absi(c.x - far.x) + absi(c.y - far.y) == 1 and b.placement_error(c, u) == "")
+	if not nudge.is_empty():
+		_check(b.placement_error(nudge[0]) != "" and b.act("move", {"unit": 0, "cell": _cell_args(nudge[0])}), "a creature can shift onto ground its own footprint covers")
+	var here: Vector2i = u.cell
+	var path_cell := Vector2i(int(b.stage["path"][1][0]), int(b.stage["path"][1][1]))
+	_check(not b.act("move", {"unit": 0, "cell": _cell_args(here)}) and not b.act("move", {"unit": 0, "cell": _cell_args(path_cell)}), "it can't move onto its own spot or the path")
+	b.charge = cost - 1
+	_check(not b.act("move", {"unit": 0, "cell": _cell_args(old)}) and u.cell == here, "it can't move without the Charge")
+	Game.new_game(["A", "B", "C"])
+	var reserve = Battle.new()
+	reserve.setup(Game.stage_by_id("nw1"), Game.bench_machines(), 777)
+	reserve.charge = 100000
+	_check(not reserve.act("move", {"unit": 0, "cell": _cell_args(Bot.best_cell(reserve, reserve.units[0]))}), "a creature in reserve can't be moved")
+
+	# A logged run with pressures and a move replays exactly.
+	Game.new_game(["A", "B", "C"])
+	var log := RunLog.new()
+	var id := Game.next_run_id()
+	log.open(id, "se1")
+	var run = Battle.new()
+	run.setup(Game.stage_by_id("se1"), Game.bench_machines(), 4242, 3, {"pressures": ["p_hardened", "p_stampede"]})
+	run.logger = log.write
+	run.log_start(id)
+	var moved := false
+	var t := 0
+	while not run.over and t < MAX_TICKS:
+		Bot.step(run)
+		if not moved and run.wave_idx >= 2 and run.units[0].deployed:
+			var mover = run.units[0]
+			var open: Array = run.placement_cells.filter(func(c): return run.placement_error(c, mover) == "" and c != mover.cell)
+			run.charge += run.move_cost(mover)
+			moved = run.act("move", {"unit": 0, "cell": _cell_args(open[0])})
+		if run.wave_idx >= 4 and run.waves_cleared >= 3:
+			run.act("retreat")
+			break
+		run.update(Battle.STEP)
+		t += 1
+	log.close({"stage": "se1", "victory": run.victory})
+	var data := Replay.load_run(log.path)
+	# The test hands the mover its fare, which a replay can't know about; give the replay the same.
+	var replayed = Battle.new()
+	replayed.setup(data["stage"], data["bench"], int(data["seed"]), int(data["tier"]), data["opts"])
+	var actions: Array = data["actions"]
+	var i := 0
+	while not replayed.over and replayed.tick <= run.tick + 5:
+		while i < actions.size() and int(actions[i]["tick"]) <= replayed.tick:
+			if String(actions[i]["action"]) == "move":
+				replayed.charge += replayed.move_cost(replayed.units[0])
+			replayed.act(String(actions[i]["action"]), actions[i]["args"])
+			i += 1
+		if replayed.over:
+			break
+		replayed.update(Battle.STEP)
+	_check(moved and data["opts"]["pressures"] == ["p_hardened", "p_stampede"] and int(data["tier"]) == 3
+		and replayed.tick == run.tick and replayed.charge == run.charge and replayed.core_hp == run.core_hp and replayed.waves_cleared == run.waves_cleared
+		and replayed.units[0].cell == run.units[0].cell, "a run with pressures and a move replays exactly from its log (tick %d)" % run.tick)
+
+
+func _check_pressures() -> void:
+	var seen := {}
+	for m in Game.mutators["mutators"]:
+		seen[String(m["id"])] = true
+	var sound := true
+	for p in Game.pressures():
+		sound = sound and not seen.has(String(p["id"])) and float(p.get("bonus", 0.0)) > 0.0 and String(p.get("desc", "")) != "" and Game.mutator(String(p["id"])) == p
+		seen[String(p["id"])] = true
+	_check(sound and Game.pressures().size() >= 4, "every pressure has its own id, a description and a bonus")
+	Game.new_game(["A", "B", "C"])
+	_check(not Game.pressures_open(), "pressures stay out of a new game's first launch")
+	var stage := Game.stage_by_id("se1")
+	var base = Battle.new()
+	base.setup(stage, Game.bench_machines(), 99, 2)
+	var hard = Battle.new()
+	hard.setup(stage, Game.bench_machines(), 99, 2, {"pressures": ["p_hardened", "p_brittle_core", "no_such_pressure"]})
+	_check(hard.pressure_ids == ["p_hardened", "p_brittle_core"] and hard.mutator_ids == base.mutator_ids and hard.waves.size() == base.waves.size(), "unknown pressures are dropped and the run's rolled conditions stay the same")
+	_check(is_equal_approx(hard.hp_mult, base.hp_mult * 1.3) and hard.core_max == base.core_max / 2, "pressures change the fight: tougher enemies, half a reactor")
+	var bonus := Game.pressure_bonus(hard.pressure_ids)
+	_check(is_equal_approx(bonus, 0.45) and is_equal_approx(float(hard.rules["xp_mult"]), float(base.rules.get("xp_mult", 1.0)) * 1.45)
+		and is_equal_approx(hard._mod_all("points_mult"), base._mod_all("points_mult") + 0.45), "and pay for it in XP and salvage")
+	_check(hard.summary()["pressures"] == hard.pressure_ids and is_equal_approx(float(hard.summary()["seconds"]), 0.0), "the summary names the pressures and the run's length")
+	var lost := Game.apply_results({"stage": stage, "victory": false, "rows": [], "leftover": 0, "points": {}, "core_hp": 0, "core_max": 10,
+		"waves_cleared": 2, "waves_total": 15, "pressures": ["p_hardened"]})
+	_check(Game.pressure_best("se1") == 0 and lost["pressures"] == ["p_hardened"], "a loss under pressure sets no record")
+	Game.apply_results({"stage": stage, "victory": true, "rows": [], "leftover": 0, "points": {}, "core_hp": 10, "core_max": 10,
+		"waves_cleared": 15, "waves_total": 15, "pressures": ["p_hardened", "p_plated"]})
+	Game.apply_results({"stage": stage, "victory": true, "rows": [], "leftover": 0, "points": {}, "core_hp": 10, "core_max": 10,
+		"waves_cleared": 15, "waves_total": 15, "pressures": ["p_hardened"]})
+	_check(Game.pressure_best("se1") == 2 and Game.pressures_open(), "a win records the most pressures a stage was cleared under")
+	var kept: Dictionary = JSON.parse_string(Game.save_text())
+	Game.save = kept
+	Game._normalize()
+	_check(Game.pressure_best("se1") == 2, "the record survives a save and load")
+
+
+func _check_salvage_replays() -> void:
+	Game.new_game(["A", "B", "C"])
+	var first := Game.stage_by_id("nw1")
+	var cls := Game.stage_type(first)
+	var cost := Game.stage_cost(first)
+	var price := Game.salvage_cost(first)
+	var rings: Array = Game.scavenge["stage_cost"]["salvage"]["ring"]
+	_check(price > 0 and rings[0] < rings[1] and rings[1] < rings[2], "replaying on salvage costs more in later rings")
+	Game.save["points"][cls] = 10 * price
+	_check(Game.stage_price(first)["kind"] == "cells", "a stage that hasn't been cleared always takes cells")
+	Game.pay_stage(first)
+	_win("nw1")
+	var cells := Game.cells()
+	var offer := Game.stage_price(first)
+	_check(offer["kind"] == "salvage" and int(offer["amount"]) == price and String(offer["type"]) == cls and Game.price_text(offer).contains("salvage"), "a cleared stage launches on its region's salvage")
+	Game.save["cells"] = 0
+	_check(Game.can_afford(first) and Game.pay_stage(first) and Game.points(cls) == 9 * price and Game.cells() == 0, "with no cells at all, and the salvage is spent instead")
+	var res := Game.apply_results({"stage": first, "victory": false, "rows": [], "leftover": 0, "points": {}, "core_hp": 0, "core_max": 20,
+		"waves_cleared": 0, "waves_total": 10})
+	var back := roundi(price * float(Game.scavenge["stage_cost"]["refund_min"]))
+	_check(int(res["refund"]) == back and res["refund_kind"] == "salvage" and Game.points(cls) == 9 * price + back and Game.cells() == 0, "a lost replay hands salvage back, not cells")
+	Game.save["cells"] = cells
+	Game.save["points"][cls] = price - 1
+	_check(Game.stage_price(first)["kind"] == "cells" and Game.pay_stage(first) and Game.cells() == cells - cost and Game.points(cls) == price - 1, "short of salvage, the replay takes cells as before")
+	res = _win("nw1")
+	_check(res["refund_kind"] == "cells" and int(res["refund"]) == 0, "a won replay keeps its price spent")
+	var finale := Game.stage_by_id("beacon")
+	Game.save["cleared"]["beacon"] = true
+	var each := Game.salvage_cost(finale)
+	for t in Game.type_order:
+		Game.save["points"][t] = each
+	Game.save["points"][Game.type_order[0]] = each - 1
+	_check(Game.stage_price(finale)["kind"] == "cells", "the finale needs enough of every element to run on salvage")
+	Game.save["points"][Game.type_order[0]] = each
+	Game.save["cells"] = 0
+	var total := 0
+	if Game.stage_price(finale)["kind"] == "salvage" and Game.stage_unlocked(finale) and Game.pay_stage(finale):
+		for t in Game.type_order:
+			total += Game.points(String(t))
+	else:
+		total = -1
+	_check(total == 0 or not Game.stage_unlocked(finale), "and then takes that much of each")
+
+
+func _check_daily() -> void:
+	_check(Game.daily_key(0) == "1970-01-01" and Game.daily_key(1797379200) == "2026-12-16" and Game.daily_key(1797379200 + 86399) == "2026-12-16"
+		and Game.daily_key(1797379200 + 86400) == "2026-12-17", "the daily defense changes at midnight UTC")
+	Game.new_game(["A", "B", "C"])
+	var cfg: Dictionary = Game.econ["daily"]
+	var same := JSON.stringify(Game.daily_spec("2026-12-16")) == JSON.stringify(Game.daily_spec("2026-12-16"))
+	var valid := true
+	var seeds := {}
+	var stages := {}
+	for day in 40:
+		var spec := Game.daily_spec("2027-01-%02d" % (day + 1))
+		var st := Game.stage_by_id(String(spec["stage"]))
+		seeds[int(spec["seed"])] = true
+		stages[String(spec["stage"])] = true
+		var per_class := {}
+		for m in spec["bench"]:
+			per_class[m["type"]] = int(per_class.get(m["type"], 0)) + 1
+			valid = valid and Game.models.has(String(m["model"])) and int(m["level"]) == int(cfg["level_base"]) + int(cfg["level_per_tier"]) * int(spec["tier"]) and int(m["id"]) < 0
+		valid = valid and not st.is_empty() and String(st.get("region", "")) != "" and not st.get("boss_stage", false)
+		valid = valid and int(spec["tier"]) >= int(cfg["tiers"][0]) and int(spec["tier"]) <= int(cfg["tiers"][1]) and int(spec["seed"]) > 0
+		valid = valid and (spec["bench"] as Array).size() == int(cfg["squad"]) and per_class.values().all(func(n): return n <= int(cfg["per_class"]))
+		valid = valid and (spec["pressures"] as Array).size() >= int(cfg["pressures"][0]) and (spec["pressures"] as Array).size() <= int(cfg["pressures"][1])
+		valid = valid and (spec["pressures"] as Array).all(func(id): return float(Game.mutator(String(id)).get("bonus", 0.0)) > 0.0)
+	_check(same and valid and seeds.size() >= 39 and stages.size() >= 10, "each day's defense is the same for everyone, valid, and different from other days (%d stages over 40 days)" % stages.size())
+
+	# Nothing from the save reaches a daily run: mastery, levels and the squad itself.
+	var spec := Game.daily_spec("2026-12-16")
+	var stage := Game.stage_by_id(String(spec["stage"]))
+	var opts := {"pressures": spec["pressures"], "plain": true}
+	var fresh = Battle.new()
+	fresh.setup(stage, spec["bench"], int(spec["seed"]), int(spec["tier"]), opts)
+	for t in Game.type_order:
+		Game.save["mastery"][t] = true
+	Game.save["route"] = Game.regions.map(func(r): return r["id"])
+	var veteran = Battle.new()
+	veteran.setup(stage, Game.daily_spec("2026-12-16")["bench"], int(spec["seed"]), int(spec["tier"]), opts)
+	var equal: bool = fresh.charge == veteran.charge and fresh.hp_mult == veteran.hp_mult and fresh.tier == veteran.tier and fresh.waves.size() == veteran.waves.size()
+	for i in fresh.units.size():
+		equal = equal and is_equal_approx(fresh.stat_damage(fresh.units[i]), veteran.stat_damage(veteran.units[i])) and fresh.units[i].model_id == veteran.units[i].model_id
+	var campaign = Battle.new()
+	campaign.setup(stage, spec["bench"], int(spec["seed"]), int(spec["tier"]))
+	_check(equal and veteran.plain and campaign.stat_damage(campaign.units[0]) > veteran.stat_damage(veteran.units[0]), "a veteran's save and a new one start the daily defense identically")
+
+	var s: Dictionary = cfg["score"]
+	var run := {"waves_cleared": 15, "waves_total": 15, "victory": true, "core_hp": 20, "core_max": 20, "leftover": 100000, "seconds": 0.0}
+	var ceiling := Game.daily_score(run)
+	_check(ceiling == 15 * int(s["wave"]) + int(s["win"]) + int(s["core"]) + int(s["charge_cap"]) + int(s["pace"]), "a perfect run scores every part in full (%d)" % ceiling)
+	var hurt := run.duplicate()
+	hurt["core_hp"] = 5
+	var slow := run.duplicate()
+	slow["seconds"] = 100000.0
+	var loss := {"waves_cleared": 14, "waves_total": 15, "victory": false, "core_hp": 0, "core_max": 20, "leftover": 100000, "seconds": 0.0}
+	_check(Game.daily_score(hurt) < ceiling and Game.daily_score(slow) == ceiling - int(s["pace"]) and Game.daily_score(loss) == 14 * int(s["wave"]), "reactor damage, a slow pace and a loss each cost score")
+
+	Game.new_game(["A", "B", "C"])
+	var before := Game.save_text()
+	var rows := []
+	for m in spec["bench"]:
+		rows.append({"m": m, "deployed": true, "damage": 100.0, "support": 0.0, "kills": 3, "xp": 500.0})
+	var sum := {"run_id": "D-1", "stage": stage, "victory": true, "leftover": 40, "rows": rows, "points": {"alkali": 50}, "cards": [], "reactions": {},
+		"mutators": [], "pressures": spec["pressures"], "seconds": 300.0, "core_hp": 18, "core_max": 20, "waves_cleared": 15, "waves_total": 15}
+	var res := Game.apply_daily(sum, "2026-12-16")
+	var after: Dictionary = JSON.parse_string(Game.save_text())
+	var daily: Dictionary = after["daily"]
+	after.erase("daily")
+	_check(JSON.stringify(after) == JSON.stringify(JSON.parse_string(before)) and (res["rows"] as Array).all(func(r): return int(r["levels_gained"]) == 0 and int(r["m"]["level"]) == int(spec["level"])),
+		"a daily run changes nothing in the campaign: no XP, salvage, cells or clears")
+	_check(int(daily["best"]) == Game.daily_score(sum) and res["daily"]["improved"] and int(res["daily"]["score"]) == Game.daily_best("2026-12-16"), "it keeps the day's best score")
+	sum["core_hp"] = 2
+	res = Game.apply_daily(sum, "2026-12-16")
+	_check(not res["daily"]["improved"] and int(res["daily"]["best"]) > int(res["daily"]["score"]) and int(Game.save["daily"]["tries"]) == 2, "a worse run doesn't lower it")
+	Game.apply_daily(sum, "2026-12-17")
+	_check(Game.daily_best("2026-12-16") == 0 and Game.daily_best("2026-12-17") == Game.daily_score(sum) and int(Game.save["daily"]["tries"]) == 1 and int(Game.save["daily"]["days"]) == 2, "a new day starts a new best")
+
+	# The real thing: the bot plays the start of today's spec, and its log replays exactly.
+	var log := RunLog.new()
+	var id := Game.next_run_id()
+	log.open(id, String(stage["id"]))
+	var b = Battle.new()
+	b.setup(stage, spec["bench"], int(spec["seed"]), int(spec["tier"]), opts)
+	b.logger = log.write
+	b.log_start(id)
+	var t := 0
+	while not b.over and t < MAX_TICKS:
+		Bot.step(b)
+		if b.wave_idx >= 4 and b.waves_cleared >= 3:
+			b.act("retreat")
+			break
+		b.update(Battle.STEP)
+		t += 1
+	log.close({"stage": stage["id"], "victory": b.victory})
+	var data := Replay.load_run(log.path)
+	var r := Replay.run_headless(data)
+	_check(r["match"] and data["opts"]["plain"] and Game.daily_score(b.summary()) == b.waves_cleared * int(s["wave"]), "a daily run replays exactly from its log, and a retreat scores its waves")
+
+
+func _check_defense_sound() -> void:
+	var bank = load(DefenseSfx.BANK_PATH)
+	var missing := []
+	for cue in DefenseSfx.CUES:
+		if bank == null or not bank.clips.has(DefenseSfx.CUES[cue][0]):
+			missing.append(cue)
+	_check(bank != null and missing.is_empty(), "every defense cue has a baked clip %s" % str(missing))
+	# The opening waves of a bot run: everything the battle announces must be a cue the player knows.
+	Game.new_game(["A", "B", "C"])
+	var heard := {}
+	var b = Battle.new()
+	b.setup(Game.stage_by_id("se1"), Game.bench_machines(), 31, 3)
+	b.cue.connect(func(cue_name): heard[cue_name] = true)
+	var t := 0
+	while not b.over and t < MAX_TICKS:
+		Bot.step(b)
+		if b.wave_idx >= 5 and b.waves_cleared >= 4:
+			b.act("retreat")
+			break
+		b.update(Battle.STEP)
+		t += 1
+	var unknown := heard.keys().filter(func(cue_name): return not DefenseSfx.CUES.has(cue_name))
+	for r in Game.reactions["reactions"]:
+		if not DefenseSfx.CUES.has("reaction_" + String(r["effect"])):
+			unknown.append("reaction_" + String(r["effect"]))
+	_check(unknown.is_empty() and heard.has("wave") and heard.has("kill") and heard.has("deploy") and heard.has("wave_clear") and heard.has("defeat"),
+		"a defense only raises cues the sound player knows %s (heard %s)" % [str(unknown), str(heard.keys())])
+	var cf_before := Game.defense_sound()
+	Game.set_defense_sound(false)
+	var off := not Game.defense_sound()
+	Game.set_defense_sound(true)
+	_check(cf_before and off and Game.defense_sound(), "defense sound can be switched off and on")
 
 
 # --- balance ----------------------------------------------------------------
