@@ -204,6 +204,9 @@ python3 tools/test.py balance --ring=2 --squad=Na:30,Cu:30,Cl:30,Si:28,Ne:28,U:2
 python3 tools/test.py campaign         # play all 49 defenses and 16 field chapters, recruiting and paying for each attempt
 python3 tools/test.py ui               # headless click-through playtest
 python3 tools/test.py campaign --tier-hp=1,1.05,1.1,1,1.05,1.1,1,1.05   # try other per-region health steps
+python3 tools/balance/lab.py run --positions positions.json --plan natural --out natural.jsonl  # bot difficulty from real squads on fixed seeds (docs/BALANCE_LAB.md)
+godot --headless --path . --script tools/balance/daily_sweep.gd -- --days=32  # whether each day's issued squad can clear its daily
+node tools/web/browser_bench.mjs input  # the browser build in Chrome: Set Out, pointer lock, walking and turning (docs/PERFORMANCE.md)
 godot --headless --fixed-fps 60 --script tools/playtest/third_person.gd  # field camera, cover, cockpit, companion and all four loadouts
 godot --headless --script tools/playtest/shardwing_fps.gd  # flight, aiming, dodge and recovery
 godot --headless --script tools/playtest/shardwing_td.gd   # wave composition, movement and targeting
@@ -222,7 +225,8 @@ godot --path . -- --presentation-test=/tmp/towers_presentation  # all 358 forms 
 
 `balance` runs one Godot process per stage in parallel. Add `--log=1` to write bot run logs you can inspect.
 The campaign bot plays every stage on a fresh seed, so one run can lose a stage five times that the next run clears
-at once. Judge a balance change from three or four campaign runs, not one.
+at once. Judge a balance change from three or four campaign runs, not one, or replay the same battles before and
+after with the [difficulty lab](docs/BALANCE_LAB.md).
 Dev modes never touch your real save.
 
 ### Not yet (from the design doc)

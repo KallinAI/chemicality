@@ -2013,7 +2013,15 @@ func _campaign_play(stage: Dictionary, tag: String) -> bool:
 	if not Game.pay_stage(stage):
 		return false
 	_pick_bench(stage)
+	var position := _position(stage, tag) if opts.has("positions") else {}
 	var b = _play(stage, Game.bench_machines())
+	if opts.has("positions"):
+		position["result"] = {"seed": b.run_seed, "win": b.victory, "core": b.core_hp, "core_max": b.core_max,
+			"waves": b.waves_cleared, "waves_total": b.waves.size(), "mutators": b.mutator_ids}
+		var f := FileAccess.open(String(opts["positions"]), FileAccess.READ_WRITE if FileAccess.file_exists(String(opts["positions"])) else FileAccess.WRITE)
+		f.seek_end()
+		f.store_line(JSON.stringify(position))
+		f.close()
 	var res := Game.apply_results(b.summary())
 	var squad := []
 	for r in res["rows"]:
@@ -2033,6 +2041,14 @@ func _campaign_play(stage: Dictionary, tag: String) -> bool:
 		(res["cards"] as Array).size(), react, float(career[-1]) / 1000.0, " ".join(squad), extra])
 	_recruit_all()
 	return res["victory"]
+
+
+## --positions=<file>: each attempt's squad as it starts, for the difficulty lab (tools/balance/lab.py).
+func _position(stage: Dictionary, tag: String) -> Dictionary:
+	var rid := String(stage.get("region", ""))
+	return {"stage": stage["id"], "tag": tag, "tier": Game.region_tier(rid) if rid != "" else 0,
+		"regions_done": Game.regions_completed(), "mastery": (Game.save["mastery"] as Dictionary).keys(),
+		"bench": Game.bench_machines().map(func(m): return {"model": m["model"], "type": m["type"], "level": m["level"], "xp": m["xp"]})}
 
 
 ## One scavenge run in the region being worked on (or the stage's own), played by the scavenge bot.

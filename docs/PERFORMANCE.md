@@ -15,6 +15,25 @@ Pass development flags after `--`:
 
 Before export, build.py verifies `tools/art/portrait_bounds.py --check` and `tools/performance_resources.py --check`. Regenerate the corresponding data whenever source art framing or preload dependencies change.
 
+## Browser benchmark
+
+Desktop and headless runs miss WebGL shader compiles and browser input stalls. Before a deploy,
+run the exported build in headless Chrome on the media server's GPU, each mode in a fresh profile:
+
+```sh
+node tools/web/browser_bench.mjs scavenge --chapters=1,2,14  # field preparation, first frames and combat
+node tools/web/browser_bench.mjs nav                         # every screen, with the navigation checks
+node tools/web/browser_bench.mjs input                       # camp, Set Out, pointer lock, walking and turning
+```
+
+It serves `export/site` the way the Worker does (`--site=https://vanillak.games` tests the live site
+instead; requests to `/api/` are refused, so nothing is uploaded). `--cpu=4` throttles the CPU, and
+`--trace-shaders` logs each WebGL program link over 6 ms with its defines. A mode fails on a script
+error, a failed navigation check or not finishing; `input` also fails on a long task or a frame over
+100 ms while walking and turning. `scavenge` and `nav` quit the game when they finish, and Godot's
+audio shutdown can then throw a `currentTime` TypeError; errors after completion are printed and
+ignored.
+
 `TIMING` records separate script/resource loads, screen construction, shader realization, preparation draws and gameplay. `PHASES` splits update, draw and time between frames. Assess preparation duration alongside playable-frame latency: moving a stall before Set Out does not make loading responsive.
 
 ## Scavenge movement and browser lighting

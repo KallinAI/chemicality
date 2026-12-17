@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""List online playtests, download a JSONL run for the replay tool, or summarise them all (--report)."""
+"""List online playtests, download a JSONL run for the replay tool, summarise them all (--report), or save
+them all for the difficulty lab (--dump DIR, see tools/balance/lab.py)."""
 import argparse
 import json
 from datetime import datetime, timezone
@@ -11,8 +12,7 @@ from report import render, summarise
 PAGE = 20
 
 
-def stored_logs(api, stage=None, days=None, now=None):
-    """Every stored run log, oldest first."""
+def _filter(stage=None, days=None, now=None):
     where, params = [], []
     if stage:
         where.append("stage = ?")
@@ -21,15 +21,36 @@ def stored_logs(api, stage=None, days=None, now=None):
         now = now if now is not None else datetime.now(timezone.utc).timestamp()
         where.append("created_at >= ?")
         params.append(int((now - days * 86400) * 1000))
-    clause = "WHERE " + " AND ".join(where) if where else ""
+    return ("WHERE " + " AND ".join(where) if where else ""), params
+
+
+def stored_rows(api, columns, stage=None, days=None, now=None):
+    """Every stored run, oldest first, with the given columns."""
+    clause, params = _filter(stage, days, now)
     offset = 0
     while True:
-        rows = api.query(f"SELECT log FROM runs {clause} ORDER BY created_at, id LIMIT ? OFFSET ?", params + [PAGE, offset])
-        for row in rows:
-            yield row["log"]
+        rows = api.query(f"SELECT {columns} FROM runs {clause} ORDER BY created_at, id LIMIT ? OFFSET ?", params + [PAGE, offset])
+        yield from rows
         if len(rows) < PAGE:
             return
         offset += PAGE
+
+
+def stored_logs(api, stage=None, days=None, now=None):
+    """Every stored run log, oldest first."""
+    for row in stored_rows(api, "log", stage, days, now):
+        yield row["log"]
+
+
+def dump(api, out, stage=None, days=None):
+    """Save each stored run as <id>.jsonl, plus index.json with when and on which build it was played."""
+    out.mkdir(parents=True, exist_ok=True)
+    index = []
+    for row in stored_rows(api, "id, created_at, build, stage, complete, truncated, log", stage, days):
+        (out / f'{row["id"]}.jsonl').write_text(row["log"])
+        index.append({k: row[k] for k in ("id", "created_at", "build", "stage", "complete", "truncated")})
+    (out / "index.json").write_text(json.dumps(index, indent=1) + "\n")
+    return len(index)
 
 
 def main():
@@ -40,7 +61,8 @@ def main():
     parser.add_argument("--run", help="Download this online run UUID")
     parser.add_argument("--output", type=Path, help="JSONL destination for --run")
     parser.add_argument("--report", action="store_true", help="Summarise stored runs: win rates, where runs die, pick rates")
-    parser.add_argument("--days", type=int, help="With --report, only runs from the last N days")
+    parser.add_argument("--dump", type=Path, metavar="DIR", help="Save every stored run (with --stage/--days, just those) to DIR")
+    parser.add_argument("--days", type=int, help="With --report or --dump, only runs from the last N days")
     parser.add_argument("--json", type=Path, help="With --report, also save the summary as JSON (logs are deleted after 30 days)")
     args = parser.parse_args()
     if not 1 <= args.limit <= 100:
@@ -48,6 +70,9 @@ def main():
     if bool(args.run) != bool(args.output):
         parser.error("use --run and --output together")
     api = Cloudflare(args.token_file)
+    if args.dump:
+        print(f"Saved {dump(api, args.dump, args.stage, args.days)} runs to {args.dump}")
+        return
     if args.report:
         summary = summarise(stored_logs(api, args.stage, args.days))
         if args.json:
