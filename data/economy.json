@@ -59,13 +59,15 @@
   "bounty_scaling": 0.6,
   "start_charge_bonus": 15,
   "daily": {
-    "_doc": "The daily defense: one stage with the same seed, squad and pressures for everyone. Squad level = level_base + level_per_tier * tier. Score rewards waves held, reactor health, unspent Charge and pace; nothing from the save counts.",
-    "squad": 6,
+    "_doc": "Everyone plays the same daily defense. Opening sets the number of affordable deployments. Max stage HP caps the map multiplier before tier and pressure scaling.",
+    "squad": 8,
+    "opening": 3,
+    "max_stage_hp": 1.1,
     "per_class": 2,
     "tiers": [2, 7],
     "level_base": 10,
     "level_per_tier": 6,
-    "pressures": [1, 2],
+    "pressures": [1, 1],
     "score": {"wave": 100, "win": 1500, "core": 1500, "charge_cap": 500, "pace": 1000, "par_per_wave": 45}
   }
 }

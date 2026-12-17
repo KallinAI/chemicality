@@ -862,8 +862,8 @@ func open_daily() -> void:
 	UI.rule(root, 132, 54, 376, UI.ACCENT)
 	root.add_child(UI.place(UI.label("%s  /  %s" % [stage["name"], Game.stage_place(stage)], 10, col.lightened(0.25)), 132, 60, 376, 14))
 	var wcfg := Game.wave_config(stage, int(spec["tier"]))
-	var brief := "%d waves, region step %d of 8. The same seed, squad and pressures for everyone today. It costs nothing and changes nothing in your campaign." % [int(wcfg["count"]), int(spec["tier"]) + 1]
-	root.add_child(UI.place(UI.wrap_label(brief, 376, 8, UI.DIM), 132, 76, 376, 24))
+	var brief := "%d waves, region step %d of 8. Free to retry. Your campaign stays unchanged.\nDeploy up to %d creatures before wave 1. The first two counter the local element." % [int(wcfg["count"]), int(spec["tier"]) + 1, int(Game.econ["daily"]["opening"])]
+	root.add_child(UI.place(UI.wrap_label(brief, 376, 8, UI.DIM), 132, 75, 376, 27))
 	var names := []
 	for m in spec["bench"]:
 		names.append("%s%s" % [UI.salvage_icon(String(m["type"])), m["name"]])
@@ -875,7 +875,7 @@ func open_daily() -> void:
 	for id in spec["pressures"]:
 		var p := Game.mutator(String(id))
 		conds.append("{%s} %s: %s" % [String(p.get("icon", "wave")), p["name"], p["desc"]])
-	root.add_child(UI.place(UI.label("PRESSURES", 7, UI.ACCENT), 132, 142, 376, 10))
+	root.add_child(UI.place(UI.label("PRESSURE", 7, UI.ACCENT), 132, 142, 376, 10))
 	var pressure_text := UI.rich("   ".join(conds), 8, UI.WARN)
 	pressure_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	root.add_child(UI.place(pressure_text, 132, 153, 376, 24))
@@ -895,6 +895,7 @@ func open_daily() -> void:
 	var play := UI.primary(UI.button("PLAY TODAY'S DEFENSE" if best == 0 else "PLAY AGAIN", func():
 		close_daily()
 		goto("stage", {"stage": stage, "daily": spec}), 9), UI.WARN)
+	play.focus_mode = Control.FOCUS_ALL
 	root.add_child(UI.place(play, 348, 312, 160, 22))
 	play.grab_focus()
 

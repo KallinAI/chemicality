@@ -1759,7 +1759,7 @@ func _check_daily() -> void:
 	var seeds := {}
 	var stages := {}
 	for day in 40:
-		var spec := Game.daily_spec("2027-01-%02d" % (day + 1))
+		var spec := Game.daily_spec(Game.daily_key(1797379200 + day * 86400))
 		var st := Game.stage_by_id(String(spec["stage"]))
 		seeds[int(spec["seed"])] = true
 		stages[String(spec["stage"])] = true
@@ -1770,7 +1770,8 @@ func _check_daily() -> void:
 		valid = valid and not st.is_empty() and String(st.get("region", "")) != "" and not st.get("boss_stage", false)
 		valid = valid and int(spec["tier"]) >= int(cfg["tiers"][0]) and int(spec["tier"]) <= int(cfg["tiers"][1]) and int(spec["seed"]) > 0
 		valid = valid and (spec["bench"] as Array).size() == int(cfg["squad"]) and per_class.values().all(func(n): return n <= int(cfg["per_class"]))
-		valid = valid and (spec["pressures"] as Array).size() >= int(cfg["pressures"][0]) and (spec["pressures"] as Array).size() <= int(cfg["pressures"][1])
+		valid = valid and spec["pressures"].size() == 1
+		valid = valid and spec["bench"].slice(0, 2).map(func(m): return m["type"]) == Game.counters_of(Game.stage_type(st))
 		valid = valid and (spec["pressures"] as Array).all(func(id): return float(Game.mutator(String(id)).get("bonus", 0.0)) > 0.0)
 	_check(same and valid and seeds.size() >= 39 and stages.size() >= 10, "each day's defense is the same for everyone, valid, and different from other days (%d stages over 40 days)" % stages.size())
 
@@ -1792,6 +1793,16 @@ func _check_daily() -> void:
 	campaign.setup(stage, spec["bench"], int(spec["seed"]), int(spec["tier"]))
 	_check(equal and veteran.plain and campaign.stat_damage(campaign.units[0]) > veteran.stat_damage(veteran.units[0]), "a veteran's save and a new one start the daily defense identically")
 
+	_check(fresh.mutator_ids.is_empty() and fresh.pressure_ids == spec.pressures and fresh.units.size() == 8,
+		"the daily issues a full squad and only the advertised pressure")
+	var opening_cost := 0
+	for i in 3:
+		opening_cost += fresh.deploy_cost(fresh.units[i])
+		_check(fresh.deploy(fresh.units[i], Bot.best_cell(fresh, fresh.units[i])), "daily opening can afford deployment %d" % (i + 1))
+	_check(opening_cost + fresh.charge == veteran.charge and fresh.deploys == 3, "the three opening placements pay normal costs")
+	var expected_hp := float(cfg.max_stage_hp) * float(fresh.wave_cfg.hp_scale) * float(fresh.enemy_mod.hp_mult) * Game.tier_hp(fresh.tier)
+	_check(float(stage.hp_mult) > float(cfg.max_stage_hp) and is_equal_approx(fresh.hp_mult, expected_hp),
+		"the two-lane daily caps the map's extra health before tier and pressure scaling")
 	var s: Dictionary = cfg["score"]
 	var run := {"waves_cleared": 15, "waves_total": 15, "victory": true, "core_hp": 20, "core_max": 20, "leftover": 100000, "seconds": 0.0}
 	var ceiling := Game.daily_score(run)
@@ -1823,7 +1834,7 @@ func _check_daily() -> void:
 	Game.apply_daily(sum, "2026-12-17")
 	_check(Game.daily_best("2026-12-16") == 0 and Game.daily_best("2026-12-17") == Game.daily_score(sum) and int(Game.save["daily"]["tries"]) == 1 and int(Game.save["daily"]["days"]) == 2, "a new day starts a new best")
 
-	# The real thing: the bot plays the start of today's spec, and its log replays exactly.
+	# The bot lost the original December 16 draw on wave eight. Play through the boss.
 	var log := RunLog.new()
 	var id := Game.next_run_id()
 	log.open(id, String(stage["id"]))
@@ -1833,16 +1844,16 @@ func _check_daily() -> void:
 	b.log_start(id)
 	var t := 0
 	while not b.over and t < MAX_TICKS:
-		Bot.step(b)
-		if b.wave_idx >= 4 and b.waves_cleared >= 3:
-			b.act("retreat")
-			break
+		if t % 6 == 0:
+			Bot.step(b)
 		b.update(Battle.STEP)
 		t += 1
+	_check(b.victory and b.waves_cleared == b.waves.size(), "the issued squad can clear the December 16 daily")
 	log.close({"stage": stage["id"], "victory": b.victory})
 	var data := Replay.load_run(log.path)
 	var r := Replay.run_headless(data)
-	_check(r["match"] and data["opts"]["plain"] and Game.daily_score(b.summary()) == b.waves_cleared * int(s["wave"]), "a daily run replays exactly from its log, and a retreat scores its waves")
+	_check(r["match"] and data["opts"]["plain"] and Game.daily_score(b.summary()) > b.waves_cleared * int(s["wave"]),
+		"a complete daily victory replays exactly from the log and earns a clear bonus")
 
 
 func _check_defense_sound() -> void:

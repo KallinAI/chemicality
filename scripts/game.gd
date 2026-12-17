@@ -1597,10 +1597,17 @@ func daily_spec(key: String) -> Dictionary:
 	var level := int(cfg["level_base"]) + int(cfg["level_per_tier"]) * tier
 	var ids := models.keys()
 	ids.sort()
+	var counters := counters_of(stage_type(stage))
 	var per_class := {}
 	var bench := []
 	while bench.size() < int(cfg["squad"]) and not ids.is_empty():
-		var id := String(ids.pop_at(r.randi() % ids.size()))
+		# Each native type has two counters. Issue one of each before filling the other slots.
+		var eligible := ids
+		if bench.size() < counters.size():
+			var counter: String = counters[bench.size()]
+			eligible = ids.filter(func(id): return models[id]["class"] == counter)
+		var id := String(eligible[r.randi() % eligible.size()])
+		ids.erase(id)
 		var cls := String(models[id]["class"])
 		if int(per_class.get(cls, 0)) >= int(cfg["per_class"]):
 			continue

@@ -72,6 +72,13 @@ static func _spark_mesh() -> QuadMesh:
 	return spark
 
 
+func prepare_sample(at: Vector3) -> void:
+	# Even an idle lamp selects the point-light shader for nearby samples.
+	_lamp.hide()
+	multimesh.set_instance_transform(0, Transform3D(Basis.IDENTITY, at))
+	multimesh.visible_instance_count = 1
+
+
 func begin(shot: Dictionary) -> void:
 	event = shot
 	target = shot.to

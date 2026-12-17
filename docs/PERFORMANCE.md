@@ -17,6 +17,35 @@ Before export, build.py verifies `tools/art/portrait_bounds.py --check` and `too
 
 `TIMING` records separate script/resource loads, screen construction, shader realization, preparation draws and gameplay. `PHASES` splits update, draw and time between frames. Assess preparation duration alongside playable-frame latency: moving a stall before Set Out does not make loading responsive.
 
+## Scavenge movement and browser lighting
+
+Run `godot --headless --fixed-fps 60 --script tools/playtest/third_person.gd`
+to check a close pass and a turn along cover. The test compares successive
+camera directions and offsets from the moving player. A consistent frame
+rate alone missed an 82° turn in one frame on seed 198. The two chapter
+routes in `tools/playtest/scavenge_chapters.gd` also check the aim point
+and sight line throughout play.
+
+In a fresh browser, run `--scavenge-performance --perf-chapters=1,2,14`.
+Keep the same tab through all three fields. The first field picks sun
+shadows and ambient occlusion for the session. Resolution and antialiasing
+can recover independently. Switching lighting after recovery used to force
+WebGL to compile fresh programs when the player first turned past cover.
+Check the first field as well as the return to full resolution. The
+navigation test forces a slow first load and checks lighting after recovery.
+
+On the media server in Chrome at 1280×720 with a GeForce RTX 3060, one
+release candidate run started at 640×360 and returned to 1280×720 for
+chapters 2 and 14. There was one frame over 50 ms in 2,700 sampled frames,
+57 ms at the start of chapter 1. The last two fields took 4.2 and 4.1
+seconds to prepare. The first took 14.5 seconds. Times exclude the initial
+game download and depend on browser and driver caches.
+
+Also click Set Out from camp and check pointer lock before walking and
+turning. Chrome can pause briefly while taking the mouse. In one run the
+first frame interval was 217 ms and the following movement sample averaged
+60 FPS. The scripted chapter test runs without a click and misses this step.
+
 ## December 15, 2026 Scavenge checks
 
 The first enabled Set Out button emits `scavenge.ready` with times in seconds.

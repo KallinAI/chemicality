@@ -122,6 +122,10 @@ func run() -> void:
 			field._track_frame_pacing(1.0 / 120)
 		check(main.field_decode_usec == 0 and field.world_view.msaa_3d == Viewport.MSAA_2X,
 			"sustained fast frames recover quality and clear the next field's slow start")
+		if field.prepare_web_draws:
+			for frame in 2400:
+				field._track_frame_pacing(1.0 / 120)
+			check(not field.field_environment.ssao_enabled, "resolution recovery keeps the prepared browser lighting")
 		var timing: Dictionary = main.last_field_load
 		check(not timing.is_empty() and timing.total > 0.0 and is_equal_approx(
 			timing.total, timing.open + timing.field + timing.creatures + timing.draw),
@@ -134,6 +138,13 @@ func run() -> void:
 		field.sim.hp = 100000
 		field.keys = {KEY_RIGHT: true, field.KEY_MOUSE_FIRE: true}
 		await sample(240, "scavenge.combat")
+		if field.prepare_web_draws:
+			await main.goto("scavenge", {"region": "nw", "seed": 198, "wild": ""})
+			field = main.current
+			while field.overlay.deploy.disabled:
+				await get_tree().process_frame
+			check(not field.world.get_node("Sun").shadow_enabled and not field.field_environment.ssao_enabled,
+				"subsequent fields reuse the prepared browser lighting")
 		await main.goto("hub")
 	print("NAVIGATION complete failures=", failures)
 	main.current.queue_free()

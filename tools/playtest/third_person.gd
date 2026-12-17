@@ -83,6 +83,30 @@ func check_loadout(seed_value: int, kind: String) -> void:
 	check(spinning == (kind == "neon"), "Unexpected rotor motion for " + kind)
 
 
+func check_turning(seed_value: int, frames: int) -> void:
+	# The two routes cross a creature at point-blank range and turn past
+	# a contact in cover. Check the camera on both entry and release.
+	var field = await deploy(seed_value)
+	field._begin()
+	var last_offset := Vector3.ZERO
+	var last_view := Vector3.ZERO
+	var shift := 0.0
+	var angle := 0.0
+	for frame in frames:
+		field.sim.hp = field.sim.max_hp
+		field.keys = {KEY_W: frame < 240 or frame > 470, KEY_D: frame >= 240 and frame < 470, KEY_RIGHT: frame >= 80}
+		field._process(1.0 / 60.0)
+		var offset: Vector3 = field.camera.position - field.sim.eye_position()
+		var view: Vector3 = -field.camera.basis.z
+		if frame > 0:
+			shift = maxf(shift, offset.distance_to(last_offset))
+			angle = maxf(angle, rad_to_deg(view.angle_to(last_view)))
+		last_offset = offset
+		last_view = view
+	check(field.sim.state == "playing" and field.sim.time > frames / 60.0 - 0.1, "Movement test ended before the close pass")
+	check(shift < 0.40 and angle < 5.0, "Seed %d camera jumped %.2f m or %.2f degrees in one frame" % [seed_value, shift, angle])
+
+
 func run() -> void:
 	game = root.get_node("Game")
 	game.persist = false
@@ -143,6 +167,8 @@ func run() -> void:
 	for i in 20:
 		field._present_camera(STEP)
 	check(field._showing_pilot() and field.shoulder.reach > 0.97, "Shoulder view did not recover in open space")
+	await check_turning(198, 240)
+	await check_turning(2116, 560)
 	field = await deploy(205)
 	field._begin()
 	check(field.sim.weapon.has("scope_fov") and field._showing_pilot(), "Scoped field did not retain the camera choice")
@@ -182,7 +208,7 @@ func run() -> void:
 	await check_loadout(200, "neon")
 	await check_loadout(198, "cinder")
 	game.field_first_person_enabled = false
-	print("Third person: armory, aim, pause, cover, scope, crash, companion and all four loadouts. Failures: ", failures)
+	print("Third person: armory, aim, pause, cover, turning, scope, crash, companion and all four loadouts. Failures: ", failures)
 	main.queue_free()
 	await process_frame
 	OS.delay_msec(650)

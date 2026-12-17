@@ -56,7 +56,7 @@ func _build() -> void:
 	if Game.pressures_open():
 		var best := Game.daily_best(Game.daily_key())
 		var daily := UI.button("Daily  %d" % best if best > 0 else "Daily defense", func(): main.open_daily(), 8)
-		daily.tooltip_text = "One defense a day with the same seed, squad and pressures for everyone. Scored on how well you play it, not on your save."
+		daily.tooltip_text = "Everyone gets the same squad and one pressure. Retry for free to beat your daily score."
 		add_child(UI.place(daily, 306, 6, 82, 20))
 	journal_button = UI.button("Journal", func(): main.goto("journal"), 8)
 	journal_button.tooltip_text = "Story and field notes from your journey."

@@ -333,8 +333,8 @@ func _notification(what: int) -> void:
 # --- Setup ------------------------------------------------------------------
 
 ## `tier_override` < 0 uses the region's saved wave set; replays pass its logged tier.
-## `opts`: {"pressures": [ids]} adds opt-in conditions; {"plain": true} leaves out the save's
-## masteries so everyone plays the same run (the daily run).
+## A plain run uses the daily opening and health limit, with only the issued pressures.
+## This is also recorded for replay, independent of the player's campaign masteries.
 func setup(stage_def: Dictionary, bench: Array, seed_value: int = 0, tier_override: int = -1, opts: Dictionary = {}) -> void:
 	run_seed = seed_value if seed_value != 0 else (randi() % 2000000000) + 1
 	rng.seed = run_seed
@@ -344,8 +344,9 @@ func setup(stage_def: Dictionary, bench: Array, seed_value: int = 0, tier_overri
 	upgrades = Game.upgrades
 	region_type = Game.stage_type(stage)
 	tier = tier_override if tier_override >= 0 else (Game.region_tier(String(stage["region"])) if String(stage.get("region", "")) != "" else 0)
-	mutator_ids = Game.roll_mutators(stage, run_seed, tier)
 	plain = bool(opts.get("plain", false))
+	# The daily panel advertises its one condition. Campaign rolls can double it or add a second penalty.
+	mutator_ids = [] if plain else Game.roll_mutators(stage, run_seed, tier)
 	pressure_ids = (opts.get("pressures", []) as Array).filter(func(id): return not Game.mutator(String(id)).is_empty())
 	_apply_conditions(mutator_ids + pressure_ids)
 	var bonus := Game.pressure_bonus(pressure_ids)
@@ -366,7 +367,10 @@ func setup(stage_def: Dictionary, bench: Array, seed_value: int = 0, tier_overri
 	wave_cfg["elite_affixes_add"] = int(rules.get("elite_affixes_add", 0))
 	hp_growth = float(wave_cfg.get("hp_growth", econ.get("wave_hp_growth", 0.12)))
 	var in_region := String(stage.get("region", "")) != ""
-	hp_mult = float(stage.get("hp_mult", 1.0)) * float(wave_cfg.get("hp_scale", 1.0)) * float(enemy_mod["hp_mult"]) \
+	var stage_hp := float(stage.get("hp_mult", 1.0))
+	if plain:
+		stage_hp = minf(stage_hp, float(econ["daily"]["max_stage_hp"]))
+	hp_mult = stage_hp * float(wave_cfg.get("hp_scale", 1.0)) * float(enemy_mod["hp_mult"]) \
 		* (Game.tier_hp(tier) if in_region else 1.0)
 	econ_f = clampf(1.0 + float(econ.get("bounty_scaling", 0.0)) * (hp_mult - 1.0), 1.0, 3.0)
 	core_max = maxi(1, roundi(int(econ["core_hp"]) * float(rules.get("core_mult", 1.0))))
@@ -416,6 +420,8 @@ func setup(stage_def: Dictionary, bench: Array, seed_value: int = 0, tier_overri
 	# Opening Charge: enough to deploy 1 creature with ring-1 waves, 2 with ring 2, 3 with ring 3 and the
 	# finale, and at least one per lane.
 	var opening := clampi(maxi(Game.stage_ring(stage, tier), lanes.size()), 1, 3) if not stage.get("finale", false) else 3
+	if plain:
+		opening = int(econ["daily"]["opening"])
 	var base_max := 0.0
 	for u in units:
 		base_max = maxf(base_max, float(econ["deploy_base"]) + float(econ["deploy_per_level"]) * Game.level_growth(u.level))

@@ -211,6 +211,7 @@ var settled_at := -10.0
 var beacon_ring: MeshInstance3D
 var seen := PackedByteArray()
 static var _burst_mesh: BoxMesh
+static var _web_lighting := {}
 static var _web_combat_warmed := false
 static var _web_shield_warmed := false
 static var _warmed_surfaces := {}
@@ -377,8 +378,15 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 	world_view.size = play_size
 	world_view.get_parent().show()
 	_set_world_rendering(false)
+	# Draw the actual shoulder view at play resolution behind the armory.
+	# A first-person preview leaves the pilot and nearby surfaces cold.
+	if prepare_web_draws:
+		_present_camera(0.0, true)
 	if not await preparation.draw_view():
 		return
+	if prepare_web_draws:
+		shoulder.reset()
+		_present_camera(0.0)
 	Perf.mark("scavenge.deploy_ready")
 	field_ready_at = Time.get_ticks_usec()
 	armory.finish_preparation()
@@ -416,8 +424,17 @@ func _build_world_view(tid: String) -> Vector2i:
 	world_view.add_child(world)
 	call_trail = CompanionTrail.new()
 	world.add_child(call_trail)
-	field_environment = FieldLighting.build(world, maxi(0, Visuals.ORDER.find(tid)), sim.forward(), not light_start)
-	field_environment.ssao_enabled = render_scale >= 1.5
+	var shadows := not light_start
+	var occlusion := render_scale >= 1.5
+	if prepare_web_draws:
+		# The browser caches warmed surfaces across fields. Changing either
+		# lighting mode invalidates those programs on the first turn past cover.
+		if _web_lighting.is_empty():
+			_web_lighting = {"shadows": shadows, "occlusion": occlusion}
+		shadows = _web_lighting.shadows
+		occlusion = _web_lighting.occlusion
+	field_environment = FieldLighting.build(world, maxi(0, Visuals.ORDER.find(tid)), sim.forward(), shadows)
+	field_environment.ssao_enabled = occlusion
 	camera = Camera3D.new()
 	camera.fov = BASE_FOV
 	camera.near = 0.05
@@ -538,8 +555,16 @@ func _warm_web_combat() -> void:
 		await _add_web_effect_samples(samples)
 		if preparation.cancelled:
 			return
+		# Distant effects also need the WebGL variant with no point light in range.
+		muzzle_light.hide()
+		var trail := CompanionTrail.new()
+		trail.multimesh.set_instance_transform(0, Transform3D(Basis.IDENTITY, Vector3(0, 1, 0)))
+		trail.multimesh.visible_instance_count = 1
+		samples.add_child(trail)
+		samples.add_child(_spark_burst(Vector3(0.6, 0.7, 1.5), SHOT_COLOR, 3, 0.06, 2.0))
 		if not await preparation.draw_view():
 			return
+		muzzle_light.show()
 	_web_combat_warmed = true
 	muzzle_light.light_energy = 0.0
 	samples.queue_free()
@@ -593,6 +618,9 @@ func _warm_web_field() -> void:
 
 
 func _add_web_effect_samples(samples: Node3D) -> void:
+	var cast := CompanionCast.new("", Color.WHITE)
+	cast.prepare_sample(Vector3(0, 0.9, 1.0))
+	samples.add_child(cast)
 	Perf.mark("scavenge.warm_effect", {"effect": "projectile"})
 	samples.add_child(SpitView.new({"id": 0, "kind": "crawler", "pos": Vector2(-0.6, 1.5), "vel": Vector2.RIGHT}))
 	if not await preparation.draw_view():
@@ -697,9 +725,9 @@ func _warm_field_materials() -> void:
 			"variant": _material_variant(material).hash(), "instanced": surface.instanced})
 		if not await preparation.draw_view():
 			return
-		# Never mark a cancelled preparation as complete. A different material
-		# variant in a later region still gets its own rehearsal.
-		_warmed_surfaces[surface.key] = true
+		# Godot releases the generated shader with its last built-in material.
+		# Retain one example per variant so the next field can reuse it.
+		_warmed_surfaces[surface.key] = material.shader if material is ShaderMaterial else material
 		sample.hide()
 	samples.queue_free()
 	muzzle_light.light_energy = 0.0
@@ -2026,8 +2054,7 @@ func _track_frame_pacing(dt: float) -> void:
 	var overloaded := stalled or slow_frames * 3 >= sampled_frames * 2
 	recovery_time = recovery_time + frame_window if fast_frames >= sampled_frames * 0.9 else 0.0
 	var recovered := recovery_time >= 8.0
-	# Restore shadows on the next field so a new lighting shader never
-	# interrupts play when frame pacing recovers.
+	# The next field can start with full resolution and foliage again.
 	if recovered and params.get("light_field", false):
 		main.field_decode_usec = 0
 	if overloaded or recovered:
@@ -2044,7 +2071,7 @@ func _track_frame_pacing(dt: float) -> void:
 		var target := Vector2i(SCREEN_SIZE * scale_factor)
 		if target != world_view.size:
 			world_view.size = target
-			if field_environment != null:
+			if field_environment != null and not prepare_web_draws:
 				field_environment.ssao_enabled = scale_factor >= 1.5
 			var container := world_view.get_parent() as SubViewportContainer
 			container.size = target
@@ -2509,8 +2536,8 @@ func _showing_pilot() -> bool:
 	return pilot != null and pilot.visible
 
 
-func _present_camera(dt: float) -> void:
-	var third := started and flight == null and (not Game.field_first_person_enabled or Game.field_third_person)
+func _present_camera(dt: float, preview := false) -> void:
+	var third := (started or preview) and flight == null and (not Game.field_first_person_enabled or Game.field_third_person)
 	if third:
 		shoulder.frame(camera, sim, dt, aim_zoom)
 	if third != _showing_pilot():
