@@ -4,7 +4,8 @@ extends SceneTree
 ## them across processes and reports on the results.
 ##   godot --headless --path . --script tools/balance/lab.gd -- --jobs=jobs.jsonl --out=results.jsonl
 ##
-## A job: {"id", "stage", "tier", "seed", "bench": [{"model", "type", "level", "xp"}], "mastery": [types],
+## A job: {"id", "stage", "tier", "seed", "bench": [{"model", "type", "level", "xp", optional "element" to
+## count the creature as that element instead of its model's}], "mastery": [types],
 ## "mutators": null to let the seed roll them as in the game, or a list to force exactly those,
 ## "waves": optional wave descriptions from a run log, to report whether the seed still makes them}.
 
@@ -78,6 +79,11 @@ func play(job: Dictionary, pool: Array, per_ring: Dictionary) -> Dictionary:
 			"kills": 0, "damage": 0.0, "stages_cleared": 0, "mvps": 0, "deployments": 0})
 	var b = Battle.new()
 	b.setup(stage, bench, int(job["seed"]), int(job["tier"]))
+	for i in (job["bench"] as Array).size():
+		var element := String(job["bench"][i].get("element", ""))
+		if element != "":
+			b.units[i].cls = element
+			b._rebuild(b.units[i])
 	game.mutators["mutators"] = pool
 	game.mutators["per_ring"] = per_ring
 	var same_waves = null

@@ -43,9 +43,10 @@ attempts apart from the rest; only the first group compares the bot with the pla
 `no_counters` gives each counter creature's slot the default creature of a neutral element, at the
 same level; `full_counters` puts each missing counter's default creature in place of the
 worst-matched creature. A battle takes a creature's element from its model, so a swap also changes
-how strong the creature is. Each swap therefore has a `_ctrl` twin that puts the default creature
-of the slot's own element there instead, and the report compares a swap with its twin to measure the
-element alone. Swaps that would change nothing are skipped.
+how strong the creature is. Each swap therefore has an `_element` twin that keeps the player's
+creature in the slot and only counts it as the new element (its matchups, reactions and mastery),
+and the report compares the twin with `as_is` to measure the element alone. Swaps that would change
+nothing are skipped.
 
 Seeds are fixed (`--seeds N` uses the first N of one list). The modifier roll has its own random
 stream, so a seed generates the same waves under every condition and the conditions compare paired.
@@ -93,7 +94,7 @@ the seeds `targets.json` names. Save a check before a change and one after, and 
 | Swing at most 20 on every stage | `natural`, 8 seeds |
 | Bot wins at least 80% on every stage, except those `stage_win_except` lists with a reason | `natural`, 8 seeds |
 | Each modifier within 10 points of the bot's win rate and 15 of reactor left, against no modifier | `modifiers`, 3 seeds |
-| Completing counters adds at most 20 points of bot wins, the element alone | `full_counters` against its control, 4 seeds |
+| Completing counters adds at most 20 points of bot wins, the element alone | `full_counters_element` against `as_is` on the squads missing a counter, 4 seeds |
 
 Values are compared in whole percentage points, as the report prints them. Each result records the
 data hash it was played with, and the check prints it, so results saved before a data change stand

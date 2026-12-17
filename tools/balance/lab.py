@@ -195,21 +195,21 @@ def _swaps(data, bench, rtype, variant):
 def squad(data, pos, how):
     """The position's squad, or a counters variant. A swapped slot gets the new element's default
     creature at the same level. Battles take a creature's element from its model, so a swap also
-    changes how strong the creature is; the *_ctrl conditions make the same swaps with the default
-    creature of the slot's own element, and a variant against its control measures the element alone."""
+    changes how strong the creature is; the *_element conditions keep the player's creature and
+    count it as the new element, and a variant against as_is measures the element alone."""
     bench = [dict(b) for b in pos["bench"]]
     rtype = stage_type(data, pos["stage"])
     if how == "as_is" or not rtype:
         return bench
-    variant = how.removesuffix("_ctrl")
-    for i, t in _swaps(data, bench, rtype, variant):
-        if how.endswith("_ctrl"):
-            t = bench[i]["type"]
-        bench[i].update(model=data["defaults"][t], type=t)
+    for i, t in _swaps(data, bench, rtype, how.removesuffix("_element")):
+        if how.endswith("_element"):
+            bench[i]["element"] = t
+        else:
+            bench[i].update(model=data["defaults"][t], type=t)
     return bench
 
 
-COUNTER_CONDITIONS = ("as_is", "no_counters", "no_counters_ctrl", "full_counters", "full_counters_ctrl")
+COUNTER_CONDITIONS = ("as_is", "no_counters", "no_counters_element", "full_counters", "full_counters_element")
 
 
 def make_jobs(data, positions, plan, n_seeds, conditions=None):
@@ -234,7 +234,7 @@ def make_jobs(data, positions, plan, n_seeds, conditions=None):
         for name, mutators, how in conds:
             bench = squad(data, pos, how)
             # A swap that changes nothing (no counter to remove, none missing) would replay as_is.
-            if how != "as_is" and not _swaps(data, pos["bench"], stage_type(data, pos["stage"]), how.removesuffix("_ctrl")):
+            if how != "as_is" and not _swaps(data, pos["bench"], stage_type(data, pos["stage"]), how.removesuffix("_element")):
                 continue
             for seed in fixed_seeds(n_seeds):
                 jobs.append({**base, "id": f'{pos["id"]}|{name}|{seed}', "seed": seed, "bench": bench, "mutators": mutators})
@@ -409,9 +409,9 @@ def report(args):
         print("\nCOUNTER ELEMENTS (no modifier; paired on the same positions and seeds where the swap changed the squad)")
         print(f'{"":48} {"pos":>3} {"battles":>7} {"bot win":>13} {"core":>11} {"wins lost":>9} {"gained":>6}')
         keyed = {c: {(r["position"], r["seed"]): r for r in rs} for c, rs in by_cond.items()}
-        for label, before, after in (("remove counters: element only", "no_counters_ctrl", "no_counters"),
+        for label, before, after in (("remove counters: element only", "as_is", "no_counters_element"),
                                      ("remove counters: element and default creature", "as_is", "no_counters"),
-                                     ("complete counters: element only", "full_counters_ctrl", "full_counters"),
+                                     ("complete counters: element only", "as_is", "full_counters_element"),
                                      ("complete counters: element and default creature", "as_is", "full_counters")):
             pairs = [(b, keyed[after][k]) for k, b in keyed.get(before, {}).items() if k in keyed.get(after, {})]
             if not pairs:
@@ -489,8 +489,9 @@ def report(args):
 
 # --- check --------------------------------------------------------------------
 
-# The plans the targets are measured on; counters needs only the completing swap and its control.
-CHECK_PLANS = (("natural", None), ("modifiers", None), ("counters", ("full_counters", "full_counters_ctrl")))
+# The plans the targets are measured on; counters needs only the squads missing a counter, as picked
+# and with the missing counter's element.
+CHECK_PLANS = (("natural", None), ("modifiers", None), ("counters", ("as_is", "full_counters_element")))
 
 
 def _points(x):
@@ -516,15 +517,18 @@ def check(args):
     targets = json.loads(args.targets.read_text())
     positions = json.loads((ROOT / targets["positions"]).read_text())
     results = {}
+    missing_counter = [p for p in positions if stage_type(data, p["stage"])
+                       and _swaps(data, p["bench"], stage_type(data, p["stage"]), "full_counters")]
     for plan, conds in CHECK_PLANS:
         seeds = int(targets["seeds"][plan])
+        squads = missing_counter if plan == "counters" else positions
         if args.out:
             args.out.mkdir(parents=True, exist_ok=True)
-            got = play(data, positions, plan, seeds, args.out / f"{plan}.jsonl", args.workers, args.godot, conditions=conds)
+            got = play(data, squads, plan, seeds, args.out / f"{plan}.jsonl", args.workers, args.godot, conditions=conds)
         else:
             path = args.results / f"{plan}.jsonl"
             got = [json.loads(l) for l in path.read_text().splitlines() if l.strip()] if path.exists() else []
-        expected = {j["id"] for j in make_jobs(data, positions, plan, seeds, conds)}
+        expected = {j["id"] for j in make_jobs(data, squads, plan, seeds, conds)}
         results[plan] = [r for r in got if r["id"] in expected and "error" not in r]
         missing = len(expected) - len({r["id"] for r in results[plan]})
         if missing:
@@ -575,7 +579,7 @@ def check(args):
             ", ".join(rows) if rows else f"largest {worst[1]}")
 
     gain_cap = int(targets["counter_win_gain_max"])
-    pairs = _paired(results["counters"], "full_counters_ctrl", "full_counters")
+    pairs = _paired(results["counters"], "as_is", "full_counters_element")
     before = _points(sum(b["win"] for b, _ in pairs) / len(pairs))
     after = _points(sum(a["win"] for _, a in pairs) / len(pairs))
     gain = _points(_change(pairs, lambda r: r["win"]))
