@@ -18,13 +18,13 @@
    "id": "ion_storm",
    "name": "Ion Storm",
    "icon": "bolt",
-   "desc": "Transition arcs jump 2 more times. All ranges -10%.",
+   "desc": "Transition arcs jump 2 more times. All ranges -5%.",
    "mods": {
     "transition": {
      "attack.jumps": 2
     },
     "all": {
-     "range": -0.1
+     "range": -0.05
     }
    }
   },
@@ -46,10 +46,10 @@
    "id": "swarm",
    "name": "Swarm",
    "icon": "wave",
-   "desc": "40% more enemies, each with 25% less HP.",
+   "desc": "40% more enemies, each with 15% less HP.",
    "enemy": {
     "count_mult": 1.4,
-    "hp_mult": 0.75
+    "hp_mult": 0.85
    }
   },
   {
@@ -79,12 +79,14 @@
    "id": "rich",
    "name": "Rich Veins",
    "icon": "salvage",
-   "desc": "+50% salvage, but kills pay 1 less Charge.",
+   "desc": "+50% salvage, but clean-wave bonuses are halved.",
    "mods": {
     "all": {
-     "points_mult": 0.5,
-     "kill_charge_add": -1
+     "points_mult": 0.5
     }
+   },
+   "rules": {
+    "clean_mult": 0.5
    }
   },
   {
