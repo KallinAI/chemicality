@@ -102,4 +102,5 @@ func play(job: Dictionary, pool: Array, per_ring: Dictionary) -> Dictionary:
 	return {"id": job["id"], "win": b.victory, "core": b.core_hp, "core_max": b.core_max,
 		"waves": b.waves_cleared, "waves_total": b.waves.size(), "mutators": b.mutator_ids,
 		"first_leak": first_leak, "core_by_wave": core_by_wave, "deploys": b.deploys,
-		"same_waves": same_waves, "timeout": not b.over, "ms": Time.get_ticks_msec() - started}
+		"same_waves": same_waves, "timeout": not b.over, "ms": Time.get_ticks_msec() - started,
+		"data_hash": game.data_hash}

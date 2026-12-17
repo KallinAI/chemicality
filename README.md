@@ -205,6 +205,7 @@ python3 tools/test.py campaign         # play all 49 defenses and 16 field chapt
 python3 tools/test.py ui               # headless click-through playtest
 python3 tools/test.py campaign --tier-hp=1,1.05,1.1,1,1.05,1.1,1,1.05   # try other per-region health steps
 python3 tools/balance/lab.py run --positions positions.json --plan natural --out natural.jsonl  # bot difficulty from real squads on fixed seeds (docs/BALANCE_LAB.md)
+python3 tools/balance/lab.py check --out /tmp/check  # test the difficulty targets in tools/balance/targets.json (about 35 min)
 godot --headless --path . --script tools/balance/daily_sweep.gd -- --days=32  # whether each day's issued squad can clear its daily
 node tools/web/browser_bench.mjs input  # the browser build in Chrome: Set Out, pointer lock, walking and turning (docs/PERFORMANCE.md)
 godot --headless --fixed-fps 60 --script tools/playtest/third_person.gd  # field camera, cover, cockpit, companion and all four loadouts

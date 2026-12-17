@@ -19,6 +19,7 @@ paired, and a balance change is judged on the same battles before and after (--c
   python3 tools/balance/lab.py run --positions positions.json --plan natural --out natural.jsonl
   python3 tools/balance/lab.py report natural.jsonl --positions positions.json
   python3 tools/balance/lab.py report after.jsonl --compare natural.jsonl
+  python3 tools/balance/lab.py check --out /tmp/check  # the difficulty targets in tools/balance/targets.json
 """
 import argparse
 import ast
@@ -37,6 +38,7 @@ PLANS = ("natural", "modifiers", "counters", "own-seed")
 def load_data():
     stages = json.loads((ROOT / "data/stages.json").read_text())
     types = json.loads((ROOT / "data/types.json").read_text())
+    modifiers = json.loads((ROOT / "data/mutators.json").read_text())["mutators"]
     return {
         "stages": [s["id"] for s in stages["stages"]],
         "stage": {s["id"]: s for s in stages["stages"]},
@@ -44,7 +46,8 @@ def load_data():
         "order": types["order"],
         "types": types["types"],
         "defaults": json.loads((ROOT / "data/machines.json").read_text())["class_defaults"],
-        "modifiers": [m["id"] for m in json.loads((ROOT / "data/mutators.json").read_text())["mutators"]],
+        "modifiers": [m["id"] for m in modifiers],
+        "modifier_names": {m["id"]: m["name"] for m in modifiers},
     }
 
 
@@ -209,13 +212,16 @@ def squad(data, pos, how):
 COUNTER_CONDITIONS = ("as_is", "no_counters", "no_counters_ctrl", "full_counters", "full_counters_ctrl")
 
 
-def make_jobs(data, positions, plan, n_seeds):
+def make_jobs(data, positions, plan, n_seeds, conditions=None):
+    """Jobs for a plan; `conditions` keeps only those of the plan's conditions."""
     if plan == "natural":
         conds = [("natural", None, "as_is")]
     elif plan == "modifiers":
         conds = [("none", [], "as_is")] + [(m, [m], "as_is") for m in data["modifiers"]]
     elif plan == "counters":
         conds = [(c, [], c) for c in COUNTER_CONDITIONS]
+    if conditions is not None and plan != "own-seed":
+        conds = [c for c in conds if c[0] in conditions]
     jobs = []
     for pos in positions:
         base = {"stage": pos["stage"], "tier": pos["tier"], "mastery": pos["mastery"]}
@@ -270,6 +276,23 @@ def run_jobs(jobs, workers, godot, bot_every):
     return results
 
 
+def play(data, positions, plan, n_seeds, out, workers=4, godot="godot", bot_every=6, conditions=None):
+    """Plays a plan over the positions, writes one result line per battle to `out` and returns them."""
+    jobs = make_jobs(data, positions, plan, n_seeds, conditions)
+    print(f"{plan}: {len(jobs)} battles over {len(positions)} positions, {workers} processes", flush=True)
+    started = time.time()
+    results = run_jobs(jobs, workers, godot, bot_every)
+    meta = {j["id"]: j for j in jobs}
+    with open(out, "w") as f:
+        for res in results:
+            pid, cond, seed = res["id"].split("|")
+            res.update(position=pid, condition=cond, seed=int(seed), stage=meta[res["id"]]["stage"],
+                       tier=meta[res["id"]]["tier"], plan=plan, bot_every=bot_every)
+            f.write(json.dumps(res) + "\n")
+    print(f"{len(results)} results in {time.time() - started:.0f}s -> {out}", flush=True)
+    return results
+
+
 # --- report -------------------------------------------------------------------
 
 def core_left(r):
@@ -289,15 +312,20 @@ def _summary(rs):
             "leak": statistics.median(leaks) if leaks else None}
 
 
-def _swing(rs):
+def swing(rs):
     """Median over positions of the standard deviation of core left across the position's seeds: how
     far the waves, modifiers and card offers a seed brings move the same squad's result. Unlike a
-    range, it doesn't grow with the number of seeds."""
+    range, it doesn't grow with the number of seeds. None with a single seed per position."""
     by_pos = defaultdict(list)
     for r in rs:
         by_pos[r["position"]].append(core_left(r))
     spreads = [statistics.pstdev(v) for v in by_pos.values() if len(v) > 1]
-    return _pct(statistics.median(spreads)) if spreads else "-"
+    return statistics.median(spreads) if spreads else None
+
+
+def _swing(rs):
+    s = swing(rs)
+    return "-" if s is None else _pct(s)
 
 
 def _record(pos):
@@ -459,6 +487,105 @@ def report(args):
             print(f"{st:7} {len(ps):>7} {_pct(wb):>10} {_pct(wa):>6} {_pct(cb):>11} {_pct(ca):>6}")
 
 
+# --- check --------------------------------------------------------------------
+
+# The plans the targets are measured on; counters needs only the completing swap and its control.
+CHECK_PLANS = (("natural", None), ("modifiers", None), ("counters", ("full_counters", "full_counters_ctrl")))
+
+
+def _points(x):
+    """Whole percentage points, as the report prints them, so a target reads the same numbers."""
+    return round(100 * x)
+
+
+def _paired(rs, before, after):
+    """(before, after) results of the same position and seed."""
+    base = {(r["position"], r["seed"]): r for r in rs if r["condition"] == before}
+    return [(base[(r["position"], r["seed"])], r) for r in rs
+            if r["condition"] == after and (r["position"], r["seed"]) in base]
+
+
+def _change(pairs, measure):
+    return sum(measure(a) - measure(b) for b, a in pairs) / len(pairs)
+
+
+def check(args):
+    """Plays or reads the check battles and tests them against the targets. Returns the exit code:
+    0 when every target holds, 1 when one fails, 2 when saved results are missing battles."""
+    data = load_data()
+    targets = json.loads(args.targets.read_text())
+    positions = json.loads((ROOT / targets["positions"]).read_text())
+    results = {}
+    for plan, conds in CHECK_PLANS:
+        seeds = int(targets["seeds"][plan])
+        if args.out:
+            args.out.mkdir(parents=True, exist_ok=True)
+            got = play(data, positions, plan, seeds, args.out / f"{plan}.jsonl", args.workers, args.godot, conditions=conds)
+        else:
+            path = args.results / f"{plan}.jsonl"
+            got = [json.loads(l) for l in path.read_text().splitlines() if l.strip()] if path.exists() else []
+        expected = {j["id"] for j in make_jobs(data, positions, plan, seeds, conds)}
+        results[plan] = [r for r in got if r["id"] in expected and "error" not in r]
+        missing = len(expected) - len({r["id"] for r in results[plan]})
+        if missing:
+            print(f"LAB CHECK: {plan} is missing {missing} of {len(expected)} battles; play them with --out")
+            return 2
+    hashes = sorted({str(r.get("data_hash", "unknown")) for rs in results.values() for r in rs})
+    print(f"\nLAB CHECK: {len(positions)} squads from {targets['positions']}, data {', '.join(hashes)}")
+    failed = 0
+
+    def verdict(ok, text, detail):
+        nonlocal failed
+        failed += not ok
+        print(f"  {'PASS' if ok else 'FAIL'}  {text}: {detail}")
+
+    order = {s: i for i, s in enumerate(data["stages"])}
+    stages = defaultdict(list)
+    for r in results["natural"]:
+        stages[r["stage"]].append(r)
+
+    cap = int(targets["swing_max"])
+    spread = {st: swing(rs) for st, rs in stages.items()}
+    swings = sorted(((st, _points(v)) for st, v in spread.items() if v is not None),
+                    key=lambda x: (-x[1], order.get(x[0], 999)))
+    over = [f"{st} {v}" for st, v in swings if v > cap]
+    verdict(not over, f"swing at most {cap} on every stage",
+            ", ".join(over) if over else f"highest {swings[0][0]} {swings[0][1]}")
+
+    floor = int(targets["stage_win_min"])
+    skip = targets.get("stage_win_except", {})
+    wins = sorted(((st, _points(_summary(rs)["win"])) for st, rs in stages.items() if st not in skip),
+                  key=lambda x: (x[1], order.get(x[0], 999)))
+    under = [f"{st} {v}%" for st, v in wins if v < floor]
+    verdict(not under, f"bot wins at least {floor}% on every stage" + (f" except {', '.join(sorted(skip))}" if skip else ""),
+            ", ".join(under) if under else f"lowest {wins[0][0]} {wins[0][1]}%")
+
+    win_cap, core_cap = int(targets["modifier_win_change_max"]), int(targets["modifier_core_change_max"])
+    rows, worst = [], (0, "")
+    for m in data["modifiers"]:
+        pairs = _paired(results["modifiers"], "none", m)
+        dw, dc = _points(_change(pairs, lambda r: r["win"])), _points(_change(pairs, core_left))
+        name = data["modifier_names"].get(m, m)
+        if abs(dw) > win_cap:
+            rows.append(f"{name} wins {dw:+d}")
+        if abs(dc) > core_cap:
+            rows.append(f"{name} reactor {dc:+d}")
+        worst = max(worst, (abs(dw), f"{name} wins {dw:+d}"), (abs(dc), f"{name} reactor {dc:+d}"))
+    verdict(not rows, f"each modifier within {win_cap} points of bot wins and {core_cap} of reactor left",
+            ", ".join(rows) if rows else f"largest {worst[1]}")
+
+    gain_cap = int(targets["counter_win_gain_max"])
+    pairs = _paired(results["counters"], "full_counters_ctrl", "full_counters")
+    before = _points(sum(b["win"] for b, _ in pairs) / len(pairs))
+    after = _points(sum(a["win"] for _, a in pairs) / len(pairs))
+    gain = _points(_change(pairs, lambda r: r["win"]))
+    verdict(gain <= gain_cap, f"completing counters adds at most {gain_cap} points of bot wins",
+            f"{gain:+d} ({before}% to {after}% over {len({b['position'] for b, _ in pairs})} squads)")
+
+    print(f"LAB CHECK: {failed} of 4 targets failed" if failed else "LAB CHECK: all 4 targets hold")
+    return 1 if failed else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -481,6 +608,13 @@ def main():
     q.add_argument("--positions", nargs="*", help="Positions files, for squads and player records")
     q.add_argument("--positions-detail", action="store_true", help="Also list every position")
     q.add_argument("--compare", nargs="*", help="Earlier results of the same jobs to compare with")
+    c = sub.add_parser("check", help="Test the difficulty targets in tools/balance/targets.json; exits 1 if one fails")
+    where = c.add_mutually_exclusive_group(required=True)
+    where.add_argument("--out", type=Path, help="Play the check battles (about 35 minutes with 4 processes) and save them here")
+    where.add_argument("--results", type=Path, help="Test the battles an earlier check saved here, without playing")
+    c.add_argument("--targets", type=Path, default=ROOT / "tools/balance/targets.json")
+    c.add_argument("--workers", type=int, default=4)
+    c.add_argument("--godot", default="godot")
     args = ap.parse_args()
 
     if args.cmd == "positions":
@@ -495,18 +629,9 @@ def main():
         positions = json.loads(args.positions.read_text())
         positions = [p for p in positions if (not args.source or p["source"] == args.source)
                      and (not args.stage or p["stage"] in args.stage)]
-        jobs = make_jobs(data, positions, args.plan, args.seeds)
-        print(f"{args.plan}: {len(jobs)} battles over {len(positions)} positions, {args.workers} processes")
-        started = time.time()
-        results = run_jobs(jobs, args.workers, args.godot, args.bot_every)
-        meta = {j["id"]: j for j in jobs}
-        with open(args.out, "w") as f:
-            for res in results:
-                pid, cond, seed = res["id"].split("|")
-                res.update(position=pid, condition=cond, seed=int(seed), stage=meta[res["id"]]["stage"],
-                           tier=meta[res["id"]]["tier"], plan=args.plan, bot_every=args.bot_every)
-                f.write(json.dumps(res) + "\n")
-        print(f"{len(results)} results in {time.time() - started:.0f}s -> {args.out}")
+        play(data, positions, args.plan, args.seeds, args.out, args.workers, args.godot, args.bot_every)
+    elif args.cmd == "check":
+        raise SystemExit(check(args))
     else:
         report(args)
 

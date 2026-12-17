@@ -76,6 +76,29 @@ position with its squad, counters, bot record and the player's record.
 The bot decides ten times a second (`run --bot-every 6`, in ticks). On knife-edge stages the cadence
 alone can flip a result, which is itself a sign that the stage has no margin.
 
+## Check
+
+`python3 tools/balance/lab.py check --out /tmp/check` plays the battles the difficulty targets are
+measured on (about 35 minutes with four processes), saves them in `/tmp/check` and tests them
+against `tools/balance/targets.json`. It exits 1 when a target fails. `check --results /tmp/check`
+tests saved battles again without playing, for instance after editing a target.
+
+Every check plays the same battles: the 48 squads in `tools/balance/positions.json` (the starting
+squads of runs uploaded in December 2026: stage, wave-set tier, creatures, levels and masteries) on
+the seeds `targets.json` names. Save a check before a change and one after, and compare them with
+`report /tmp/after/natural.jsonl --compare /tmp/before/natural.jsonl`.
+
+| Target | Battles |
+| --- | --- |
+| Swing at most 20 on every stage | `natural`, 8 seeds |
+| Bot wins at least 80% on every stage, except those `stage_win_except` lists with a reason | `natural`, 8 seeds |
+| Each modifier within 10 points of the bot's win rate and 15 of reactor left, against no modifier | `modifiers`, 3 seeds |
+| Completing counters adds at most 20 points of bot wins, the element alone | `full_counters` against its control, 4 seeds |
+
+Values are compared in whole percentage points, as the report prints them. Each result records the
+data hash it was played with, and the check prints it, so results saved before a data change stand
+out.
+
 ## Daily sweep
 
 `godot --headless --path . --script tools/balance/daily_sweep.gd -- --from=2026-12-17 --days=32`
