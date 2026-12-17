@@ -1743,7 +1743,7 @@ func _add_field(kind: String, u: Unit, pos: Vector2, radius: float, dps: float, 
 func _leak(e: Enemy) -> void:
 	e.alive = false
 	var before := core_hp
-	core_hp = maxi(0, core_hp - e.leak)
+	core_hp = maxi(0, core_hp - _leak_damage(e))
 	if core_hp < before:
 		reactor_hit.emit(e.lane, before - core_hp)
 	if e.boss:
@@ -1751,6 +1751,14 @@ func _leak(e: Enemy) -> void:
 	cue.emit("leak")
 	_log("leak", {"kind": e.kind, "etype": e.etype, "elite": e.elite, "boss": e.boss, "hp_left": roundi(e.hp), "core": core_hp})
 	_resolve(e, true)
+
+
+## Reactor damage when `e` gets through. A boss deals its share of the health it has left, so
+## nearly killing one costs little and an untouched one costs its full leak.
+func _leak_damage(e: Enemy) -> int:
+	if not e.boss:
+		return e.leak
+	return clampi(ceili(e.leak * e.hp / e.max_hp), 1, e.leak)
 
 
 func _resolve(e: Enemy, leaked: bool) -> void:

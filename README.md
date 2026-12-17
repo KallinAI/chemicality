@@ -94,7 +94,8 @@ The window opens at the largest integer multiple of 640x360 that fits your scree
 - **Boss mechanics.** The Titan stomps and dazes creatures near it, the Warden rallies a pack at 66% and 33% health,
   the Behemoth charges at 75%, 50% and 25%, and the Colossus sieges the creature that has hurt it most. Each warns
   before it lands, so moving a creature or holding an active answers it (`bosses` in `enemies.json`). Bosses in a
-  save's first region keep to walking.
+  save's first region keep to walking. A boss that reaches the reactor damages it by the share of health it has
+  left: a Warden down to a fifth of its health costs 3 of the reactor's 20, an untouched one its full 12.
 - **Pressures.** After your first clear, the squad screen offers optional harder conditions (tougher or faster
   natives, plating, regeneration, a cracked reactor, extra elite affixes). Each one adds XP and salvage for that run,
   and the screen keeps your best count per stage (`pressures` in `mutators.json`).
