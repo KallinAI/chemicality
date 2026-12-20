@@ -668,7 +668,7 @@ func _crash_landing() -> void:
 	var run = main.current
 	var board = run.overlay
 	await _wait_for_deployment(board)
-	check(not board.deploy.disabled and not board.wheel.is_processing(), "the cockpit is ready without an armory spin")
+	check(not board.deploy.disabled and board.companion_ready and run.companion_actor != null, "the cockpit waits for its starter companion")
 	await click(board.deploy.global_position + board.deploy.size / 2.0)
 	var sim = run.sim
 	check(run.flight != null and not run.landing_hull.visible and not run.hud.visible, "the opening fall hides the wreck and combat overlays")
@@ -860,7 +860,7 @@ func _defeat_hostile(run, enemy: Dictionary) -> void:
 		run._react(ev)
 
 
-## A scavenge run from the command center: set out, walk, fire, pause, turn back, bank the share.
+## A scavenge run from the command center: set out, walk, attack, pause, turn back, bank the share.
 func _scavenge_run() -> void:
 	var cells_before := Game.cells()
 	var cleared: Dictionary = Game.save["cleared"].duplicate()
@@ -872,27 +872,27 @@ func _scavenge_run() -> void:
 	await shot("scavenge_intro")
 	var run = main.current
 	var board = run.overlay
-	check(board.deploy.disabled and run.sim.time == 0.0, "the armory spins automatically before combat")
-	var issued: Dictionary = run.sim.weapon
+	check(run.sim.time == 0.0 and board.portrait != null, "the briefing shows a partner before combat starts")
 	var old_region: String = run.region
-	var elapsed: float = board.wheel.elapsed
+	board.companions.select(1)
+	board.companions.item_selected.emit(1)
+	var chosen: int = board.companions.get_selected_id()
+	board.supports.select(1)
+	board.supports.item_selected.emit(1)
+	var support: int = board.support_id
 	await click(Vector2(550, 46))
 	run = main.current
 	board = run.overlay
-	check(run.region != old_region and run.sim.weapon == issued and board.wheel.elapsed >= elapsed,
-		"browsing to another province keeps the draw and its progress")
+	check(run.region != old_region and board.companions.get_selected_id() == chosen
+		and board.support_id == support and chosen != support, "browsing provinces keeps both chosen companions")
 	Game.save["cleared"] = cleared
-	for i in 400:
-		if run.world != null or not board.wheel.is_processing():
-			break
-		await frames(1)
-	check(board.wheel.is_processing() and run.world != null and board.deploy.disabled and run.sim.time == 0.0,
-		"the field builds while the armory spins, with gameplay and Set Out held")
 	await _wait_for_deployment(board)
-	check(not board.deploy.disabled and board.chosen == run.sim.weapon and not board.wheel.is_processing(),
-		"the wheel settles on the equipped weapon and stops animating")
+	var attack: Dictionary = run.sim.attack
+	check(not board.deploy.disabled and board.attack_name.text == attack.name and run.sim.companion.id == chosen,
+		"the preview agrees with the companion who will fight")
 	await click(board.deploy.global_position + board.deploy.size / 2.0)
-	check(run.started and run.overlay == null, "SET OUT starts the run")
+	check(run.started and run.overlay == null and run.sim.support.id == support and run.support_actor != null,
+		"SET OUT starts the run with support")
 	var sim = run.sim
 	var start: Vector2 = sim.pos
 	var down := InputEventKey.new()
@@ -915,7 +915,7 @@ func _scavenge_run() -> void:
 	var hit: Vector3 = sim.trace_shot().at
 	var screen: Vector2 = run.reticle * run.world_view.get_visible_rect().size / run.SCREEN_SIZE
 	var shoulder_ray: Vector3 = run.camera.project_ray_normal(screen)
-	check(run._showing_pilot() and not run.held_art.visible
+	check(run._showing_pilot()
 		and shoulder_ray.dot(run.camera.position.direction_to(hit)) > 0.99999,
 		"the shoulder reticle projects the simulated contact after walking and looking up")
 	await key(KEY_V)
@@ -924,20 +924,34 @@ func _scavenge_run() -> void:
 	await key(KEY_V)
 	var viewport_center: Vector2 = run.world_view.get_visible_rect().size * 0.5
 	var visual_ray: Vector3 = run.camera.project_ray_normal(viewport_center)
-	check(not run._showing_pilot() and run.held_art.visible and visual_ray.distance_to(sim.sight_direction()) < 0.001
+	check(not run._showing_pilot() and visual_ray.distance_to(sim.sight_direction()) < 0.001
 		and run.camera.project_ray_origin(viewport_center).distance_to(sim.eye_position()) < 0.001,
-		"the first-person camera and the simulated shot use the same origin and direction")
-	var weapon: Transform2D = run._weapon_pose()
-	var bore: Vector2 = weapon.basis_xform((Vector2(run.weapon_model["muzzle"]) - Vector2(run.weapon_model["rear"])) * run._weapon_size()).normalized()
-	check(bore.dot((Vector2(320, 180) - weapon.origin).normalized()) > 0.9999,
-		"the painted front and rear sights line up with the crosshair after walking")
+		"the first-person camera and the target marker use the same origin and direction")
 	await key(KEY_V)
 	Game.field_first_person_enabled = false
-	check(run._showing_pilot() and not run.held_art.visible, "V restores the shoulder view before firing")
-	await click(Vector2(320, 180))
-	check(sim.shot_cooldown > 0.0, "clicking fires the weapon")
-	var tracer: Vector3 = (run.shot_at - sim.eye_position()).normalized()
-	check(tracer.distance_to(sim.sight_direction()) < 0.001, "the visible shot lands along the crosshair ray")
+	check(run._showing_pilot(), "V restores the shoulder view before firing")
+	var center := Vector2(320, 180)
+	await hover(center)
+	# A random bend can block the lead's shot even with a clear camera ray.
+	if not sim.can_reach(sim.trace_shot().at):
+		await _tap_mouse(center)
+		check(sim.regroup_until > sim.time and sim.pending_cast.is_empty(), "the lead regroups behind cover")
+		await frames(20)
+	for i in 16:
+		if sim.can_reach(sim.trace_shot().at):
+			break
+		sim.look(PI / 8.0, 0.0)
+	check(sim.can_reach(sim.trace_shot().at), "the lead has a clear path for the command")
+	# Both the companion and its target can move during the frames after a click.
+	var origin: Vector3 = sim.cast_origin()
+	var mark: Vector3 = sim.trace_shot().at
+	await _tap_mouse(center)
+	var cast: Dictionary = run.companion_cast.event
+	check(sim.attack_cooldown > 0.0 and cast.get("type") == "companion_attack", "a click directs the companion")
+	if not cast.is_empty():
+		check(cast.from.is_equal_approx(origin) and cast.to.is_equal_approx(mark),
+			"the companion casts at the crosshair from its own position")
+	await frames(3)
 	await shot("scavenge_play")
 	await frames(4)
 	check(run.call_trail.multimesh.visible_instance_count > 0 and not run.call_label.text.contains("[F]"),
@@ -950,15 +964,15 @@ func _scavenge_run() -> void:
 	await frames(5)
 	check(sim.time == held and sim.call_left == call_before, "pausing holds the run and companion timers")
 	await click(Vector2(408, 252)) # RESUME
-	check(run.overlay == null and sim.weapon == issued, "resuming keeps the issued weapon")
-	check(run.pad_label.text.contains("PAD I") and run.map_trail.size() > 1, "the minimap routes to the first weapon pad before the player upgrades")
+	check(run.overlay == null and sim.attack == attack and sim.companion.id == chosen, "resuming keeps the chosen partner and attack")
+	check(run.pad_label.text.contains("PAD I") and run.map_trail.size() > 1, "the minimap routes to the first bond pad before the player upgrades")
 	sim.pos = sim.relays[0]
 	await frames(2)
-	check(sim.weapon_rank == 1 and run.objective.text.contains("Weapon pad II") and run.relay_rings.size() == 2 and run.map_trail.size() > 1,
+	check(sim.attack_rank == 1 and run.objective.text.contains("Bond pad II") and run.relay_rings.size() == 2 and run.map_trail.size() > 1,
 		"crossing the first field pad reveals the timed route in the HUD")
 	run._say("Field warning")
-	check(run.upgrade_panel.visible and run.upgrade_detail.text == issued["upgrades"][0]["tip"],
-		"the weapon upgrade and its effect stay readable through other combat alerts")
+	check(run.upgrade_panel.visible and run.upgrade_detail.text == attack["upgrades"][0]["tip"],
+		"the companion upgrade and its effect stay readable through other combat alerts")
 	var link_before: float = sim.relay_left
 	await key(KEY_ESCAPE)
 	await frames(5)
@@ -966,10 +980,11 @@ func _scavenge_run() -> void:
 	await click(Vector2(408, 252))
 	sim.pos = sim.relays[1]
 	await frames(2)
-	sim.shot_cooldown = 0.0
+	sim.companion_at = sim.pos
+	sim.attack_cooldown = 0.0
 	await click(Vector2(320, 180))
-	check(sim.weapon_rank == 2 and run.shot_rank == 2 and run.upgrade_title.text.contains("UPGRADE II") and not run.pad_label.visible,
-		"finishing the route announces the final ammunition and clears the pad marker")
+	check(sim.attack_rank == 2 and run.companion_cast.event.get("rank") == 2 and run.upgrade_title.text.contains("UPGRADE II") and not run.pad_label.visible,
+		"finishing the route announces the final upgrade and clears the pad marker")
 	sim.cells = 9
 	await key(KEY_ESCAPE)
 	await click(Vector2(232, 253)) # Turn back
@@ -980,11 +995,10 @@ func _scavenge_run() -> void:
 
 
 func _scavenge_rescue() -> void:
-	# Changing region after the draw has settled can leave only the field to load.
-	await main.goto("scavenge", {"region": "nw", "seed": 99, "armory_elapsed": 10.0})
+	await main.goto("scavenge", {"region": "nw", "seed": 99})
 	var brief = main.current.overlay
 	check(main.current.world == null and brief.deploy.disabled and brief.field_status.visible,
-		"the armory is interactive before the field is built, even with a weapon already issued")
+		"the briefing is interactive while the field is being built")
 	await click(brief.deploy.global_position + brief.deploy.size / 2.0)
 	check(not main.current.started and main.current.sim.time == 0.0, "field preparation holds deployment and the run clock")
 	await click(Vector2(118, 313))
@@ -1184,6 +1198,11 @@ func _control_at(node: Node, pos: Vector2) -> Control:
 
 func click(pos: Vector2) -> void:
 	await hover(pos)
+	await _tap_mouse(pos)
+	await frames(3)
+
+
+func _tap_mouse(pos: Vector2) -> void:
 	var down := InputEventMouseButton.new()
 	down.button_index = MOUSE_BUTTON_LEFT
 	down.pressed = true
@@ -1194,7 +1213,6 @@ func click(pos: Vector2) -> void:
 	var up := down.duplicate() as InputEventMouseButton
 	up.pressed = false
 	get_viewport().push_input(up, true)
-	await frames(3)
 
 
 func key(code: int) -> void:

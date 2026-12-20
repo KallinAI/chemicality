@@ -3,6 +3,7 @@ shader_type spatial;
 uniform sampler2D wear : filter_linear_mipmap, repeat_enable;
 uniform int layer = 0;
 uniform float pulse = 0.0;
+uniform vec3 aim_ray = vec3(0.0);
 varying vec3 panel;
 
 void vertex() {
@@ -10,6 +11,14 @@ void vertex() {
 }
 
 void fragment() {
+	// At arm's length the camera can be pinned against cover. Keep a small
+	// opening around the command reticle without hiding the whole pilot.
+	if (aim_ray.z < 0.0) {
+		float gap = distance(normalize(VERTEX), aim_ray);
+		float coverage = smoothstep(0.035, 0.13, gap);
+		float threshold = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
+		if (coverage <= threshold) { discard; }
+	}
 	vec3 dye = COLOR.rgb;
 	if (OUTPUT_IS_SRGB) {
 		dye = 1.055 * pow(max(dye, vec3(0.0005)), vec3(1.0 / 2.4)) - 0.055;
@@ -51,5 +60,11 @@ void fragment() {
 		EMISSION += vec3(1.0, 0.82, 0.42) * (0.62 * line + 0.76 * sheen);
 		ALBEDO = 0.12 * dye;
 		ROUGHNESS = 0.19;
+	} else if (layer == 4) {
+		ALBEDO = mix(dye * (0.78 + grit * 0.28), vec3(0.39, 0.38, 0.34), scuff * 0.3);
+		EMISSION = vec3(0.0);
+		ROUGHNESS = 0.68 - scuff * 0.31;
+		METALLIC = 0.12 + scuff * 0.60;
+		SPECULAR = 0.4;
 	}
 }

@@ -1,25 +1,33 @@
 extends Node3D
-## Field suit, driven by the same travel and step cadence as first-person movement.
+## The field suit follows the survivor's stride and reacts to their partner on the simulation clock.
 const Sim = preload("res://scripts/scavenge/sim.gd")
 const Terrain = preload("res://scripts/scavenge/terrain.gd")
 const CANVAS = preload("res://assets/art/scavenge/flight-cloth.gdshader")
 const SUIT = preload("res://assets/art/scavenge/field/flight-pilot.glb")
-const Equipment = preload("res://scripts/scavenge/pilot_equipment.gd")
+
+enum Gesture { PUMP, VICTORY, WAVE }
+const CHEER_DURATION := 1.65
+const PRAISE := ["Nice one!", "Yes!", "Great shot!"]
 
 var body := Terrain.instrument(SUIT)
 var shadow := Terrain.contact_shadow(0.69, Color(0.02, 0.014, 0.028, 0.62))
 var chest: Node3D
 var helmet: Node3D
-var symbiont: ShaderMaterial
+var layers := {}
+var aim_ray := Vector3.ZERO
 var arm: Node3D
 var glove: Node3D
 var support: Node3D
 var hand: Node3D
-var emitter: Equipment
 var legs: Array[Leg] = []
 var dash := 0.0
 var ready_pose := 0.0
-var socket := Vector3.ZERO
+var glance := 0.0
+var wave := 0.0
+var cheer_at := -10.0
+var cheer_text := ""
+var gesture := Gesture.PUMP
+var _praise := 0
 
 class Leg:
 	var thigh: Node3D
@@ -47,7 +55,7 @@ class Leg:
 		boot.rotation = Vector3(-thigh.rotation.x + 2.0 * bend - lift * 0.57, 0, -roll)
 
 
-func _init(weapon: Dictionary) -> void:
+func _init() -> void:
 	add_child(shadow)
 	add_child(body)
 	chest = body.find_child("Torso", true, false)
@@ -56,27 +64,53 @@ func _init(weapon: Dictionary) -> void:
 	glove = body.find_child("LeftGlove", true, false)
 	support = body.find_child("RightArm", true, false)
 	hand = body.find_child("RightGlove", true, false)
-	emitter = Equipment.new(weapon.id)
-	emitter.position = Vector3(0, 0.065, -0.286)
-	glove.add_child(emitter)
 	for side in ["Left", "Right"]:
 		legs.append(Leg.new(body, side))
-	var layers := {}
-	for layer in ["canvas", "nacre", "vein", "visor"]:
+	for layer in ["canvas", "nacre", "vein", "visor", "alloy"]:
 		var mat := ShaderMaterial.new()
 		mat.shader = CANVAS
 		mat.set_shader_parameter("layer", layers.size())
 		mat.set_shader_parameter("wear", preload("res://assets/art/scavenge/armor-wear-v1.png"))
 		layers[layer] = mat
-	symbiont = layers.vein
 	for part: MeshInstance3D in body.find_children("*", "MeshInstance3D", true, false):
 		for i in part.mesh.get_surface_count():
 			var finish := part.mesh.surface_get_material(i).resource_name
-			if layers.has(finish):
-				part.set_surface_override_material(i, layers[finish])
+			part.set_surface_override_material(i, layers["alloy" if finish == "matte" else finish])
 
 
-func pose(sim: Sim, dt: float, step: float, pace: float, recoil: float, focus: Vector3, spin: float, reach: float, since_cast: float) -> void:
+func react(event: Dictionary, sim: Sim) -> void:
+	var now := sim.time
+	# A single cast can cause several defeats and a level-up on the same step.
+	if event.type == "level_up":
+		cheer_text = "Woohoo!"
+		gesture = Gesture.VICTORY
+	elif now == cheer_at:
+		return
+	elif event.type == "calmed":
+		cheer_text = "Hey, friend!"
+		gesture = Gesture.WAVE
+	elif event.type == "kill" and event.kind == "titan":
+		cheer_text = "We did it!"
+		gesture = Gesture.VICTORY
+	elif now < cheer_at + 6.0:
+		return
+	elif event.type == "kill":
+		var fighter := sim.support if event.get("support", false) else sim.companion
+		var partner := String(fighter.get("name", ""))
+		cheer_text = PRAISE[_praise]
+		if _praise == 0 and not partner.is_empty() and partner.length() <= 8:
+			cheer_text = "Go, %s!" % partner
+		_praise = (_praise + 1) % PRAISE.size()
+		gesture = Gesture.PUMP
+	elif event.type == "companion_call" and event.skill in ["Guard", "Mend"]:
+		cheer_text = "Thanks!"
+		gesture = Gesture.WAVE
+	else:
+		return
+	cheer_at = now
+
+
+func pose(sim: Sim, dt: float, step: float, pace: float, since_cast: float, focus: Vector3, camera_reach: float, camera: Camera3D) -> void:
 	position = sim.level.on_floor(sim.pos)
 	shadow.basis = sim.level.floor_basis(sim.pos)
 	var f := sim.forward()
@@ -85,28 +119,66 @@ func pose(sim: Sim, dt: float, step: float, pace: float, recoil: float, focus: V
 	travel = travel.normalized() * pace
 	var cycle := cos(PI * step) * pace
 	dash = move_toward(dash, float(sim.dash_time > 0.0), dt * 10.0)
-	ready_pose = move_toward(ready_pose, float(sim.firing or sim.shot_cooldown > 0.0), dt * 7.5)
+	ready_pose = move_toward(ready_pose, float(sim.firing or sim.attack_cooldown > 0.0), dt * 7.5)
 	var breath := sin(sim.time * 2.9)
+	var age := sim.time - cheer_at
+	var cheering := age < CHEER_DURATION and gesture != Gesture.WAVE
+	var dip := sin(PI * clampf(age / 0.24, 0.0, 1.0)) if cheering else 0.0
+	var pump := smoothstep(0.10, 0.34, age) * (1.0 - smoothstep(0.55, 1.03, age)) if cheering else 0.0
 	var bounce := -0.032 - pace * (0.025 + 0.044 * sin(TAU * step)) - 0.105 * dash
+	bounce += (0.024 * pump - 0.055 * dip + 0.008 * breath) * (1.0 - pace) * (1.0 - dash)
 	body.position.y = bounce
 	legs[0].stride(step, travel, bounce, pace)
 	legs[1].stride(fposmod(step + 1.0, 2.0), travel, bounce, pace)
-	var reload_motion := sin(PI * sim.reload_progress())
-	var kick := sin(PI * recoil)
-	var distance := sim.eye_position().distance_to(focus)
-	var close := maxf(1.0 - smoothstep(1.0, 4.8, distance), 1.0 - smoothstep(0.40, 0.95, reach))
-	chest.rotation = Vector3(sim.pitch * 0.31 + 0.02 * breath + 0.15 * travel.z - dash * 0.40 + 0.065 * kick,
-		0.12 + cycle * 0.075 + 0.22 * reload_motion, -0.13 * travel.x)
+	# The camera can slide behind the helmet even when the target is far away.
+	var eye := sim.eye_position()
+	var distance := eye.distance_to(focus)
+	var closest := Geometry3D.get_closest_point_to_segment(eye, camera.global_position, focus)
+	var near_suit := distance < 1.5 or closest.distance_squared_to(eye) < 0.75 * 0.75
+	var ray := camera.to_local(focus).normalized() if near_suit else Vector3.ZERO
+	if ray != aim_ray:
+		aim_ray = ray
+		for material: ShaderMaterial in layers.values():
+			material.set_shader_parameter("aim_ray", ray)
+	var clearance := minf(smoothstep(0.35, 0.96, camera_reach), smoothstep(1.0, 5.5, distance))
+	var signal_strength := ready_pose * (1.0 - dash) * clearance
+	chest.rotation = Vector3(sim.pitch * 0.31 + 0.02 * breath + 0.15 * travel.z - dash * 0.40,
+		0.075 * cycle + 0.18 * signal_strength, -0.13 * travel.x)
 	helmet.rotation = Vector3(sim.pitch * 0.69 - 0.09 * travel.z + dash * 0.22, -chest.rotation.y, 0.04 * cycle)
-	symbiont.set_shader_parameter("pulse", 1.0 - smoothstep(0.05, 0.55, since_cast))
-	arm.rotation = Vector3(0.81 + 0.14 * ready_pose + 0.34 * sim.pitch - 0.09 * cycle - 0.16 * kick - 0.52 * close - 0.47 * reload_motion, 0.07, -0.38)
-	glove.rotation = Vector3(sim.pitch * 0.69 - arm.rotation.x + 0.025 + 0.14 * reload_motion - 0.26 * close, -0.16 - 0.2 * reload_motion, 0.155 - 0.82 * reload_motion)
-	support.rotation = Vector3(-0.12 + cycle * 0.64 + 0.69 * reload_motion, 0, 0.18 - 0.68 * reload_motion)
-	hand.rotation.x = -0.94 + pace * 0.65 + reload_motion * 0.85
-	# Aim with the wrist so a short tap never detaches the tool from the grip.
-	var toward := sim.eye_position() + sim.sight_direction() * maxf(4.6, distance) - glove.global_position
-	if ready_pose > 0.0 and toward.length_squared() > 0.25:
-		var aim := Basis.looking_at(toward) * Basis(Vector3.RIGHT, -0.075 + kick * 0.09 - close * 0.23)
-		glove.global_basis = glove.global_basis.slerp(aim, ready_pose * (1.0 - reload_motion))
-	emitter.animate(sim, recoil, spin)
-	socket = emitter.port.global_position
+	layers.vein.set_shader_parameter("pulse", 1.0 - smoothstep(0.05, 0.55, since_cast))
+	var reach := 0.95 + 0.68 * sim.pitch + 0.32 * sin(PI * clampf(since_cast / 0.25, 0.0, 1.0))
+	arm.rotation = Vector3(lerpf(-0.12 - cycle * 0.64, reach, signal_strength), 0.0, -0.18 - 0.16 * signal_strength)
+	glove.rotation = Vector3(lerpf(-0.94 + pace * 0.65, -0.25, signal_strength), -0.16, -0.52 * signal_strength)
+	support.rotation = Vector3(-0.12 + cycle * 0.64, 0, 0.18)
+	hand.rotation = Vector3(-0.94 + pace * 0.65, 0, 0)
+	if not cheering and wave == 0.0 and glance == 0.0:
+		return
+	# The right fist can celebrate while the left hand keeps directing the cast.
+	var arm_clearance := (1.0 - dash) * smoothstep(0.18, 0.70, camera_reach)
+	var lift := pump * arm_clearance
+	if lift > 0.0:
+		support.rotation = support.rotation.lerp(Vector3(2.26, -0.17, 0.56), lift)
+		hand.rotation.x = lerpf(hand.rotation.x, -0.72, lift)
+		if gesture == Gesture.VICTORY:
+			var both := lift * (1.0 - ready_pose) * clearance
+			arm.rotation = arm.rotation.lerp(Vector3(2.10, 0.12, -0.67), both)
+			glove.rotation = glove.rotation.lerp(Vector3(-0.62, 0, 0), both)
+	chest.rotation.z += 0.13 * lift - 0.08 * dip
+	helmet.rotation.x += 0.12 * lift - 0.20 * dip
+	var turn := sim.companion_at - sim.pos
+	var angle := clampf(angle_difference(sim.yaw, turn.angle()), -0.85, 0.85)
+	var interest := maxf(wave, lift * 0.62)
+	glance = move_toward(glance, -angle * interest, dt * 3.6)
+	chest.rotation.y += glance * 0.30
+	helmet.rotation.y += glance * 0.70
+	helmet.rotation.x -= wave * (0.24 + 0.09 * sin(sim.time * 8.0))
+	var hello := wave * arm_clearance * (1.0 - pump)
+	if hello > 0.0:
+		support.rotation = support.rotation.lerp(Vector3(1.22, -0.24, 0.69), hello)
+		hand.rotation = hand.rotation.lerp(Vector3(0.26, 0.40 * sin(sim.time * 12.0), 0), hello)
+
+
+func greet_partner(checking: bool, now: float, dt: float) -> void:
+	var replying := gesture == Gesture.WAVE and now - cheer_at < 1.05
+	var idle := checking and now - cheer_at > CHEER_DURATION
+	wave = move_toward(wave, float(replying or idle), dt * 4.0)

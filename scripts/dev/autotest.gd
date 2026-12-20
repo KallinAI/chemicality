@@ -2240,6 +2240,7 @@ func _suite_scavenge() -> void:
 			# Every region type in turn, since each plays by its own rule.
 			var etype: String = TYPE_CYCLE[i % TYPE_CYCLE.size()]
 			var s = ScavengeSim.new(Game.scavenge, 1000 + i, etype, tier)
+			s.companion = {"type": TYPE_CYCLE[(i + 1) % TYPE_CYCLE.size()]}
 			var bot = ScavengeBot.new(s, greedy, camper)
 			while s.state == "playing" and s.time < 400.0:
 				bot.step(1.0 / 30.0)
@@ -2278,6 +2279,7 @@ func _check_scavenge() -> void:
 	_check(foe["hp"] < health and escort.events.any(func(ev):
 		return ev["type"] == "companion_shot" and ev["kind"] == "crawler" and not ev["downed"] and not ev["shielded"]),
 		"the companion reports the enemy it hit")
+	_check(escort.companion_xp == 0, "a nonlethal attack does not award defeat XP")
 	escort.events.clear()
 	foe["shield"] = 12.0
 	escort._update_companion(1.2)
@@ -2288,6 +2290,7 @@ func _check_scavenge() -> void:
 	escort._update_companion(1.2)
 	_check(escort.events.any(func(ev): return ev["type"] == "companion_shot" and ev["downed"])
 		and escort.events.any(func(ev): return ev["type"] == "kill" and ev["companion"]), "the partner gets credit for a finishing shot")
+	_check(escort.companion_xp == Game.enemies.crawler.xp, "automatic attacks earn the same XP as directed attacks")
 	for room in escort.level.rooms:
 		escort.pos = escort.level.center_of(room.get_center())
 		var flank := escort.companion_flank()
@@ -2345,7 +2348,7 @@ func _check_scavenge() -> void:
 	_check(maps_ok, "42 scavenge maps across all provinces have connected rooms, an open route around the lander, and a distant exit")
 	_check(pack_spacing_ok, "room packs start clear of each other, supply cases and the beacon on all 42 maps")
 	_check(relays_ok, "both relays are reachable on all 42 maps, with time to cross their actual walking route")
-	_check_weapon_relays(cfg)
+	_check_attack_relays(cfg)
 	_check_field_calls(cfg)
 	_check_ridge_rescue(cfg)
 	_check_scavenge_placement(cfg)
@@ -2381,24 +2384,25 @@ func _check_scavenge() -> void:
 	_check(clear_hull and corner.pos.x > 51.0, "a glancing walk follows the diagonal hull past its corner on chapter 10 seed 7431")
 
 	var s = ScavengeSim.new(cfg, 7, "alkali", 0)
-	s.weapon = cfg["weapons"][0]
+	s.companion = {"type": "transition"}
 	s.enemies.clear()
 	var f: Vector2 = s.forward()
 	var wall: float = s.level.ray_to_wall(s.pos, f, 40.0)
 	var near: Dictionary = s._spawn("crawler", s.pos + f * minf(2.5, wall - 0.5), true)
 	var far: Dictionary = s._spawn("crawler", s.pos + f * (wall + 1.5), true)
 	s.pitch = atan2(s.level.floor_height(near["pos"]) + 0.62 - s.eye_position().y, s.pos.distance_to(near["pos"]))
-	s.shoot()
+	s.command_attack()
+	s._land_cast()
 	_check(near["hp"] < near["max_hp"] and far["hp"] == far["max_hp"], "a shot hits the creature in front and not one behind a wall")
-	_check(not s.shoot(), "the weapon has to cool down between shots")
+	_check(not s.command_attack(), "the companion needs a moment between attacks")
 	_check_scavenge_aim(cfg)
-	_check_scavenge_armory(cfg)
-	_check_round_flight(cfg)
+	_check_companion_attacks(cfg)
 	_check_ember_bloom(cfg)
 	s.enemies.erase(far)
 	for i in 20:
-		s.shot_cooldown = 0.0
-		s.shoot()
+		s.attack_cooldown = 0.0
+		s.command_attack()
+		s._land_cast()
 	_check(s.kills == 1 and s.enemies.is_empty() and s.pickups.any(func(p): return p["kind"] == "cell"), "a defeated creature drops reactor cells")
 	var drop: Dictionary = s.pickups.filter(func(p): return p["kind"] == "cell")[0]
 	s.pos = drop["pos"]
@@ -2507,6 +2511,8 @@ func _check_scavenge() -> void:
 	var rich = ScavengeSim.new(cfg, 7, "alkali", 7)
 	_check(haul.call(rich) > haul.call(ScavengeSim.new(cfg, 7, "alkali", 0)), "regions taken on later hold more reactor cells")
 
+	_check_scavenge_xp(cfg)
+	_check_field_duo(cfg)
 	Game.new_game(["A", "B", "C"])
 	var stake := int(cfg["stage_cost"]["start_cells"])
 	_check(Game.cells() == stake, "a new game starts with a stake of reactor cells")
@@ -2787,7 +2793,7 @@ func _placement_faults(run: ScavengeSim) -> PackedStringArray:
 				faults.append("%s shares its spot with the beacon or an earlier station" % name)
 			for pad: Vector2 in run.relays:
 				if site.distance_to(pad) < 3.6:
-					faults.append("%s is on a weapon pad" % name)
+					faults.append("%s is on a bond pad" % name)
 			if action == "intercept":
 				if stations.patrols[i].size() < 2:
 					faults.append(name + " has no patrol")
@@ -3019,21 +3025,30 @@ func _check_active_fieldwork(cfg: Dictionary) -> void:
 	var latch := route.aim_point(courier.level)
 	var eye := latch + Vector3(0, 0, 1.4)
 	var aimed := eye.direction_to(latch)
+	_check(not route.strike_equipment(courier, eye, aimed).is_finite() and not route.dropped,
+		"the pilot alone cannot trip a mission latch")
+	courier.companion = {"type": "alkali"}
+	courier.companion_at = Vector2(eye.x, eye.z)
 	courier.static_impact = func(_from: Vector3, _dir: Vector3, _limit: float): return 0.2
-	var blocked := not route.shoot_equipment(courier, eye, aimed).is_finite()
+	var blocked := not route.strike_equipment(courier, eye, aimed).is_finite()
 	courier.static_impact = Callable()
-	for w: Dictionary in cfg.weapons:
-		if w.id == "cinder":
-			courier.weapon = w
 	var launch := courier.pos
 	courier.pos = Vector2(eye.x, eye.z)
 	var direction := latch - courier.eye_position()
 	courier.yaw = Vector2(direction.x, direction.z).angle()
 	courier.pitch = atan2(direction.y, Vector2(direction.x, direction.z).length())
-	var hit := courier.shoot() and route.dropped
+	var partner := courier.cast_origin()
+	courier.static_impact = func(origin: Vector3, ray: Vector3, limit: float):
+		return 0.2 if origin == partner and ray.dot(partner.direction_to(latch)) > 0.999 else limit
+	_check(not courier.command_attack() and route.strike_blocked and courier.pending_cast.is_empty()
+		and not route.dropped and courier.companion_flank() == courier.pos,
+		"a blocked companion regroups instead of attacking past a visible latch")
+	courier.static_impact = Callable()
+	courier.attack_cooldown = 0.0
+	var hit := courier.command_attack() and route.dropped
 	var beside := courier._spawn("brute", Vector2(latch.x + 1.0, latch.z), true)
-	var traveling := courier.volleys.size() == 1 and not courier.events.any(func(e): return e.type == "bloom")
-	courier._advance_rounds(0.2)
+	var traveling := not courier.pending_cast.is_empty() and not courier.events.any(func(e): return e.type == "bloom")
+	courier._land_cast()
 	var blooms := courier.events.filter(func(e): return e.type == "bloom")
 	_check(traveling and blooms.size() == 1 and blooms[0].at.distance_to(latch) < 0.05 and beside.hp < beside.max_hp,
 		"an ember travels to a mission latch and blooms beside the equipment")
@@ -3070,7 +3085,9 @@ func _check_active_fieldwork(cfg: Dictionary) -> void:
 	var press := func(key: int) -> void:
 		var switch := circuit.fieldwork.panel_position(circuit.level, 0, key - 1)
 		var from := switch + Vector3(0, 0, 1.2)
-		circuit.fieldwork.shoot_equipment(circuit, from, from.direction_to(switch))
+		circuit.companion = {"type": "carbon"}
+		circuit.companion_at = Vector2(from.x, from.z)
+		circuit.fieldwork.strike_equipment(circuit, from, from.direction_to(switch))
 	press.call(2)
 	press.call(2)
 	var single := route.code_step == 1
@@ -3133,33 +3150,18 @@ func _check_reinforcements(cfg: Dictionary) -> void:
 	_check(stuck == 0 and centered > 0, "reinforcements that would scatter into the lander's hull stand on the open cell beside it instead")
 
 
-## The fight itself: the pistol heats and overheats, dead-center hits strike weak spots, heavy
-## creatures shrug off stagger, the guardian slams and charges, wide creatures round corridor corners,
-## and reinforcements turn up out of sight.
 func _check_scavenge_combat(cfg: Dictionary) -> void:
-	var g = ScavengeSim.new(cfg, 7, "alkali", 0)
-	g.weapon = cfg["weapons"][0]
-	var w: Dictionary = g.weapon
-	g.enemies.clear()
-	var shots := 0
-	while g.can_fire() and shots < 50:
-		g.shoot()
-		g.shot_cooldown = 0.0
-		shots += 1
-	_check(g.overheated and not g.shoot() and shots == ceili(1.0 / float(w["heat_per_shot"])), "nonstop fire overheats the pistol, which then won't fire")
-	for i in 120:
-		g.step(0.05, Vector2.ZERO)
-	_check(not g.overheated and g.heat == 0.0 and g.can_fire(), "an overheated pistol vents and fires again")
-
 	var c = ScavengeSim.new(cfg, 7, "alkali", 0)
-	c.weapon = w
+	c.companion = {"type": "transition"}
+	var attack: Dictionary = c.attack
 	c.enemies.clear()
 	var ahead: float = c.level.ray_to_wall(c.pos, c.forward(), 40.0)
 	var dummy: Dictionary = c._spawn("brute", c.pos + c.forward() * minf(3.0, ahead - 0.6), true)
 	dummy["windup"] = 0.3
 	c.pitch = atan2(c.level.floor_height(dummy["pos"]) + ScavengeSim.hit_height(dummy) * 0.70 - c.eye_position().y, c.pos.distance_to(dummy["pos"]))
-	c.shoot()
-	_check(is_equal_approx(dummy["max_hp"] - dummy["hp"], float(w["damage"]) * float(w["weak_mult"])), "a dead-center shot strikes the weak spot for extra damage")
+	c.command_attack()
+	c._land_cast()
+	_check(is_equal_approx(dummy["max_hp"] - dummy["hp"], float(attack.damage) * float(attack.weak_mult)), "a companion strike on a weak spot deals extra damage")
 	_check(dummy["windup"] == 0.3 and dummy["stagger"] == 0.0, "a heavy creature's wind-up isn't spoiled by a hit")
 	_check_light_enemy_pressure(cfg)
 	_check_heavy_enemy_pressure(cfg)
@@ -3412,83 +3414,71 @@ func _check(ok: bool, what: String) -> void:
 		fails += 1
 
 
-func _check_weapon_relays(cfg: Dictionary) -> void:
+func _check_attack_relays(cfg: Dictionary) -> void:
 	for seed_value in [27, 36]:
 		var runner := ScavengeSim.new(cfg, seed_value)
 		runner.enemies.clear()
+		runner.companion = {"type": "alkali"}
 		runner.pos = runner.relays[0]
 		runner.step(0.05, Vector2.ZERO)
 		var bot := ScavengeBot.new(runner)
 		while runner.relay_left > 0.0 and runner.state == "playing":
 			bot.step(1.0 / 30.0)
-		_check(runner.weapon_rank == 2, "a walking survivor can round the tight corner on relay route %d" % seed_value)
+		_check(runner.attack_rank == 2, "a walking survivor can round the tight corner on relay route %d" % seed_value)
 	var s := ScavengeSim.new(cfg, 42)
 	s.enemies.clear()
-	var issued := s.weapon
+	s.companion = {"type": "alkali"}
+	var base := s.attack
 	s.pos = s.relays[1]
 	s.step(0.05, Vector2.ZERO)
-	_check(s.weapon_rank == 0, "crossing the second relay first grants no ammunition")
+	_check(s.attack_rank == 0, "crossing the second relay first grants no upgrade")
 	s.pos = s.relays[0]
 	s.step(0.05, Vector2.ZERO)
-	_check(s.weapon_rank == 1 and s.relay_left == s.relay_seconds, "the first relay loads new rounds and starts the timed leg")
+	_check(s.attack_rank == 1 and s.relay_left == s.relay_seconds, "the first relay boosts the attack and starts the timed leg")
 	s.pos = s.start_pos()
 	s.relay_left = 0.02
 	s.step(0.05, Vector2.ZERO)
 	s.pos = s.relays[1]
 	s.step(0.05, Vector2.ZERO)
-	_check(s.weapon_rank == 1 and s.relay_left == 0.0, "an expired link keeps the first upgrade and closes the second")
+	_check(s.attack_rank == 1 and s.relay_left == 0.0, "an expired link keeps the first upgrade and closes the second")
 	s.pos = s.relays[0]
 	s.step(0.05, Vector2.ZERO)
 	s.pos = s.relays[1]
 	s.step(0.05, Vector2.ZERO)
 	s.step(0.05, Vector2.ZERO)
-	_check(s.weapon_rank == 2 and not s.events.any(func(e): return e["type"] == "weapon_upgrade")
-		and ScavengeSim.new(cfg, 42).weapon == issued and s.weapon != issued,
-		"a retry completes once, and a new run draws the original ammunition")
+	_check(s.attack_rank == 2 and not s.events.any(func(e): return e["type"] == "attack_upgrade")
+		and ScavengeSim.field_attack(cfg, "alkali") == base and s.attack != base,
+		"a retry completes once and leaves the next outing’s attack unchanged")
 
 	s.level.grid.fill(1)
 	s.level.grade_axis = Vector2.ZERO
 	s.level.lander_at = Vector2.INF
 	s.pos = Vector2(12, 12)
 	s.yaw = 0.0
-	for gun: Dictionary in cfg["weapons"]:
-		s.weapon = gun
-		s.weapon_rank = 0
+	for profile: Dictionary in cfg.companion_attacks:
+		s.companion = {"type": profile.classes.front()}
 		s.enemies.clear()
-		s.volleys.clear()
-		s.shot_cooldown = 0.0
-		s.heat = 0.0
 		s.pitch = 0.0
 		var target := s._spawn("brute", s.pos + Vector2(2, 0), true)
 		var other := s._spawn("brute", s.pos + Vector2(2, 1.5), true)
-		if gun["id"] == "neon":
-			target["pos"] += Vector2.DOWN * (ScavengeSim.hit_radius(target) + 0.035)
-			s.shoot()
-		s._upgrade_rounds()
-		s._upgrade_rounds()
-		if gun["id"] == "ferrite":
+		s._upgrade_attack()
+		s._upgrade_attack()
+		if profile.name == "Star Pulse":
+			s.pitch = atan2(0.25 - ScavengeSim.EYE_HEIGHT, 2.0)
+		elif profile.name == "Crystal Strike":
 			s.pitch = atan2(ScavengeSim.hit_height(target) * 0.7 - ScavengeSim.EYE_HEIGHT, 2.0)
-		if gun["id"] == "neon":
-			s._advance_rounds(0.1)
-			_check(is_equal_approx(s.volleys[0]["distance"], float(gun["round_speed"]) * 0.1), "a plasma orb in flight keeps its launch speed")
-			s._advance_rounds(0.3)
-			_check(target["hp"] == target["max_hp"], "an orb fired before the relay keeps its original width")
-		s.shot_cooldown = 0.0
-		s.shoot()
-		if gun["id"] == "cinder":
-			_check(s.volleys.size() == 1 and s.volleys[0].ray.is_equal_approx(s.sight_direction()), "Sunburst still launches one ember along the sight line")
-		if gun.has("round_speed"):
-			s._advance_rounds(0.5)
-		var dealt := float(target["max_hp"]) - float(target["hp"])
-		match gun["id"]:
-			"arc":
-				_check(is_equal_approx(other["max_hp"] - other["hp"], dealt * 0.2) and dealt > 0.0, "Forked arc jumps once for a fifth of the hit")
-			"ferrite":
-				_check(is_equal_approx(dealt, float(gun["damage"]) * 2.43), "Helix slugs gain damage on a weak spot")
-			"neon":
-				_check(is_equal_approx(dealt, float(gun["damage"])), "a binary orb can graze a target just outside the original orb")
-			"cinder":
-				_check(is_equal_approx(dealt, float(gun.damage)) and is_equal_approx(other.max_hp - other.hp, dealt * 0.85),
+		s.command_attack()
+		s._land_cast()
+		var dealt := float(target.max_hp) - float(target.hp)
+		match profile.name:
+			"Spark Arc":
+				_check(is_equal_approx(other.max_hp - other.hp, dealt * 0.5) and dealt > 0.0, "Twin Spark jumps once for half the hit")
+			"Crystal Strike":
+				_check(is_equal_approx(dealt, float(profile.damage) * 2.5), "Split Facet boosts damage on weak spots")
+			"Star Pulse":
+				_check(dealt == 16.0 and s.attack.weak_spot > profile.weak_spot, "Afterglow widens the weak spot and keeps the first upgrade")
+			"Ember Bloom":
+				_check(is_equal_approx(dealt, float(profile.damage)) and is_equal_approx(other.max_hp - other.hp, dealt * 0.85),
 					"Sunburst raises nearby damage and leaves the direct hit unchanged")
 	s.enemies.clear()
 	var anchor := s._spawn("crawler", s.pos + Vector2(6, 0), true)
@@ -3526,11 +3516,13 @@ func _check_heavy_enemy_pressure(cfg: Dictionary) -> void:
 				e.charge_ready = 0.0
 				e.cooldown = 0.0
 				if tank:
-					run.weapon = cfg.weapons[0]
+					run.companion = {"type":"transition"}
 					run.pitch = atan2(0.7 - ScavengeSim.EYE_HEIGHT, 3.5)
-					run.shoot()
-					run.shot_cooldown = 0.0
-					run.shoot()
+					run.command_attack()
+					run._land_cast()
+					run.attack_cooldown = 0.0
+					run.command_attack()
+					run._land_cast()
 					_check(e.rush_time > 0.0, "two hits trigger a Brute rush")
 				var committed := false
 				var lane := Vector2.ZERO
@@ -3558,23 +3550,24 @@ func _check_light_enemy_pressure(cfg: Dictionary) -> void:
 	run.level.grade_axis = Vector2.ZERO
 	run.pos = Vector2(12, 12)
 	run.rule = {}
-	var ammo: Dictionary = cfg.weapons[0].duplicate(true)
-	ammo["damage"] = 1.0
-	ammo["knockback"] = 0.0
+	var profile := ScavengeSim.field_attack(cfg, "transition").duplicate(true)
+	profile["damage"] = 1.0
+	profile["knockback"] = 0.0
 	var target := run._spawn("crawler", Vector2(18, 12), true)
 	var origin := run.eye_position()
 	var impact := run.level.on_floor(target.pos, ScavengeSim.hit_height(target) * 0.2)
 	var trace := {"target": target, "at": impact, "ray": origin.direction_to(impact)}
 	target.windup = 0.3
-	run._hit(trace, origin, ammo)
+	run._hit(trace, origin, profile)
 	_check(target.stagger > 0.0 and target.windup == 0.0, "the first body hit interrupts a light enemy")
 	target.stagger = 0.0
 	target.windup = 0.3
 	run.time = 0.2
-	run._hit(trace, origin, ammo)
+	run._hit(trace, origin, profile)
 	_check(target.stagger == 0.0 and target.windup == 0.3, "rapid body hits cannot permanently interrupt light enemies")
 	impact = run.level.on_floor(target.pos, ScavengeSim.hit_height(target) * 0.7)
-	run._hit({"target": target, "at": impact, "ray": origin.direction_to(impact)}, origin, ammo)
+	var ray := origin.direction_to(impact)
+	run._hit({"target": target, "at": impact, "ray": ray, "crit": run._weak_spot(target, origin, ray, profile)}, origin, profile)
 	_check(target.stagger > 0.0 and target.windup == 0.0, "weak-point hits still interrupt during body-hit recovery")
 	target.stagger = 0.0
 	target.windup = 0.0
@@ -3603,160 +3596,179 @@ func _check_light_enemy_pressure(cfg: Dictionary) -> void:
 	_check(brute.windup > cfg.windup, "a heavy swipe gives the player more warning than a quick pounce")
 
 
-func _check_scavenge_armory(cfg: Dictionary) -> void:
-	_check_armory_spin(cfg["weapons"])
-	var s := ScavengeSim.new(cfg, 144, "noble")
-	var other := ScavengeSim.new(cfg, 144, "alkali")
-	_check(s.weapon == other.weapon, "browsing provinces keeps the same seeded armory draw")
+func _check_scavenge_xp(cfg: Dictionary) -> void:
+	Game.new_game(["Pip", "Rivet", "Moss"], ["Li", "Ti", "Ne"])
+	var partner: Dictionary = Game.save.machines[1]
+	var reward := int(Game.enemies.crawler.xp)
+	var before := Game.xp_to_next(1) - 1.0
+	partner.xp = before
+	var run := ScavengeSim.new(cfg, 42)
+	run.companion = partner
+	run.enemies.clear()
+	run._upgrade_attack()
+	var damage := float(run.attack.damage)
+	var foe := run._spawn("crawler", run.pos + run.forward() * 1.5, true)
+	foe.hp = 1.0
+	run._update_companion(0.02)
+	_check(run.companion.level == 2 and run.companion.xp == reward - 1 and run.events.any(func(ev): return ev.type == "level_up"),
+		"field XP levels the companion immediately and keeps the remainder")
+	_check(run.attack_rank == 1 and is_equal_approx(run.attack.damage, damage * (1.0 + Game.econ.level_damage)),
+		"leveling in the field strengthens the current bond pad upgrade")
+	_check(partner.level == 1 and partner.xp == before, "a running simulation leaves the roster untouched")
+	run.abandon()
+	Game.bank_scavenge(run.result(), "nw")
+	Game.save = JSON.parse_string(Game.save_text())
+	Game._normalize()
+	partner = Game.machine_by_id(partner.id)
+	_check(partner.level == 2 and partner.xp == reward - 1 and Game.save.machines[0].xp == 0,
+		"turning back banks XP only for the selected companion and survives reloading")
+	var next := ScavengeSim.new(cfg, 42)
+	next.companion = partner
+	_check(next.companion.level == 2 and next.companion_xp == 0 and next.attack_rank == 0
+		and next.attack.damage > ScavengeSim.field_attack(cfg, partner.type).damage,
+		"the next run keeps level damage and starts with no temporary upgrades")
+	for outcome in ["dead", "extracted"]:
+		var xp := float(partner.xp)
+		Game.bank_scavenge({"state": outcome, "partner_id": partner.id, "companion_xp": reward})
+		_check(partner.xp == xp + reward, "%s runs retain the full XP reward" % outcome)
+	var outings := int(Game.save.scavenges)
+	var total := float(partner.xp)
+	Game.bank_scavenge({"state": "extracted", "partner_id": partner.id, "companion_xp": reward, "kept": 0}, "nw", true)
+	_check(partner.xp == total + reward and Game.save.scavenges == outings, "touchdown grants XP without counting as a regular outing")
+	partner.level = Game.econ.level_cap
+	next.companion = partner
+	next._kill(next.enemies.front())
+	_check(next.companion_xp == 0 and next.companion.level == Game.econ.level_cap and Game.xp_progress(next.companion) == "MAX",
+		"a max-level companion has no further XP requirement")
+
+
+func _check_field_duo(cfg: Dictionary) -> void:
+	Game.new_game(["Scout", "Nova", "Pip"], ["Ge", "Xe", "Li"])
+	var lead: Dictionary = Game.save.machines[0]
+	var support: Dictionary = Game.save.machines[1]
+	Game.save.field_support = support.id
+	_check(Game.plan_scavenge({"touchdown": true}).support.is_empty(), "the crash is always a solo lesson")
+	for id: int in [-1, lead.id, 9999]:
+		_check(Game.plan_scavenge({"support_id": id}).support.is_empty(), "empty, duplicate or missing support becomes solo")
+	var run := ScavengeSim.new(cfg, 144)
+	run.level.grid.fill(1)
+	run.level.grade_axis = Vector2.ZERO
+	run.level.lander_at = Vector2.INF
+	run.pos = Vector2(10, 10)
+	run.yaw = 0.0
+	run.enemies.clear()
+	lead.xp = Game.xp_to_next(1) - 1
+	support.xp = lead.xp
+	run.companion = lead
+	run.support = support
+	var foe := run._spawn("crawler", Vector2(15, 10), false)
+	run.time = 1
+	run._update_support(0.1)
+	_check(run.pending_support.is_empty(), "support leaves sleeping packs alone")
+	run.time += 1
+	foe.awake = true
+	foe.hp = 1.0
+	run.firing = true
+	run._update_support(0.1)
+	_check(not run.pending_support.is_empty() and run.pending_cast.is_empty() and run.kills == 0,
+		"support can fire during an aim command and waits for contact")
+	run.static_impact = func(_at, _ray, _limit): return 0.2
+	run._land_cast(true)
+	run.time += 1
+	run._update_support(0.1)
+	_check(foe.hp == 1.0 and run.pending_support.is_empty(), "new cover stops support at impact and blocks the next shot")
+	run.static_impact = Callable()
+	run.time += 1
+	run._update_support(0.1)
+	run._land_cast(true)
+	_check(run.kills == 1 and run.support_xp == int(Game.enemies.crawler.xp) - 1 and run.companion_xp == 1,
+		"a support-only kill trains both companions from one reward")
+	_check(run.companion.level == 2 and run.support.level == 2 and run.support_power == run.companion_power
+		and run.events.filter(func(e): return e.type == "level_up").size() == 2,
+		"both can level and gain damage on the same defeat")
+	_check(lead.level == 1 and support.level == 1, "duo progress stays in the field until return")
+	var brute := run._spawn("brute", Vector2(15, 10), true)
+	brute.hp = 60.0
+	brute.shield = 20.0
+	run._damage(brute, 20.0, true, true)
+	run._damage(brute, 300.0, true)
+	run._kill(brute)
+	_check(run.support_xp == int(Game.enemies.crawler.xp) - 1 + roundi(Game.enemies.brute.xp * 0.25),
+		"damage credit includes shields but excludes overkill")
+	run.state = "dead"
+	Game.bank_scavenge(run.result(), "nw")
+	Game.save = JSON.parse_string(Game.save_text())
+	Game._normalize()
+	var plan := Game.plan_scavenge({"region": "nw", "wild": ""})
+	_check(plan.partner.id == lead.id and plan.partner.xp == run.companion.xp and plan.partner.level == 2
+		and plan.support.id == support.id and plan.support.xp == run.support.xp and plan.support.level == 2
+		and Game.save.machines[2].xp == 0.0, "overrun banks both shares and reloads the right pair")
+	for maxed in [lead, support]:
+		lead.level = 1
+		support.level = 1
+		maxed.level = Game.econ.level_cap
+		run.companion = lead
+		run.support = support
+		run._kill(run._spawn("crawler", Vector2(15, 10), true))
+		_check(run.companion_xp + run.support_xp == Game.enemies.crawler.xp
+			and (run.companion_xp if maxed == lead else run.support_xp) == 0,
+			"the uncapped partner receives the full reward in either slot")
+
+
+func _check_companion_attacks(cfg: Dictionary) -> void:
+	var s := ScavengeSim.new(cfg, 144)
 	s.level.grid.fill(1)
 	s.level.grade_axis = Vector2.ZERO
+	s.level.lander_at = Vector2.INF
 	s.pos = Vector2(10, 10)
 	s.yaw = 0.0
 	s.pitch = 0.0
 	s.enemies.clear()
-	var guns := {}
-	for w: Dictionary in cfg["weapons"]:
-		guns[w["id"]] = w
-	s.weapon = guns["cinder"]
-	var center := s._spawn("brute", s.pos + Vector2(12, 0), false)
-	var wing := s._spawn("brute", s.pos + Vector2(12, 1.02), false)
-	s.shoot()
-	s._advance_rounds(0.5)
-	var hits := s.events.filter(func(e): return e["type"] == "hit")
-	_check(hits.size() == 2 and center["shield"] < center["max_shield"] and wing["shield"] < wing["max_shield"],
-		"a direct hit and its bloom both respect shields")
-	s.enemies.clear()
-	s.events.clear()
-	s.rule = {}
-	s.shot_cooldown = 0.0
-	var near := s._spawn("brute", s.pos + Vector2(2, 0), false)
-	s.pitch = atan2(0.4 - ScavengeSim.EYE_HEIGHT, 2.0)
-	s.shoot()
-	s._advance_rounds(0.5)
-	_check(is_equal_approx(near["max_hp"] - near["hp"], float(s.weapon["damage"])) and near["hits"] == 1,
-		"the direct target takes one hit, even at close range")
-	s.enemies.clear()
-	s.events.clear()
-	s.shot_cooldown = 0.0
-	near = s._spawn("brute", s.pos + Vector2(2, 0), false)
-	near["hp"] = 1.0
-	s.shoot()
-	s._advance_rounds(0.5)
-	_check(s.kills == 1 and s.events.filter(func(e): return e["type"] == "kill").size() == 1,
-		"an ember awards a single kill and cell drop per target")
-	s.weapon = guns["neon"]
-	s.shot_cooldown = 0.0
-	s.heat = 0.0
-	s.shoot()
-	var cold := s.shot_cooldown
-	for i in 30:
-		s.step(1.0 / 30.0, Vector2.ZERO, 0, 0, true)
-	s.shot_cooldown = 0.0
-	s.shoot()
-	_check(s.spool == 1.0 and s.shot_cooldown < cold * 0.6, "holding the rotary trigger spins the emitters up to full cadence")
-	for i in 20:
-		s.step(1.0 / 30.0, Vector2.ZERO)
-	_check(s.spool == 0.0, "releasing the rotary trigger spins it down")
-
-
-func _check_armory_spin(weapons: Array) -> void:
-	var wheel_script := preload("res://scripts/scavenge/armory_wheel.gd")
-	for winner_index in weapons.size():
-		var wheel := wheel_script.new()
-		add_child(wheel)
-		wheel.configure(weapons, weapons[winner_index], 0.0)
-		var initial_angle := wheel.angle
-		var signals := {"ticks":0, "settles":0}
-		wheel.indexed.connect(func(_index: int): signals.ticks += 1)
-		wheel.settled.connect(func(): signals.settles += 1)
-		wheel._process(3.0)
-		_check(wheel.is_processing() and wheel.elapsed < 0.1,
-			"a loading hitch cannot skip the weapon spin for slot %d" % winner_index)
-		var resumed := wheel_script.new()
-		add_child(resumed)
-		resumed.configure(weapons, weapons[winner_index], wheel.elapsed)
-		_check(is_equal_approx(resumed.angle, wheel.angle), "browsing regions preserves the weapon spin position")
-		resumed.free()
-		for frame in 120:
-			wheel._process(1.0 / 60.0)
-		_check(wheel.is_processing() and signals.settles == 0 and wheel.finish_angle - wheel.angle > PI,
-			"the armory still has a visible turn left after two seconds")
-		for frame in 120:
-			if not wheel.is_processing():
-				break
-			wheel._process(1.0 / 60.0)
-		_check(wheel.angle - initial_angle >= TAU * 3.0 and signals.ticks >= weapons.size() * 3,
-			"weapon slot %d visibly spins through at least three full turns" % winner_index)
-		_check(wheel.index == winner_index and signals.settles == 1 and not wheel.is_processing(),
-			"weapon slot %d settles once on its seeded result" % winner_index)
-		wheel.configure(weapons, weapons[winner_index], 0.0)
-		for frame in 210:
-			wheel._process(1.0 / 60.0)
-		_check(wheel.is_processing(), "the draw lasts at least three and a half seconds")
-		for frame in 10:
-			if wheel.is_processing():
-				wheel._process(1.0 / 60.0)
-		_check(not wheel.is_processing(), "the draw settles without adding an extra pause")
-		wheel.configure(weapons, weapons[winner_index], 0.0)
-		for frame in 38:
-			if wheel.is_processing():
-				wheel._process(0.1)
-		_check(not wheel.is_processing() and wheel.index == winner_index, "a ten FPS armory still settles within four seconds")
-		wheel.configure(weapons, weapons[winner_index], wheel_script.SPIN_TIME)
-		_check(wheel.index == winner_index and not wheel.is_processing(), "a completed weapon draw stays settled when changing regions")
-		wheel.free()
-
-
-func _check_round_flight(cfg: Dictionary) -> void:
-	var s := ScavengeSim.new(cfg, 7)
-	s.level.grade_axis = Vector2.ZERO
-	s.level.grid.fill(1)
-	s.pos = Vector2(12, 12)
+	var target := s._spawn("brute", s.pos + Vector2(6, 0), true)
+	s.step(0.05, Vector2.ZERO, 0, 0, true)
+	_check(not s.command_attack() and s.pending_cast.is_empty() and target.hp == target.max_hp,
+		"the pilot cannot attack without a companion")
+	for element in TYPE_CYCLE:
+		s.companion = {"type": element}
+		s.companion_at = s.pos + Vector2(1, -2)
+		s.events.clear()
+		var health: float = target.hp
+		_check(s.command_attack() and s.attack.classes.has(element) and s.events.front().from == s.cast_origin()
+			and s.events.front().id == target.id and target.hp == health, "%s directs a cast from the companion to the marked creature" % element)
+		s._land_cast()
+		_check(target.hp < health and not s.command_attack(), "%s deals damage once on contact and respects the cooldown" % element)
+		target.hp = target.max_hp
+	s.companion = {"type": "transition"}
+	s.companion_at = s.pos + Vector2(1, -2)
+	s.static_impact = func(origin: Vector3, _ray: Vector3, limit: float):
+		return 0.5 if origin.z < 9.0 else limit
+	_check(s.trace_shot().target == target and not s.command_attack() and s.companion_flank() == s.pos,
+		"cover between companion and target makes the companion regroup even when the pilot can see")
+	s.static_impact = Callable()
+	s.attack_cooldown = 0.0
+	s.command_attack()
+	target.pos.y += 1.0
+	s.yaw = PI
+	s._land_cast()
+	_check(target.hp < target.max_hp, "the cast follows its marked creature after the pilot turns away")
 	s.yaw = 0.0
-	s.pitch = 0.0
-	var start := s.pos
-	# This cover plane is six metres ahead. Instrument the world query to
-	# make sure advancing a slow shot never retraces the scenery.
-	var queries := [0]
-	s.static_impact = func(origin: Vector3, ray: Vector3, limit: float):
-		queries[0] += 1
-		return clampf((18.0 - origin.x) / ray.x, 0.0, limit) if ray.x > 0.0001 else limit
-	for w: Dictionary in cfg["weapons"]:
-		s.weapon = w
-		s.enemies.clear()
-		s.pos = start
-		s.yaw = 0.0
-		s.shot_cooldown = 0.0
-		s.heat = 0.0
-		s.events.clear()
-		var dummy := s._spawn("brute", start + Vector2(4, 0), false)
-		var behind := s._spawn("brute", start + Vector2(8, 0), false)
-		var initial := int(queries[0])
-		s.shoot()
-		if not w.has("round_speed"):
-			_check(s.volleys.is_empty() and dummy["hp"] < dummy["max_hp"], "the arc pistol strikes on the trigger frame")
-			continue
-		_check(dummy["hp"] == dummy["max_hp"] and s.volleys.size() == 1, "%s launches before it deals damage" % w["name"])
-		# The first creature leaves the ray. Another can cross into the
-		# flight path after launch, even if the shooter turns and walks away.
-		dummy["pos"] += Vector2(0, 4)
-		s.pos += Vector2(0, 4)
-		s.yaw = PI
-		s._advance_rounds(1.0 / float(w["round_speed"]))
-		var crossing := s._spawn("brute", start + Vector2(4, 0), false)
-		s._advance_rounds(6.0 / float(w["round_speed"]))
-		_check(dummy["hp"] == dummy["max_hp"] and crossing["hp"] < crossing["max_hp"] and behind["hp"] == behind["max_hp"]
-			and s.volleys.is_empty(), "%s sweeps its original path and hits the creature there at impact" % w["name"])
-		_check(int(queries[0]) - initial == 1, "%s traces static cover once per round" % w["name"])
-		s.enemies.erase(crossing)
-		s.pos = start
-		s.yaw = 0.0
-		s.events.clear()
-		s.shot_cooldown = 0.0
-		s.shoot()
-		s._advance_rounds(0.5)
-		_check(s.volleys.is_empty() and behind["hp"] == behind["max_hp"] and s.events.any(func(e): return e["type"] == "miss"),
-			"%s stops on cover even when a frame spans the entire flight" % w["name"])
+	target.pos.y -= 1.0
+	s.attack_cooldown = 0.0
+	s.command_attack()
+	s.static_impact = func(_origin, _ray, _limit): return 0.5
+	var health: float = target.hp
+	s._land_cast()
+	_check(target.hp == health, "new cover stops an incoming cast")
+	s.static_impact = Callable()
+	s.companion = {"type": "noble"}
+	s.enemies.clear()
+	var casts := 0
+	for i in 60:
+		s.step(1.0 / 60.0, Vector2.ZERO, 0, 0, true)
+		casts += s.events.filter(func(ev): return ev.type == "companion_attack").size()
+	_check(casts == 4, "holding the command repeats Star Pulse at its own cadence")
+	s.rule = cfg.region_rules.transition
+	_check(is_equal_approx(s.attack_interval(), s.attack.cooldown * 1.2), "magnetic fields slow the companion's cadence")
 
 
 func _check_ember_bloom(cfg: Dictionary) -> void:
@@ -3769,45 +3781,45 @@ func _check_ember_bloom(cfg: Dictionary) -> void:
 	s.pos = Vector2(12, 12)
 	s.yaw = 0.0
 	s.pitch = atan2(-ScavengeSim.EYE_HEIGHT, 6.0)
-	for w: Dictionary in cfg.weapons:
-		if w.id == "cinder":
-			s.weapon = w
+	s.companion = {"type":"alkali"}
 	var center := s.pos + Vector2(6, 0)
 	var near := s._spawn("crawler", center + Vector2(0, 1.2), true)
 	var edge := s._spawn("crawler", center - Vector2(0, 2.15), true)
 	var far := s._spawn("brute", center + Vector2(0, 2.9), true)
 	var flyer := s._spawn("shardwing", center, true)
 	flyer.altitude = 2.65
-	s.shoot()
-	s._advance_rounds(0.1)
-	_check(s.volleys.size() == 1 and s.ammo_left == int(s.weapon.capacity) - 1 and not s.events.any(func(e): return e.type == "bloom"),
-		"one trigger consumes one ember and leaves the bloom for impact")
-	s._upgrade_rounds()
-	s._advance_rounds(0.3)
+	s.command_attack()
+	_check(not s.pending_cast.is_empty() and not s.events.any(func(e): return e.type == "bloom"),
+		"the companion launches one ember and the bloom waits for impact")
+	s._upgrade_attack()
+	s._land_cast()
 	var flowers := s.events.filter(func(e): return e.type == "bloom")
-	var share := float(s.weapon.damage) * float(s.weapon.bloom_share)
+	var share := float(s.attack.damage) * float(s.attack.bloom_share)
 	_check(flowers.size() == 1 and flowers[0].surface == "floor" and is_equal_approx(near.max_hp - near.hp, share)
 		and is_equal_approx(edge.max_hp - edge.hp, share), "a ground bloom reaches both sides, including a body touching the edge")
 	_check(far.hp == far.max_hp and flyer.hp == flyer.max_hp, "an ember in flight keeps its original radius and checks altitude")
 	s.events.clear()
-	s.shot_cooldown = 0.0
-	s.shoot()
-	s._advance_rounds(0.5)
+	s.attack_cooldown = 0.0
+	s.command_attack()
+	s._land_cast()
 	_check(is_equal_approx(far.max_hp - far.hp, share) and is_equal_approx(flyer.max_hp - flyer.hp, share),
 		"Full Bloom reaches farther along the ground and up to the low-flying Shardwing")
-	_check(s.kills == 2 and s.events.filter(func(e): return e.type == "kill").size() == 2, "one bloom can defeat two creatures with one reward each")
+	var defeats := s.events.filter(func(e): return e.type == "kill")
+	_check(s.kills == 2 and defeats.size() == 2 and defeats.all(func(e): return e.companion and not e.automatic),
+		"both kills from a directed bloom belong to the companion and each grants one reward")
+	_check(s.companion_xp == 2 * Game.enemies.crawler.xp, "each enemy defeated by an area attack pays XP once")
 	s.enemies.clear()
 	s.events.clear()
-	s.shot_cooldown = 0.0
+	s.attack_cooldown = 0.0
 	s.pitch = 0.7
-	s.shoot()
-	s._advance_rounds(2.0)
-	_check(s.volleys.is_empty() and not s.events.any(func(e): return e.type == "bloom"), "an ember that expires in the sky never blooms")
+	s.command_attack()
+	s._land_cast()
+	_check(s.pending_cast.is_empty() and not s.events.any(func(e): return e.type == "bloom"), "an ember that expires in the sky never blooms")
 
 
 func _check_scavenge_aim(cfg: Dictionary) -> void:
 	var s := ScavengeSim.new(cfg, 42, "transition")
-	s.weapon = cfg["weapons"][0]
+	s.companion = {"type": "transition"}
 	s.enemies.clear()
 	# This lane isolates wall and body intersections on a flat shelf. First exercise
 	# a real uphill shot against the grade used by the generated floor mesh.
@@ -3824,6 +3836,7 @@ func _check_scavenge_aim(cfg: Dictionary) -> void:
 			if x != 15:
 				s.level.grid[y * s.level.size + x] = 1
 	s.pos = s.level.center_of(Vector2i(9, 9))
+	s.companion_at = s.pos
 	s.yaw = 0.0
 	var skitter := s._spawn("skitter", s.pos + Vector2(4, 0), true)
 	s.pitch = 0.05
@@ -3843,14 +3856,16 @@ func _check_scavenge_aim(cfg: Dictionary) -> void:
 	s.enemies.clear()
 	var hidden := s._spawn("brute", s.level.center_of(Vector2i(16, 9)), true)
 	s.pitch = 0.0
-	s.shoot()
+	s.command_attack()
+	s._land_cast()
 	var wall_hit: Dictionary = s.events.back()
-	_check(wall_hit["type"] == "miss" and is_equal_approx(wall_hit["at"].x, 15 * s.level.cell_size - 0.035)
+	_check(wall_hit["type"] == "miss" and absf(wall_hit["at"].x - 15 * s.level.cell_size) < 0.04
 		and hidden["hp"] == hidden["max_hp"], "a wall blocks both the shot and its visible impact")
 
 	s.enemies.clear()
-	s.shot_cooldown = 0.0
+	s.attack_cooldown = 0.0
 	var target := s._spawn("brute", s.pos + Vector2.from_angle(0.6) * 4.0, false)
 	s.step(0.016, Vector2.ZERO, 0.6, 0.0, true)
-	_check(target["hp"] < target["max_hp"] and s.events.filter(func(ev): return ev["type"] == "shot").size() == 1,
-		"turning and firing in the same step uses the new aim and emits one shot")
+	s._land_cast()
+	_check(target["hp"] < target["max_hp"] and s.events.filter(func(ev): return ev["type"] == "companion_attack").size() == 1,
+		"turning and commanding in the same step sends one cast to the new target")

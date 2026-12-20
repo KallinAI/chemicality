@@ -128,17 +128,19 @@ static func run(cfg: Dictionary, check: Callable) -> void:
 	var drive: Vector3 = op.switch_target(sim.level, 1)
 	var eye := drive + Vector3(0, 0, 1.4)
 	sim.pos = op.switches[1] + Vector2(0, 5)
-	field.shoot_equipment(sim, eye, eye.direction_to(drive))
-	field.shoot_equipment(sim, eye, eye.direction_to(drive))
+	sim.companion = {"type":"transition", "name":"Rivet"}
+	sim.companion_at = Vector2(eye.x, eye.z)
+	field.strike_equipment(sim, eye, eye.direction_to(drive))
+	field.strike_equipment(sim, eye, eye.direction_to(drive))
 	check.call(op.power_mode == 0, "power cannot be routed remotely from outside its key radius")
 	check.call(sim.events.filter(func(event): return event.type == "field_switch_range").size() == 1, "held distant relay fire does not flood the radio with range warnings")
 	sim.pos = op.switches[1]
 	sim.static_impact = func(_from: Vector3, _dir: Vector3, _limit: float): return 0.2
-	field.shoot_equipment(sim, eye, eye.direction_to(drive))
+	field.strike_equipment(sim, eye, eye.direction_to(drive))
 	check.call(op.power_mode == 0, "cover blocks a relay shot")
 	sim.static_impact = Callable()
-	field.shoot_equipment(sim, eye, eye.direction_to(drive))
-	field.shoot_equipment(sim, eye, eye.direction_to(drive))
+	field.strike_equipment(sim, eye, eye.direction_to(drive))
+	field.strike_equipment(sim, eye, eye.direction_to(drive))
 	var before: float = field.work
 	field.advance(sim, 1.0)
 	op.damage(sim, 20.0)
@@ -147,7 +149,8 @@ static func run(cfg: Dictionary, check: Callable) -> void:
 	var shield: Vector3 = op.switch_target(sim.level, 0)
 	sim.pos = op.switches[0]
 	eye = shield + Vector3(0, 0, 1.4)
-	field.shoot_equipment(sim, eye, eye.direction_to(shield))
+	sim.companion_at = Vector2(eye.x, eye.z)
+	field.strike_equipment(sim, eye, eye.direction_to(shield))
 	check.call(op.power_mode == 0 and field.work > before, "the survivor can restore shielding without losing charge")
 
 	sim = _fixture(cfg, "escort")
@@ -174,7 +177,8 @@ static func run(cfg: Dictionary, check: Callable) -> void:
 	check.call(op.brake_locked and field.active(), "the late escort stops at its visible brake checkpoint")
 	var latch: Vector3 = op.target(sim.level)
 	eye = latch + Vector3(0, 0, 1.4)
-	field.shoot_equipment(sim, eye, eye.direction_to(latch))
+	sim.companion = {"type":"transition", "name":"Rivet"}
+	field.strike_equipment(sim, eye, eye.direction_to(latch))
 	check.call(op.brake_released and not op.brake_locked, "shooting the gold latch releases the sled once")
 	for tick in 120:
 		if not field.active():

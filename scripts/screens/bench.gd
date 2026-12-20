@@ -225,11 +225,10 @@ func _card(m: Dictionary, rtype: String) -> Control:
 	b.add_child(UI.place(ml, 43, 30, 96, 10))
 	if in_bench:
 		b.add_child(UI.place(UI.label("READY", 6, UI.ACCENT), 171, 31, 32, 9))
-	var xp_need := Game.xp_to_next(int(m["level"]))
-	UI.meter(b, 7, 46, 194, float(m["xp"]) / xp_need, col)
+	UI.meter(b, 7, 46, 194, Game.xp_fraction(m), col)
 	var stats := "%s / %d kills / %d MVP" % [t["role"], int(m["kills"]), int(m["mvps"])]
 	b.add_child(UI.place(UI.label(stats, 6, UI.FAINT), 7, 50, 194, 10))
-	b.tooltip_text = "%s: %s\nXP %d/%d / %d stages cleared" % [Game.model_name(mid), String(Game.model(mid).get("desc", t["blurb"])), floori(float(m["xp"])), roundi(xp_need), int(m["stages_cleared"])]
+	b.tooltip_text = "%s: %s\n%s / %d stages cleared" % [Game.model_name(mid), String(Game.model(mid).get("desc", t["blurb"])), Game.xp_progress(m), int(m["stages_cleared"])]
 
 	return b
 

@@ -3,11 +3,11 @@ extends MultiMeshInstance3D
 ## in the field and share one material and draw, including the impact.
 
 const WildView = preload("res://scripts/scavenge/wild_view.gd")
-const WINDUP := 0.16
 const FADE := 0.22
 const HEAL := Color("#56ffd0")
 const LIMIT := 36
 var event: Dictionary
+var windup := 0.16
 var contact := 0.0
 var arrived := false
 var target: Vector3
@@ -85,7 +85,14 @@ func begin(shot: Dictionary) -> void:
 	origin = Vector3.INF
 	arrived = false
 	var reach: float = shot.from.distance_to(target)
-	contact = WINDUP + clampf(0.08 + reach * 0.014, 0.11, 0.21)
+	windup = 0.055 if shot.has("contact") else 0.16
+	contact = shot.get("contact", windup + clampf(0.08 + reach * 0.014, 0.11, 0.21))
+
+
+func pose_actor(actor: WildView, age: float) -> void:
+	var t := age - windup
+	actor.brace = smoothstep(-windup, -0.03, t) * (1.0 - smoothstep(-0.03, 0.0, t))
+	actor.spring_out = smoothstep(-0.05, 0.024, t) * (1.0 - smoothstep(0.024, 0.26, t))
 
 
 func _mote(at: Vector3, along: Vector3, length: float, width: float, tint: Color) -> void:
@@ -110,7 +117,7 @@ func _glow(at: Vector3, energy: float, tint: Color) -> void:
 
 
 func _kindle(mouth: Vector3, age: float) -> void:
-	var heat := smoothstep(0.045, WINDUP, age)
+	var heat := smoothstep(0.0, windup, age)
 	if heat <= 0.0:
 		_lamp.light_energy = 0.0
 		return
@@ -205,13 +212,13 @@ func sync(camera: Camera3D, actor: WildView, age: float, core: Vector3, time: fl
 	var landed := false
 	if not active:
 		_repair(actor.cast_origin(), core, time)
-	elif age < WINDUP:
+	elif age < windup:
 		_kindle(actor.cast_origin(), age)
 	else:
 		if not origin.is_finite():
 			origin = actor.cast_origin()
 		if age < contact:
-			_fly((age - WINDUP) / (contact - WINDUP))
+			_fly((age - windup) / (contact - windup))
 		else:
 			landed = not arrived
 			arrived = true

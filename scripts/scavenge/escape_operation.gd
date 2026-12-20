@@ -77,7 +77,7 @@ func instruction(entered: bool, partnered := false) -> String:
 	if brake_locked and not disabled:
 		if not following:
 			return "Return to the stopped sled"
-		return "Shoot the sled’s gold latch to release the brake"
+		return "Target the sled’s gold latch to release the brake"
 	if companion_repair:
 		return "Companion repairing · core %d%% · stay within 6m" % roundi(integrity)
 	if disabled:
@@ -87,11 +87,11 @@ func instruction(entered: bool, partnered := false) -> String:
 			return "Core disabled · clear hostiles within 3m before repairing"
 		if partnered:
 			return "Stay within 6m · your companion repairs the core"
-		return "Stop firing and face the core within 2.6m · %d%%" % roundi(integrity)
+		return "Stop attacking and face the core within 2.6m · %d%%" % roundi(integrity)
 	if not entered:
 		return "Approach sled to start escort" if action == "escort" else "Approach core to start · protect it from saboteurs"
 	if repairing:
-		return "Repairing core · %d%% · keep facing it without firing" % roundi(integrity)
+		return "Repairing core · %d%% · keep facing it without attacking" % roundi(integrity)
 	if action == "escort":
 		if blocked:
 			return "Sled blocked · clear hostiles within 3m · hull %d%%" % roundi(integrity)
@@ -100,7 +100,7 @@ func instruction(entered: bool, partnered := false) -> String:
 		return "Protect the core   ·   Shield active" if power_mode == 0 else "Protect the exposed core   ·   Drive active"
 	if partnered:
 		return "Protect the transmitter · stay within 6m for repairs" if following else "Return within 6m for companion repairs"
-	return "Protect transmitter · core %d%% · face it close, cease fire to repair" % roundi(integrity)
+	return "Protect transmitter · core %d%% · face it close, stop attacking to repair" % roundi(integrity)
 
 
 func _feedback(sim, event: String, message: String) -> void:
@@ -109,8 +109,8 @@ func _feedback(sim, event: String, message: String) -> void:
 		sim.events[-1]["locked"] = brake_locked
 
 
-func shoot_equipment(field, sim, origin: Vector3, ray: Vector3) -> Vector3:
-	if action == "escort" and brake_locked and field._in_sights(sim, origin, ray, target(sim.level), 0.44):
+func strike_equipment(field, sim, origin: Vector3, ray: Vector3) -> Vector3:
+	if action == "escort" and brake_locked and field._can_strike(sim, origin, ray, target(sim.level), 0.44):
 		brake_locked = false
 		brake_released = true
 		_feedback(sim, "field_brake", "Brake released. Stay with the sled; its survey data is our safe approach.")
@@ -118,7 +118,7 @@ func shoot_equipment(field, sim, origin: Vector3, ray: Vector3) -> Vector3:
 	if action == "reroute":
 		for i in switches.size():
 			var point := switch_target(sim.level, i)
-			if not field._in_sights(sim, origin, ray, point, 0.44):
+			if not field._can_strike(sim, origin, ray, point, 0.44):
 				continue
 			if sim.pos.distance_to(switches[i]) <= 3.5:
 				if power_mode != i:
@@ -127,7 +127,7 @@ func shoot_equipment(field, sim, origin: Vector3, ray: Vector3) -> Vector3:
 					sim.events[-1]["mode"] = power_mode
 			elif sim.time >= range_warning_at + 3.0:
 				range_warning_at = sim.time
-				sim.events.append({"type":"field_switch_range", "text":"Relay key is local. Approach within 3.5m, then shoot its light.", "at":point})
+				sim.events.append({"type":"field_switch_range", "text":"Relay key is local. Approach within 3.5m, then target its light.", "at":point})
 			return point
 	return Vector3.INF
 
@@ -155,7 +155,7 @@ func advance(field, sim, dt: float) -> void:
 			return
 		field.entered = true
 		sim.events.append({"type":"station_start", "action":action})
-		var cue := "Face the core within 2.6m and stop firing to repair it. Keep saboteurs away."
+		var cue := "Face the core within 2.6m and stop attacking to repair it. Keep saboteurs away."
 		if not sim.companion.is_empty():
 			cue = "%s repairs this within 6m. Keep the area clear." % sim.companion.name
 			if resonant:
@@ -193,7 +193,7 @@ func advance(field, sim, dt: float) -> void:
 			return
 		if field.steps[field.index].get("brake", false) and not brake_released and traveled >= length * 0.5:
 			brake_locked = true
-			_feedback(sim, "field_brake", "Sled safety brake locked at the survey boundary. Shoot its gold latch, then escort it to the dock.")
+			_feedback(sim, "field_brake", "Sled safety brake locked at the survey boundary. Target its gold latch, then escort it to the dock.")
 			return
 		if path_step < path.size():
 			var next := at.move_toward(path[path_step], 1.7 * dt)

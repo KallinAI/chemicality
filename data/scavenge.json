@@ -130,7 +130,7 @@
       "goal": "caches",
       "target": 2,
       "order": "Scan the flight log, recover both strips and enter their dispatch code",
-      "brief": "Stand beside the wreck’s recorder while it reads the log. The sound carries. Collect the two missing strips and shoot the numbered contacts in the order shown. A date will tell us if the offer of a ride is still good.",
+      "brief": "Stand beside the wreck’s recorder while it reads the log. The sound carries. Collect the two missing strips and have your companion strike the numbered contacts in the order shown. A date will tell us if the offer of a ride is still good.",
       "report": "Kestrel called six days before we crashed. I nearly throw the strips away. Mara turns one over. There’s a return orbit on the back.",
       "fieldwork": [
         {
@@ -269,7 +269,7 @@
       "pickup_exit": true,
       "goal": "relays",
       "target": 2,
-      "order": "Seize the guarded isolation plug, bridge the circuit and shoot the live fuses",
+      "order": "Seize the guarded isolation plug, bridge the circuit and break the live fuses",
       "brief": "The wreck is feeding our call back into the colony. Every pulse hurts the creatures. Secure the plug, take it to the return circuit and break the live fuses before the links fade. We’ll lose our loudest signal.",
       "return_line": "I set the last blown fuse beside the receiver. The needle jumps three times. I check the empty socket again.",
       "report": "In the quiet, the creatures crawl out from under the bunks. Then three clicks come from orbit. This time we haven’t sent a thing.",
@@ -305,7 +305,7 @@
       "goal": "caches",
       "target": 2,
       "order": "Recover the codebook, enter its reply, repair the receiver and protect the decode",
-      "brief": "Take the codebook halves to the reader. Shoot the contacts in order, then protect the receiver while your companion repairs it and the reply comes through. Keep the area clear and stay within 6 m.",
+      "brief": "Take the codebook halves to the reader. Target the contacts in order, then protect the receiver while your companion repairs it and the reply comes through. Keep the area clear and stay within 6 m.",
       "report": "Mara asks Kestrel to tap twice, then once. Two clicks. A pause. One click. We sit there grinning at a little box.",
       "fieldwork": [
         {
@@ -465,7 +465,7 @@
       "goal": "relays",
       "target": 2,
       "order": "Link both tracking masts, then route shield or drive power through the handoff",
-      "brief": "Track the first mast, dash through the handoff gate, then track the second. Defend the transmitter. Shoot a relay light from inside its ring to switch between a protected, slower charge and a faster, exposed one.",
+      "brief": "Track the first mast, dash through the handoff gate, then track the second. Defend the transmitter. Target a relay light from inside its ring to switch between a protected, slower charge and a faster, exposed one.",
       "report": "The signal crosses the ridge without missing a beat. For the first time, the pilot calls me by name. She asks where it’s safe to land.",
       "fieldwork": [
         {
@@ -504,7 +504,7 @@
       "goal": "caches",
       "target": 2,
       "order": "Collect wind records, dash the approach gate and escort the landing survey sled",
-      "brief": "Retrieve both wind records, dash through the gate and stay within 6 m of the survey sled. Shoot its gold brake latch at the boundary. Clear the path to the dock so Kestrel can see the crosswind that caught us.",
+      "brief": "Retrieve both wind records, dash through the gate and stay within 6 m of the survey sled. Have your companion strike its gold brake latch at the boundary. Clear the path to the dock so Kestrel can see the crosswind that caught us.",
       "return_line": "I hand Mara the chart pencil. She draws a green line over the ridge, right past the spot where we crashed.",
       "report": "I trace our old descent over the wind chart. Mara moves my finger one valley east. “Take her this way.” This time I listen.",
       "fieldwork": [
@@ -539,7 +539,7 @@
       "goal": "cells",
       "target": 30,
       "order": "Switch power, dash the bypass, cut the feeder and route power to the reserve bank",
-      "brief": "Enter the emergency code, dash through the bypass and cut the primary fuses. Charge the reserve. From inside a relay ring, shoot its light to choose SHIELD for protection or DRIVE for triple speed while exposed.",
+      "brief": "Enter the emergency code, dash through the bypass and cut the primary fuses. Charge the reserve. From inside a relay ring, target its light to choose SHIELD for protection or DRIVE for triple speed while exposed.",
       "return_line": "Mara packs the last reserve cell. I leave the camp gate open for the night. In the morning, we’ll see who wants to come.",
       "report": "Mara packs the last reserve cell. I open the camp gate so nobody has to come with us. At dawn they’re all waiting beside the landing lights.",
       "fieldwork": [
@@ -651,99 +651,46 @@
       "grace": 0.06
     }
   },
-  "weapons": [
+  "companion_attacks": [
     {
-      "id": "arc",
-      "name": "Arc Pistol",
-      "style": "Pulse sidearm",
-      "tip": "Steady pulses with quick recovery between shots.",
-      "symbol": "Cu",
-      "color": "#8ff5ff",
-      "damage": 14,
-      "cooldown": 0.28,
-      "range": 40,
-      "knockback": 0.3,
-      "stagger": 0.15,
-      "heat_per_shot": 0.1,
-      "cool_rate": 0.34,
-      "cool_delay": 0.3,
-      "vent_rate": 0.6,
-      "weak_spot": 0.4,
-      "weak_mult": 1.75,
+      "classes": ["transition", "metalloid"],
+      "name": "Spark Arc",
+      "tip": "Lightning jumps to a second enemy nearby. Aim into a group.",
+      "damage": 16, "cooldown": 0.34, "knockback": 0.30, "stagger": 0.15,
+      "weak_spot": 0.4, "weak_mult": 1.75, "arc_range": 2.8, "arc_share": 0.25,
       "upgrades": [
-        {"name": "Twin filament", "tip": "Braided pulses stagger light creatures a little longer.", "stats": {"stagger": 0.18}},
-        {"name": "Forked arc", "tip": "The discharge jumps to one nearby creature for 20% damage.", "stats": {"arc_range": 2.8, "arc_share": 0.2}}
+        {"name": "Long Reach", "tip": "Lightning jumps up to 4 meters between enemies.", "stats": {"arc_range": 4.0}},
+        {"name": "Twin Spark", "tip": "The second enemy takes half the damage of the first.", "stats": {"arc_share": 0.5}}
       ]
     },
     {
-      "id": "ferrite",
-      "name": "Ferrite Rail Rifle",
-      "style": "Magnetic rail rifle",
-      "tip": "Eight shots per pack. Hold right mouse for the scope. Reloads automatically.",
-      "symbol": "Fe",
-      "color": "#ffcf77",
-      "damage": 29,
-      "cooldown": 0.56,
-      "range": 52,
-      "knockback": 0.55,
-      "stagger": 0.22,
-      "capacity": 8,
-      "reload_time": 1.36,
-      "weak_spot": 0.4,
-      "weak_mult": 2.25,
-      "scope_fov": 40.0,
-      "round_speed": 82.0,
+      "classes": ["carbon", "alkaline"],
+      "name": "Crystal Strike",
+      "tip": "A heavy crystal strike pushes enemies back. Aim for glowing weak spots.",
+      "damage": 30, "cooldown": 0.56, "knockback": 0.55, "stagger": 0.22,
+      "weak_spot": 0.4, "weak_mult": 2.15,
       "upgrades": [
-        {"name": "Tracer slug", "tip": "A gold tracer carries the slug about 10% faster.", "stats": {"round_speed": 90.0}},
-        {"name": "Helix slug", "tip": "A bright spiral wraps the slug. Weak spots take 8% more damage.", "stats": {"weak_mult": 2.43}}
+        {"name": "Deep Fracture", "tip": "Light enemies stagger longer after a strike.", "stats": {"stagger": 0.32}},
+        {"name": "Split Facet", "tip": "Weak spots take 2.5 times normal damage.", "stats": {"weak_mult": 2.5}}
       ]
     },
     {
-      "id": "neon",
-      "name": "Neon Cyclotron",
-      "style": "Rotary plasma cannon",
-      "tip": "Hold fire to spin up a stream of plasma orbs. Lead moving targets.",
-      "symbol": "Ne",
-      "color": "#ff97d6",
-      "damage": 8,
-      "cooldown": 0.115,
-      "range": 34,
-      "knockback": 0.08,
-      "stagger": 0.075,
-      "heat_per_shot": 0.063,
-      "cool_rate": 0.45,
-      "cool_delay": 0.21,
-      "vent_rate": 0.6,
-      "weak_spot": 0.4,
-      "weak_mult": 1.55,
-      "cold_cooldown": 0.26,
-      "spin_up": 0.76,
-      "spin_down": 0.48,
-      "round_speed": 13.5,
+      "classes": ["noble", "halogen"],
+      "name": "Star Pulse",
+      "tip": "Rapid pulses pick off fast enemies. Hold your aim to keep up the attack.",
+      "damage": 14, "cooldown": 0.25, "knockback": 0.10, "stagger": 0.09,
+      "weak_spot": 0.4, "weak_mult": 1.55,
       "upgrades": [
-        {"name": "Comet plasma", "tip": "Trailing plasma orbs fly about 10% faster.", "stats": {"round_speed": 15.0}},
-        {"name": "Binary plasma", "tip": "Two cores orbit together, giving the shot a slightly wider hit.", "stats": {"round_radius": 0.06}}
+        {"name": "Bright Pulse", "tip": "Each pulse deals 16 damage instead of 14.", "stats": {"damage": 16}},
+        {"name": "Afterglow", "tip": "Pulses strike weak spots more easily.", "stats": {"weak_spot": 0.58}}
       ]
     },
     {
-      "id": "cinder",
+      "classes": ["alkali", "radioactive"],
       "name": "Ember Bloom",
-      "style": "One ember · area burst",
-      "tip": "One ember blooms on impact, hitting nearby enemies. Aim at the ground between them.",
-      "symbol": "B",
-      "color": "#ff9a64",
-      "damage": 27,
-      "cooldown": 0.26,
-      "range": 24,
-      "knockback": 0.58,
-      "stagger": 0.21,
-      "capacity": 6,
-      "reload_time": 0.90,
-      "weak_spot": 0.4,
-      "weak_mult": 1.4,
-      "bloom_radius": 2.1,
-      "bloom_share": 0.60,
-      "round_speed": 27.0,
+      "tip": "An ember bursts on contact. Aim at the ground between enemies to catch them together.",
+      "damage": 27, "cooldown": 0.50, "knockback": 0.48, "stagger": 0.21,
+      "weak_spot": 0.4, "weak_mult": 1.4, "bloom_radius": 2.1, "bloom_share": 0.60,
       "upgrades": [
         {"name": "Full Bloom", "tip": "Blooms reach farther, from 2.1 to 2.8 meters.", "stats": {"bloom_radius": 2.8}},
         {"name": "Sunburst", "tip": "Nearby enemies take 85% of a direct hit, up from 60%.", "stats": {"bloom_share": 0.85}}
@@ -1016,7 +963,7 @@
     "metalloid": {
       "rule": "conductive",
       "name": "Conductive",
-      "tip": "Shoot clustered creatures to chain a second hit.",
+      "tip": "Target clustered creatures to chain a second hit.",
       "range": 3.2,
       "share": 0.5
     },
@@ -1038,9 +985,8 @@
     "transition": {
       "rule": "magnetic",
       "name": "Magnetic",
-      "tip": "Heat builds faster and reloads take longer here.",
-      "heat_mult": 1.35,
-      "reload_mult": 1.35
+      "tip": "Your companion needs 20% longer between attacks.",
+      "cooldown_mult": 1.2
     }
   },
   "tier_cell_step": 0.1

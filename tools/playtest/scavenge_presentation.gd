@@ -8,10 +8,8 @@ func _initialize() -> void:
 
 
 func check_presentation() -> void:
-	check_armory_pacing()
+	check_briefing_pacing()
 	check_resolution()
-	check_field_gear()
-	check_weapon_cycles()
 	await check_preparation_draw()
 	check_radio()
 	await check_briefing()
@@ -20,7 +18,7 @@ func check_presentation() -> void:
 	quit(int(failures > 0))
 
 
-func check_armory_pacing() -> void:
+func check_briefing_pacing() -> void:
 	var field = load("res://scripts/screens/scavenge.gd").new()
 	field.preparation = load("res://scripts/scavenge/field_preparation.gd").new()
 	field.add_child(field.preparation)
@@ -32,7 +30,7 @@ func check_armory_pacing() -> void:
 	check(not field.params.light_field, "a single delay leaves the initial graphics quality intact")
 	for frame in 16:
 		field._process(0.05)
-	check(field.params.light_field, "sustained armory slowdown selects lighter 3D rendering")
+	check(field.params.light_field, "sustained board slowdown selects lighter 3D rendering")
 	field.free()
 
 
@@ -66,88 +64,6 @@ func check_resolution() -> void:
 func sample_frames(field: Control, count: int, delta: float) -> void:
 	for frame in count:
 		field._track_frame_pacing(delta)
-
-
-func check_field_gear() -> void:
-	var game = root.get_node("Game")
-	var art = load("res://scripts/scavenge/weapon_art.gd")
-	for weapon: Dictionary in game.scavenge.weapons:
-		var field = load("res://scripts/screens/scavenge.gd").new()
-		var model: Dictionary = art.MODELS[weapon.id]
-		field.weapon_model = model
-		var view = art.new(model, field._weapon_size(), Color(weapon.color), Vector2.ZERO)
-		field.held_art = view
-		field.add_child(view)
-		var rest: Transform2D = field._weapon_pose()
-		for i in 8:
-			view.advance(1.0/60.0, Vector2(0.035 * i, 0.0), true, 0.5, 1.0, 0.5)
-		var running: Transform2D = field._weapon_pose()
-		check(rest.origin.distance_to(running.origin) > 4.0, weapon.id + " carries weight into a turn and dash")
-		if weapon.has("capacity"):
-			var swap: Transform2D = view.reload_pose(rest, 0.6)
-			check(swap.origin.distance_to(rest.origin) > 10.0 and view.reload_pose(rest, 1.0).is_equal_approx(rest),
-				weapon.id + " presents the socket and returns to the original sight line")
-		else:
-			field.vent = 1.0
-			field.recoil = field.RECOIL_TIME
-			var open: Transform2D = field._weapon_pose()
-			view.present(open, 0.0, 1.0, 0.6, 0.0, 0.5)
-			var aim: Vector2 = open.basis_xform((model.muzzle - model.rear) * view.size).normalized()
-			check(aim.dot(open.origin.direction_to(field.CROSSHAIR)) > 0.9999 and (view.position + view.pivot_offset).is_equal_approx(open.origin),
-				weapon.id + " keeps the effects registered during recovery")
-		field.vent = 0.0
-		field.recoil = 0.0
-		for tick in 120:
-			view.advance(1.0/60.0, Vector2(0.245, 0.0), false, 0.0, 0.0, 0.0)
-		check(rest.is_equal_approx(field._weapon_pose()), weapon.id + " settles without drift")
-		field.free()
-
-
-func check_weapon_cycles() -> void:
-	var cfg: Dictionary = root.get_node("Game").scavenge.duplicate()
-	const STEP := 1.0 / 60.0
-	for weapon: Dictionary in cfg.weapons:
-		cfg.weapons = [weapon]
-		var sim = load("res://scripts/scavenge/sim.gd").new(cfg, 43)
-		sim.enemies.clear()
-		var name := String(weapon.id)
-		var capacity := int(weapon.get("capacity", 0))
-		if name == "ferrite" or name == "cinder":
-			check(capacity == (8 if name == "ferrite" else 6) and sim.ammo_left == capacity, name + " issues a full pack")
-			sim.shoot()
-			for frame in 90:
-				sim.step(STEP, Vector2.ZERO)
-			sim._upgrade_rounds()
-			check(sim.ammo_left == capacity - 1 and sim.can_fire(), name + " preserves a partial pack through idle time and a relay")
-			var shots := 1
-			for frame in 420:
-				sim.step(STEP, Vector2.ZERO, 0, 0, true)
-				for ev in sim.events:
-					shots += int(ev.type == "shot")
-				if sim.reload_left > 0.0:
-					break
-			check(shots == capacity and sim.ammo_left == 0 and not sim.overheated and not sim.shoot()
-				and sim.events.any(func(ev): return ev.type == "reload"), name + " starts a reload exactly on empty")
-			for frame in floori(weapon.reload_time / STEP) - 1:
-				sim.step(STEP, Vector2.ZERO, 0, 0, true)
-			sim._upgrade_rounds()
-			check(sim.ammo_left == 0 and sim.reload_progress() > 0.95 and not sim.can_fire(),
-				name + " stays empty through a held trigger and an upgrade until the pack seats")
-			sim.step(2.0 * STEP, Vector2.ZERO)
-			check(sim.can_fire() and sim.ammo_left == capacity and sim.events.any(func(ev): return ev.type == "reloaded"),
-				name + " automatically restores the full count")
-			sim.rule = cfg.region_rules.transition
-			check(is_equal_approx(sim.reload_duration(), weapon.reload_time * sim.rule.reload_mult),
-				name + " reloads more slowly in a magnetic region")
-		else:
-			for frame in 360:
-				sim.step(STEP, Vector2.ZERO, 0, 0, true)
-				if sim.overheated:
-					break
-			check(sim.overheated and sim.reload_left == 0.0 and not sim.can_fire(), name + " uses a heat cycle")
-			for frame in 120:
-				sim.step(STEP, Vector2.ZERO)
-			check(sim.heat == 0.0 and sim.can_fire(), name + " recovers without a reload")
 
 
 func check_preparation_draw() -> void:
@@ -205,44 +121,44 @@ func check_briefing() -> void:
 	game.save.field_companion = game.save.machines[0].id
 	var story: String = game.field_message(game.scavenge.campaign_missions[-1].report)
 	check(story.contains("Pip") and not story.contains("{partner}"), "the last field report remembers the companion")
-	var armory = load("res://scripts/scavenge/field_armory.gd").new()
-	armory.weapons = game.scavenge.weapons
-	armory.weapon = armory.weapons[0]
-	armory.region = "nw"
-	armory.rule = {}
-	armory.mission = game.scavenge.campaign_missions[-1]
-	root.add_child(armory)
+	var board = load("res://scripts/scavenge/field_briefing.gd").new()
+	board.selected_id = game.save.field_companion
+	board.region = "nw"
+	board.rule = {}
+	board.mission = game.scavenge.campaign_missions[-1]
+	root.add_child(board)
 	await process_frame
-	var displayed: Array = armory.find_children("*", "Label", true, false)
-	for line in [armory.mission.purpose, armory.mission.order]:
-		check(displayed.any(func(label): return label.text == line and label.visible), "armory shows the mission stakes and steps before Brief")
-	armory._show_mission_brief()
+	var displayed: Array = board.find_children("*", "Label", true, false)
+	for line in [board.mission.purpose, board.mission.order]:
+		check(displayed.any(func(label): return label.text == line and label.visible), "board shows the mission stakes and steps before Brief")
+	board._show_mission_brief()
 	await process_frame
-	var briefing: Control = armory.mission_brief
+	var briefing: Control = board.mission_brief
 	check(briefing != null and briefing.is_visible_in_tree(), "the mission briefing opens")
 	if briefing != null:
 		var labels := briefing.find_children("*", "Label", true, false)
-		check(labels.any(func(label): return label.text == armory.mission.brief), "the briefing includes the escape-story context")
-		check(labels.any(func(label): return label.text == armory.mission.order), "the briefing includes the complete field objectives")
-		armory._show_mission_brief()
-		check(armory.mission_brief == briefing, "reopening does not stack briefing dialogs")
+		check(labels.any(func(label): return label.text == board.mission.brief), "the briefing includes the escape-story context")
+		check(labels.any(func(label): return label.text == board.mission.order), "the briefing includes the complete field objectives")
+		board._show_mission_brief()
+		check(board.mission_brief == briefing, "reopening does not stack briefing dialogs")
 	var escape := InputEventKey.new()
 	escape.keycode = KEY_ESCAPE
 	escape.pressed = true
-	armory._input(escape)
-	check(armory.mission_brief == null, "Escape returns to the armory")
-	check(armory.deploy.disabled, "reading a briefing cannot bypass field preparation")
-	armory.finish_preparation()
-	check(armory.deploy.disabled and armory.wheel.is_processing(), "a cached field still lets the wheel finish")
-	armory.set_companion_ready(false)
-	for frame in 240:
-		if not armory.wheel.is_processing():
-			break
-		armory.wheel._process(1.0 / 60.0)
-	check(armory.deploy.disabled and not armory.wheel.is_processing(), "the settled wheel waits for a late companion")
-	armory.set_companion_ready(true)
-	check(not armory.deploy.disabled, "Set Out unlocks when the last dependency arrives")
-	armory.queue_free()
+	board._input(escape)
+	check(board.mission_brief == null, "Escape returns to the board")
+	check(board.deploy.disabled, "reading a briefing cannot bypass field preparation")
+	board.finish_preparation()
+	check(board.deploy.disabled, "a prepared field waits for the selected companion")
+	check(board.attack_name.text == "Ember Bloom" and board.portrait.creature_id == "Li", "starter attack and portrait agree")
+	board.companions.select(2)
+	board.companions.item_selected.emit(2)
+	check(board.attack_name.text == "Star Pulse" and board.portrait.creature_id == "Ne" and board.skill_hint.text.contains("Stillness"),
+		"switching companions updates the attack, automatic skill and portrait together")
+	board.set_companion_ready(false, "Lead")
+	check(board.deploy.disabled and not board.deploy.visible and board.retry_button.visible, "a missing partner offers retry and prevents going solo")
+	board.set_companion_ready(true)
+	check(not board.deploy.disabled and board.deploy.visible and not board.retry_button.visible, "Set Out unlocks when the last dependency arrives")
+	board.queue_free()
 	await process_frame
 
 
@@ -320,7 +236,7 @@ func check_field_directions() -> void:
 	check(field.objective.text.begins_with("Return") and field.objective_detail.text.contains("m"), "leaving a partially charged defense shows a way back alongside progress")
 	main.queue_free()
 	await process_frame
-	# Fixed-step tests can quit before the audio thread retires the armory sound.
+	# Fixed-step tests can quit before the audio thread retires the field sound.
 	OS.delay_msec(120)
 	await process_frame
 

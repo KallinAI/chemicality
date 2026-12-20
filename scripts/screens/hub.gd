@@ -464,7 +464,7 @@ func _find_dialog() -> void:
 	p.add_theme_stylebox_override("panel", UI.sb(Color("#14232d"), col.darkened(0.25)))
 	layer.add_child(UI.place(p, 80, 48, 480, 264))
 	layer.add_child(UI.place(UI.label(home.to_upper(), 8, col.lightened(0.32)), 96, 60, 448, 12))
-	var origin := "It followed you back to camp. Choose it in the armory and it will help you in the field."
+	var origin := "It followed you back to camp. Choose it before setting out to fight by your side."
 	if not stage.is_empty():
 		origin = "A local creature approached after %s." % String(stage["name"])
 	layer.add_child(UI.place(UI.label(origin, 8, UI.DIM), 96, 77, 448, 12))

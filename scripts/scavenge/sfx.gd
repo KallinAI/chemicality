@@ -21,7 +21,7 @@ func _ready() -> void:
 		voices.append(p)
 
 
-## Upload the remaining clips after the armory sounds have played and before combat.
+## Upload the remaining clips before combat.
 func prepare_samples(prep: FieldPreparation) -> void:
 	if OS.has_feature("web"):
 		for clip: AudioStreamWAV in bank.clips.values():
@@ -59,7 +59,7 @@ func end_field(extracted: bool) -> void:
 
 func react(ev: Dictionary) -> void:
 	match ev.type:
-		"shot", "hurt", "windup", "ambush", "wave", "fuse":
+		"companion_attack", "hurt", "windup", "ambush", "wave", "fuse":
 			score.hush()
 		"companion_call", "calmed":
 			score.greet(score.partner)

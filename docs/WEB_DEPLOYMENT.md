@@ -67,7 +67,7 @@ without reading pixels back from the GPU and prepare screen assets across frames
   tools, dependencies, and credentials stay out of the game pack. Animated
   creatures ship their active animation atlas, not the superseded static portraits.
   Creatures without an animation atlas retain every painted form.
-- Each Scavenge run shows at most two of the wild creature models in
+- A Scavenge run can show a lead, optional support and a wild encounter. All three use models from
   `assets/art/scavenge/field/wild-*.glb`. The models stay
   out of the game pack. The build helper writes each one as its own small pack in
   `export/site/chemicality/packs/`, named with a hash of its content, and lists
@@ -75,14 +75,15 @@ without reading pixels back from the GPU and prepare screen assets across frames
   only during the export and is ignored by Git. Packed scenes use the visible mesh
   to cast shadows so the browser only needs one copy of the geometry. The scene
   stores its path inside the pack so changing the build folder leaves the content
-  hash intact. Camp starts
-  fetching the equipped companion. Choosing a field starts the encounter download.
+  hash intact. Camp starts fetching the equipped lead and support in parallel.
+  Choosing a field starts the encounter download.
   The game verifies each pack against the hash in its name and loads it beside
   the game pack. SET OUT waits for them.
-  A pack that has not arrived intact after 30 seconds, one retry included, is given
-  up, and the run sets out without that creature. Run from the source, the models
-  are in the project and nothing is fetched. `--bundle-wild` builds the earlier
-  layout: the models inside the game pack, no list, and no new packs.
+  A download gets 30 seconds, including one automatic retry. If the wild
+  encounter fails to load, the run can proceed without it. Both selected fighters
+  must load. If a pack fails, the briefing names the slot. Retry, change that
+  companion or clear optional support. Running from source uses local models.
+  `--bundle-wild` includes them in the game pack and skips separate downloads.
 - `export/site/` contains the public files. `export/downloads.json` describes the
   two virtual game downloads. Both are ignored by Git.
 - `web/worker.mjs` serves the large game files; regular assets are served directly
@@ -120,13 +121,13 @@ without running the Worker. Only a request for a pack that is not there reaches
 the Worker, as a miss. The build helper prints compressed transfer sizes.
 
 After Set Out first becomes available, Settings shows the most recent Scavenge
-wait in this session. Armory covers opening the screen. Field includes setup
-and graphics preparation. Creature wait and Spin wait count only time those
-tasks added to the wait. Overlapping work counts once. Closing the game clears
+wait in this session. Briefing covers opening the screen. Field includes setup
+and graphics preparation. Creature wait measures the extra time spent waiting
+for models after the field is ready. Overlapping work counts once. Closing the game clears
 the measurements. No timing report is sent to the server.
 
 The browser starts with a lighter 640×360 view without multisampling or sun
-shadows if decoding bundled assets takes at least two seconds, or if the armory
+shadows if decoding bundled assets takes at least two seconds, or if the briefing
 sustains fewer than 28 frames per second while surveying the field. Time spent
 waiting for the network does not trigger this setting. Sustained fast frames
 restore resolution and multisampling.
@@ -188,7 +189,7 @@ godot --headless --fixed-fps 60 --path /tmp --main-pack "$PWD/export/web/towers/
 ```
 
 That check runs outside a browser. After a deployment, also start one Scavenge
-run in a browser and check that the companion appears.
+run in a browser and check that both selected companions appear.
 
 Verify live downloads after deployment by decompressing the HTTP responses once
 and comparing their hashes to the corresponding local `.pck` and `.wasm`. A

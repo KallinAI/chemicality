@@ -16,36 +16,32 @@ const CompanionReveal = preload("res://scripts/screens/companion_reveal.gd")
 
 const FieldLighting = preload("res://scripts/scavenge/field_lighting.gd")
 const REACTOR_CELL = preload("res://assets/art/scavenge/field/reactor-cell.glb")
-const WEAPON_PRESS = preload("res://assets/art/scavenge/field/weapon-press.glb")
+const RELAY_MODEL = preload("res://assets/art/scavenge/field/weapon-press.glb")
 const RESCUE_COLOR := Color("#a8f6d1")
 const EchoResponse = preload("res://scripts/scavenge/echo_response.gd")
 const FlightRecord = preload("res://scripts/presentation/flight_record.gd")
 const FieldRadio = preload("res://scripts/presentation/field_radio.gd")
 const CrashFlight = preload("res://scripts/scavenge/crash_flight.gd")
-const Armory = preload("res://scripts/scavenge/field_armory.gd")
+const Briefing = preload("res://scripts/scavenge/field_briefing.gd")
 const FieldPreparation = preload("res://scripts/scavenge/field_preparation.gd")
 const WildPacks = preload("res://scripts/scavenge/wild_packs.gd")
 const ShoulderCamera = preload("res://scripts/scavenge/shoulder_camera.gd")
 const BloomView = preload("res://scripts/scavenge/bloom_view.gd")
 const PilotView = preload("res://scripts/scavenge/pilot_view.gd")
-const RoundsView = preload("res://scripts/scavenge/rounds_view.gd")
-const WeaponArt = preload("res://scripts/scavenge/weapon_art.gd")
 const SCREEN_SIZE := Vector2(640, 360)
 const CROSSHAIR := SCREEN_SIZE * 0.5
 const SHOT_COLOR := Color("#8ff5ff")
-const RECOIL_TIME := 0.17
 const MOUSE_TURN := 0.0020
 const STEP_LENGTH := 1.30
 const DANGER := Color("#ff9b65")
 const BASE_FOV := 72.0
-const FIRST_PERSON_LIGHT := Vector3(0.25, -0.2, -0.65)
 ## A dash widens the view a touch, for a sense of speed.
 const DASH_FOV := 7.0
 ## Burning puddles (corrosive regions) on the ground.
 const ACID := Color("#b7f25a")
 const MAX_SIM_STEP := 0.05
 const MAX_FRAME_TIME := 0.10
-## The mouse button counts as a held key for firing.
+## A held command repeats as soon as the companion is ready.
 const KEY_MOUSE_FIRE := -1
 
 var main
@@ -55,12 +51,7 @@ var paused := false
 
 var sim: Sim
 var run_seed: int
-var weapon_model: Dictionary
-var shot_color: Color
 var aim_zoom := 0.0
-var scope_shade: Array[PackedVector2Array] = []
-var rotor_phase := 0.0
-var round_views: Array[RoundsView] = []
 var relay_rings: Array[MeshInstance3D] = []
 var sfx: Sfx
 var region := ""
@@ -68,6 +59,7 @@ var region_col := Color.WHITE
 var camera: Camera3D
 var shoulder := ShoulderCamera.new()
 var pilot: PilotView
+var cheer_box := UI.sb(Color("#fff6dc"), Color("#13222c"))
 var reticle := CROSSHAIR
 var view_button: Button
 var frame_window := 0.0
@@ -78,7 +70,6 @@ var fast_frames := 0
 var recovery_time := 0.0
 var resolution_limit := 1.0
 var field_environment: Environment
-var muzzle_light: OmniLight3D
 var world_view: SubViewport
 var world: Node3D
 var grove: Terrain.AlienGrove
@@ -111,7 +102,6 @@ var upgrade_panel: Panel
 var upgrade_title: Label
 var upgrade_detail: Label
 var upgrade_until := 0.0
-var gun: Control
 var overlay: Control
 var field_radio: FieldRadio
 var echo_response: EchoResponse
@@ -139,17 +129,11 @@ var locked := false
 var started := false
 var banked := false
 var step_phase := 0.0
-var strafe_lean := 0.0
 var sway := 0.0
-var held_art: WeaponArt
-var tool_pose := Transform2D.IDENTITY
-var recharge_step := 0
-var reload_step := 0
-var weapon_panel: StyleBoxFlat
-var vent := 0.0
 var warnings := {}
 var dive_warnings: Array[Vector2] = []
 var dash_queued := false
+var attack_queued := false
 var call_trail: CompanionTrail
 var call_label: Label
 var call_meter: ColorRect
@@ -162,10 +146,6 @@ var impact_light: OmniLight3D
 var impact_until := -1.0
 var arc_bolt: MeshInstance3D
 var arc_until := 0.0
-var flash := 0.0
-var recoil := 0.0
-var shot_at := Vector3.ZERO
-var shot_rank := 0
 var marker := 0.0
 var marker_kill := false
 var marker_crit := false
@@ -177,7 +157,12 @@ const PARTNER_COLOR := Color("#60f3d0")
 const CompanionCast = preload("res://scripts/scavenge/companion_cast.gd")
 var companion_actor: WildView
 var companion_cast: CompanionCast
-var companion_status: Label
+var support_actor: WildView
+var support_cast: CompanionCast
+var support_shot_at := -10.0
+var support_color: Color
+var lead_card: PartnerCard
+var support_card: PartnerCard
 var companion_shot_at := -10.0
 var companion_report_until := -1.0
 var companion_idle := 0.0
@@ -189,9 +174,9 @@ var power_pack := Vector2.INF
 var tapping := 0
 var next_tap := 0.0
 var wild_packs: WildPacks
-## Counts armory choices, so a model that arrives late cannot replace a newer choice.
+## Counts briefing choices, so a model that arrives late cannot replace a newer choice.
 var companion_choice := 0
-var armory_at := 0
+var briefing_at := 0
 var model_wait_usec := 0
 var field_ready_at := 0
 const FieldworkView = preload("res://scripts/scavenge/fieldwork_view.gd")
@@ -238,31 +223,27 @@ func _ready() -> void:
 		sim._add_pickup("cache", power_pack, 24)
 	Perf.elapsed("scavenge.simulation_ready", sim_started)
 	sim.mission_id = params.order_id if not order.is_empty() else ""
-	weapon_model = WeaponArt.MODELS[sim.weapon["id"]]
-	shot_color = Color(sim.weapon["color"])
 	seen.resize(sim.level.size * sim.level.size)
-	var armory := _intro()
-	armory_at = Time.get_ticks_usec()
-	armory.ready_to_launch.connect(_record_load, CONNECT_ONE_SHOT)
+	var briefing := _intro()
+	briefing_at = Time.get_ticks_usec()
+	briefing.ready_to_launch.connect(_record_load, CONNECT_ONE_SHOT)
 	sfx = Sfx.new()
 	add_child(sfx)
-	armory.sound.connect(sfx.play)
 	preparation = FieldPreparation.new()
-	preparation.prioritize_animation = armory.wheel.is_processing()
-	armory.wheel.settled.connect(preparation.finish_spin, CONNECT_ONE_SHOT)
 	add_child(preparation)
-	preparation.progress.connect(armory.field_status.set_text)
+	preparation.progress.connect(briefing.field_status.set_text)
 	preparation.progress.connect(func(message: String): Perf.mark("scavenge.preparation", {"step": message}))
 	wild_packs = main.wild_packs
-	armory.companions.item_selected.connect(func(index: int):
-		var partner := Game.machine_by_id(armory.companions.get_item_id(index))
-		if not partner.is_empty():
-			wild_packs.fetch(WildPacks.family_of(Game.model(partner.model))))
-	_prepare_field(tid, armory)
+	briefing.team_changed.connect(func():
+		for id: int in [briefing.selected_id, briefing.support_id]:
+			var member := Game.machine_by_id(id)
+			if not member.is_empty():
+				wild_packs.fetch(WildPacks.family_of(Game.model(member.model))))
+	_prepare_field(tid, briefing)
 
 
-func _prepare_field(tid: String, armory: Armory) -> void:
-	# Let the armory paint, then survey the canyon in small CPU slices during the draw.
+func _prepare_field(tid: String, briefing: Briefing) -> void:
+	# Paint the briefing before starting the terrain work.
 	if not await preparation.next_frame():
 		return
 	var builder := Terrain.new()
@@ -287,7 +268,7 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 			return
 		_enemy_sprite(sim.enemies[i])
 	_beacon()
-	_weapon_relays()
+	_attack_relays()
 	if sim.working_route():
 		_map_route(sim.level.cell_at(sim.pos))
 		sim.yaw = sim.pos.angle_to_point(route_turn if route_turn.is_finite() else sim.fieldwork.station())
@@ -328,22 +309,9 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 		if not await preparation.checkpoint():
 			return
 		_pickup_node(p)
-	if sim.weapon.has("round_speed"):
-		var offset := (_weapon_pose().origin - CROSSHAIR) * Vector2(1, -1) / CROSSHAIR.y
-		offset *= 0.56 * tan(deg_to_rad(BASE_FOV) * 0.5)
-		var ammo := sim.weapon
-		for rank in 1 + ammo["upgrades"].size():
-			if not await preparation.checkpoint():
-				return
-			if rank > 0:
-				ammo = ammo.merged(ammo["upgrades"][rank - 1]["stats"], true)
-			var max_flight := float(ammo["range"]) / float(ammo["round_speed"])
-			var capacity := ceili(max_flight / float(ammo["cooldown"])) + 2
-			var view := RoundsView.new(ammo["id"], offset, capacity, rank)
-			round_views.append(view)
-			world.add_child(view)
-	_prepare_companion(armory)
-	armory.companions.item_selected.connect(func(_index: int): _prepare_companion(armory))
+	_prepare_companion(briefing)
+	briefing.team_changed.connect(_prepare_companion.bind(briefing))
+	briefing.retry.connect(_prepare_companion.bind(briefing))
 	if not sim.wild.is_empty():
 		# The creature shaders have their own samples, so a late download needn't
 		# block rehearsal of the terrain, pilot or combat effects.
@@ -357,8 +325,7 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 			if not await preparation.next_frame():
 				return
 	preparation.progress.emit("Opening the field…")
-	# Include the pilot and the issued prop in the field shader warmup.
-	pilot = PilotView.new(sim.weapon)
+	pilot = PilotView.new()
 	pilot.hide()
 	world.add_child(pilot)
 	_sync_world(0.0)
@@ -366,10 +333,10 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 		await _warm_web_field()
 		if preparation.cancelled:
 			return
-	if _waiting_for_creatures(armory):
+	if _waiting_for_creatures(briefing):
 		preparation.progress.emit("Waiting for creatures…")
 		var waiting_since := Time.get_ticks_usec()
-		while _waiting_for_creatures(armory):
+		while _waiting_for_creatures(briefing):
 			if not await preparation.next_frame():
 				return
 		model_wait_usec = Time.get_ticks_usec() - waiting_since
@@ -378,7 +345,7 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 	world_view.size = play_size
 	world_view.get_parent().show()
 	_set_world_rendering(false)
-	# Draw the actual shoulder view at play resolution behind the armory.
+	# Draw the actual shoulder view at play resolution behind the briefing.
 	# A first-person preview leaves the pilot and nearby surfaces cold.
 	if prepare_web_draws:
 		_present_camera(0.0, true)
@@ -389,7 +356,7 @@ func _prepare_field(tid: String, armory: Armory) -> void:
 		_present_camera(0.0)
 	Perf.mark("scavenge.deploy_ready")
 	field_ready_at = Time.get_ticks_usec()
-	armory.finish_preparation()
+	briefing.finish_preparation()
 	preparation.queue_free()
 	preparation = null
 
@@ -440,13 +407,6 @@ func _build_world_view(tid: String) -> Vector2i:
 	camera.near = 0.05
 	camera.far = 134.0
 	world.add_child(camera)
-	muzzle_light = OmniLight3D.new()
-	muzzle_light.light_color = shot_color
-	muzzle_light.omni_range = 4.5
-	muzzle_light.light_energy = 0.0
-	muzzle_light.shadow_enabled = false
-	muzzle_light.position = FIRST_PERSON_LIGHT
-	camera.add_child(muzzle_light)
 	impact_light = OmniLight3D.new()
 	impact_light.light_energy = 0.0
 	impact_light.shadow_enabled = false
@@ -521,9 +481,10 @@ func _warm_web_combat() -> void:
 	if _web_combat_warmed and not warm_shield:
 		return
 	preparing_optics = true
-	muzzle_light.light_energy = 1.8
 	var samples := Node3D.new()
 	samples.position.y = 256.0
+	impact_light.position = samples.position + Vector3(0.0, 1.0, 1.4)
+	impact_light.light_energy = 1.8
 	world.add_child(samples)
 	camera.position = samples.position + Vector3(0.0, 1.20, 4.2)
 	camera.look_at(samples.position + Vector3.UP * 0.92)
@@ -556,7 +517,7 @@ func _warm_web_combat() -> void:
 		if preparation.cancelled:
 			return
 		# Distant effects also need the WebGL variant with no point light in range.
-		muzzle_light.hide()
+		impact_light.hide()
 		var trail := CompanionTrail.new()
 		trail.multimesh.set_instance_transform(0, Transform3D(Basis.IDENTITY, Vector3(0, 1, 0)))
 		trail.multimesh.visible_instance_count = 1
@@ -564,9 +525,9 @@ func _warm_web_combat() -> void:
 		samples.add_child(_spark_burst(Vector3(0.6, 0.7, 1.5), SHOT_COLOR, 3, 0.06, 2.0))
 		if not await preparation.draw_view():
 			return
-		muzzle_light.show()
+		impact_light.show()
 	_web_combat_warmed = true
-	muzzle_light.light_energy = 0.0
+	impact_light.light_energy = 0.0
 	samples.queue_free()
 	_aim_camera()
 	preparing_optics = false
@@ -591,30 +552,7 @@ func _warm_web_field() -> void:
 	_aim_camera()
 	# The overhead pass covers distant surfaces and the material samples
 	# cover local lights. Only the spawn and its equipment need a close pass.
-	# A MultiMesh with zero visible instances never submits its instanced shader.
-	# Use the issued rounds' real buffers, then leave the simulation's pool empty.
-	for i in round_views.size():
-		var view := round_views[i]
-		var at := Vector3((i - 1) * 0.5, 0.0, -2.0)
-		view.multimesh.set_instance_transform(0, camera.transform * Transform3D(Basis.IDENTITY, at))
-		view.multimesh.visible_instance_count = 1
-	# The armory still covers this small viewport. Compile the same canvas material
-	# here as the first-person view uses so the first turn doesn't have to wait.
-	var sample: TextureRect
-	if Game.field_first_person_enabled:
-		sample = TextureRect.new()
-		sample.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		sample.size = Vector2(16, 16)
-		sample.texture = held_art.texture
-		sample.material = held_art.material
-		world_view.add_child(sample)
-	if not await preparation.draw_view():
-		return
-	if sample != null:
-		sample.free()
-	for view in round_views:
-		view.multimesh.visible_instance_count = 0
-		view.multimesh.set_instance_transform(0, Transform3D.IDENTITY)
+	await preparation.draw_view()
 
 
 func _add_web_effect_samples(samples: Node3D) -> void:
@@ -640,7 +578,7 @@ func _add_web_effect_samples(samples: Node3D) -> void:
 	if not await preparation.draw_view():
 		return
 	# A corridor can hide these shaders until the first turn. Give each a
-	# visible surface in the prewarm even on a run without a field companion.
+	# visible surface in the prewarm before the companion model arrives.
 	var sculpt_skin := ShaderMaterial.new()
 	sculpt_skin.shader = WildView.SCULPT_SKIN
 	var materials := [sculpt_skin, beacon_signal]
@@ -664,7 +602,8 @@ func _warm_field_materials() -> void:
 	world.add_child(samples)
 	camera.position = samples.position + Vector3(0.0, 1.2, 4.2)
 	camera.look_at(samples.position + Vector3.UP * 0.92)
-	muzzle_light.light_energy = 1.8
+	impact_light.position = samples.position + Vector3(0.0, 1.0, 1.4)
+	impact_light.light_energy = 1.8
 	var warmed := {}
 	var material_keys := {}
 	var surfaces: Array[Dictionary] = []
@@ -730,7 +669,7 @@ func _warm_field_materials() -> void:
 		_warmed_surfaces[surface.key] = material.shader if material is ShaderMaterial else material
 		sample.hide()
 	samples.queue_free()
-	muzzle_light.light_energy = 0.0
+	impact_light.light_energy = 0.0
 	_aim_camera()
 
 
@@ -773,7 +712,7 @@ func _pickup_node(p: Dictionary, kill := {}) -> void:
 			if not kill.is_empty():
 				var kind: String = kill["kind"]
 				var from: Vector2 = kill["pos"]
-				var delay := companion_cast.contact if kill.get("companion", false) else 0.0
+				var delay := _fall_delay(kill)
 				falling_cells[p["id"]] = {"from": from, "to": at,
 					"release": sim.time + delay + CreatureView.FALL_TIME[kind] * CreatureView.IMPACT_PHASE,
 					"height": float(sim.cfg["kinds"][kind]["height"]) * 0.46,
@@ -835,10 +774,10 @@ func _beacon() -> void:
 	world.add_child(beacon_ring)
 
 
-func _weapon_relays() -> void:
+func _attack_relays() -> void:
 	for i in sim.relays.size():
 		var at := sim.relays[i]
-		var press := Terrain.instrument(WEAPON_PRESS)
+		var press := Terrain.instrument(RELAY_MODEL)
 		if i == 0:
 			press.find_child("SecondChevron", true, false).hide()
 			press.find_child("Chevron", true, false).position.y += 0.09
@@ -863,26 +802,21 @@ func _refresh_relays() -> void:
 		mat.set_shader_parameter("tint", UI.WARN if lit else Color(UI.DIM, 0.35))
 
 
-func _record_load(spin_finished_at: int) -> void:
-	# These intervals partition the wait up to the first enabled button. Neither
-	# background transfers nor the spin count twice when they overlap rendering.
+func _record_load() -> void:
 	var ready := Time.get_ticks_usec()
 	var requested: int = params.requested_at
-	var spin_wait := maxi(0, spin_finished_at - field_ready_at)
-	# A last-minute partner switch can outlast both the terrain and the spin.
-	var late_model := ready - field_ready_at - spin_wait
+	var late_model := ready - field_ready_at
 	main.last_field_load = {
 		"total": (ready - requested) / 1e6,
-		"open": (armory_at - requested) / 1e6,
-		"field": (field_ready_at - armory_at - model_wait_usec) / 1e6,
+		"open": (briefing_at - requested) / 1e6,
+		"field": (field_ready_at - briefing_at - model_wait_usec) / 1e6,
 		"creatures": (model_wait_usec + late_model) / 1e6,
-		"draw": spin_wait / 1e6,
 	}
 	Perf.mark("scavenge.ready", main.last_field_load)
 
 
-func _waiting_for_creatures(armory: Armory) -> bool:
-	return not armory.companion_ready or (not sim.wild.is_empty() and wild_actor == null)
+func _waiting_for_creatures(briefing: Briefing) -> bool:
+	return (not briefing.companion_ready and briefing.unavailable.is_empty()) or (not sim.wild.is_empty() and wild_actor == null)
 
 
 ## The browser build fetches the creature's model first. If it cannot be had, the run goes on
@@ -929,7 +863,7 @@ func _wild_name() -> String:
 	return Game.model_name(id) if Game.has_met(id) or sim.wild["calmed"] else "an unknown %s creature" % String(Game.model(id)["rarity"])
 
 
-## A short spray at a weapon or chassis impact.
+## A short spray at a companion strike or chassis impact.
 func _burst(at: Vector3, col: Color, amount: int, size: float, speed: float, direction := Vector3.UP, spread := 80.0) -> void:
 	var particles := _spark_burst(at, col, amount, size, speed)
 	particles.direction = direction
@@ -942,29 +876,21 @@ func _burst(at: Vector3, col: Color, amount: int, size: float, speed: float, dir
 	effects.append({"node": particles, "life": 0.6, "total": 0.6})
 
 
-func _round_impact(at: Vector3, rock: bool, crit: bool, floor_hit := false) -> void:
+func _cast_impact(at: Vector3, rock: bool, crit: bool, floor_hit := false) -> void:
 	# Keep one light at the center when a bloom catches several creatures.
 	var primary := sim.time + 0.12 > impact_until or crit
 	if primary:
 		impact_until = sim.time + 0.12
 		impact_light.position = at + (Vector3.UP if floor_hit else at.direction_to(camera.position)) * 0.24
-		impact_light.light_color = shot_color.lightened(0.28 if crit else 0.0)
+		impact_light.light_color = call_color.lightened(0.28 if crit else 0.0)
 		impact_light.omni_range = 2.5 if crit else 1.65
 	if rock:
 		var spray := Vector3.UP if floor_hit else (at.direction_to(camera.position) + Vector3.UP * 0.8).normalized()
 		_burst(at, Color("#b79f84"), 7 if floor_hit else 4, 0.048, 2.05, spray, 54.0)
 		if primary:
 			sfx.play("step_right" if floor_hit else "step_left", 0.19 / (1.0 + at.distance_to(camera.position) * 0.18), 1.65)
-	match sim.weapon["id"]:
-		"ferrite":
-			_burst(at, Color("#d5d5bd") if rock else Color("#ffdb85"), 9, 0.027, 3.7)
-		"neon":
-			_burst(at, Color("#ff9bd6"), 8, 0.046, 2.0)
-		"cinder":
-			_burst(at, Color("#ffa55c"), 4, 0.043, 2.6)
-		_:
-			var col := Color("#d5bc9c") if rock else (UI.WARN if crit else shot_color)
-			_burst(at, col, 11 if crit else 5, 0.034, 1.45)
+	else:
+		_burst(at, UI.WARN if crit else call_color, 11 if crit else 6, 0.041, 2.2)
 
 
 func _spark_burst(at: Vector3, col: Color, amount: int, size: float, speed: float) -> CPUParticles3D:
@@ -1045,16 +971,10 @@ func _build_hud() -> void:
 	add_child(UI.place(hud, 0, 0, 640, 360))
 	effects_layer = Control.new()
 	effects_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cheer_box.set_corner_radius_all(11)
+	cheer_box.set_border_width_all(2)
 	effects_layer.draw.connect(_draw_effects)
 	hud.add_child(UI.place(effects_layer, 0, 0, 640, 360))
-	weapon_panel = UI.sb(Color("#0d1822"), shot_color.darkened(0.52))
-	held_art = WeaponArt.new(weapon_model, _weapon_size(), shot_color, Vector2(sim.yaw, sim.pitch))
-	hud.add_child(held_art)
-	_present_tool()
-	gun = Control.new()
-	gun.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	gun.draw.connect(_draw_gun)
-	hud.add_child(UI.place(gun, 0, 0, 640, 360))
 	var location := String(Game.region(region).get("name", "Wilds")).to_upper()
 	if sim.mission.has("chapter"):
 		location = "%02d  /  %s  ·  %s" % [sim.mission.chapter, String(sim.mission.name).to_upper(), location]
@@ -1105,15 +1025,15 @@ func _build_hud() -> void:
 	hud.add_child(UI.place(hp_label, 72, 317, 54, 12))
 
 	if sim.rule_is("irradiated"):
-		_hud_panel(Rect2(10, 218, 126, 36), UI.WARN)
-		hud.add_child(UI.place(UI.label("EXPOSURE", 7, UI.DIM), 19, 221, 56, 12))
+		_hud_panel(Rect2(10, 145, 126, 36), UI.WARN)
+		hud.add_child(UI.place(UI.label("EXPOSURE", 7, UI.DIM), 19, 148, 56, 12))
 		exposure_status = UI.label("", 7, UI.TEXT)
 		exposure_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		hud.add_child(UI.place(exposure_status, 75, 221, 51, 12))
+		hud.add_child(UI.place(exposure_status, 75, 148, 51, 12))
 		exposure_gauge = Control.new()
 		exposure_gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		exposure_gauge.draw.connect(_draw_exposure)
-		hud.add_child(UI.place(exposure_gauge, 19, 237, 108, 7))
+		hud.add_child(UI.place(exposure_gauge, 19, 164, 108, 7))
 
 	_hud_panel(Rect2(526, 314, 104, 36), UI.CHARGE)
 	hud.add_child(UI.place(UI.label("CELLS", 7, UI.DIM), 536, 319, 50, 12))
@@ -1158,14 +1078,64 @@ func _prepare_notice_font() -> void:
 	RenderingServer.free_rid(canvas)
 
 
+func _cheer_anchor() -> Vector2:
+	if not _showing_pilot() or overlay != null or aim_zoom > 0.25:
+		return Vector2.INF
+	var crown := pilot.helmet.to_global(Vector3.UP * 0.37)
+	if camera.is_position_behind(crown):
+		return Vector2.INF
+	var anchor := _project(crown) + Vector2(7, -3)
+	# Leave the reticle, compass and field radio readable when the camera hugs cover.
+	if not Rect2(45, 64, 487, 208).has_point(anchor) or Rect2(anchor - Vector2(35, 67), Vector2(150, 90)).has_point(reticle):
+		return Vector2.INF
+	if anchor.y < 179.0 and anchor.x > 435.0:
+		return Vector2.INF
+	return anchor
+
+
+func _draw_cheer() -> void:
+	if pilot == null or sim.time >= pilot.cheer_at + PilotView.CHEER_DURATION:
+		return
+	var tip := _cheer_anchor()
+	if not tip.is_finite():
+		return
+	var age := sim.time - pilot.cheer_at
+	var pop := smoothstep(0.0, 0.12, age) + 0.08 * sin(PI * clampf((age - 0.08) / 0.18, 0.0, 1.0))
+	pop *= 1.0 - smoothstep(PilotView.CHEER_DURATION - 0.18, PilotView.CHEER_DURATION, age)
+	if pop < 0.03:
+		return
+	var font := ThemeDB.fallback_font
+	var caption := pilot.cheer_text
+	var width := ceilf(font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x) + 23.0
+	var paper := cheer_box.bg_color
+	var ink := cheer_box.border_color
+	var rect := Rect2(-12, -32, width, 24)
+	tip.y -= 4.0 * smoothstep(0.0, 0.42, age)
+	effects_layer.draw_set_transform(tip.round(), 0.0, Vector2.ONE * pop)
+	effects_layer.draw_style_box(cheer_box, rect)
+	var tail := PackedVector2Array([Vector2(2, -10), Vector2.ZERO, Vector2(12, -10)])
+	effects_layer.draw_colored_polygon(tail, paper)
+	effects_layer.draw_polyline(tail, ink, 2.0, true)
+	effects_layer.draw_string(font, rect.position + Vector2(1, 16), caption, HORIZONTAL_ALIGNMENT_CENTER, width, 11, ink)
+	var rays := rect.end - Vector2(2, 22)
+	for i in 3:
+		var ray := Vector2.RIGHT.rotated(-1.25 + i * 0.55)
+		var end := rays + ray * (11.0 + float(i == 1) * 3.0 + 1.4 * sin(age * 9.0))
+		effects_layer.draw_line(rays + ray * 3.0, end, ink, 4.0, true)
+		effects_layer.draw_line(rays + ray * 3.5, end - ray * 0.5, UI.WARN, 2.0, true)
+	effects_layer.draw_set_transform(Vector2.ZERO, 0.0)
+
+
 ## Crosshair, hit markers, the health bar, extraction progress, and red edges when hurt (strongest
 ## on the side the hit came from).
 func _draw_effects() -> void:
+	_draw_cheer()
 	_draw_waypoint()
 	var c := reticle
 	var cross_col := Color(UI.TEXT, 0.92)
-	if aim_zoom > 0.0:
-		_draw_scope()
+	if sim.attack_cooldown > 0.0:
+		var progress := clampf(1.0 - sim.attack_cooldown / sim.attack_interval(), 0.0, 1.0)
+		effects_layer.draw_arc(c, 10, -PI/2, -PI/2 + TAU * progress, 32, call_color, 1.5, true)
 	for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
 		effects_layer.draw_line(c + d * 3, c + d * 7, Color("#081018"), 3.0)
 		effects_layer.draw_line(c + d * 3, c + d * 7, cross_col, 1.0)
@@ -1212,29 +1182,6 @@ func _draw_effects() -> void:
 		effects_layer.draw_rect(Rect2(0, 0, 640, 360), Color(0.8, 0.05, 0.05, 0.08 * pulse), false, 10.0)
 
 
-func _draw_scope() -> void:
-	const RADIUS := 92.0
-	if scope_shade.is_empty():
-		for side in [Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1), Vector2(1, -1)]:
-			var sector := PackedVector2Array()
-			for i in 25:
-				sector.append(CROSSHAIR + Vector2.from_angle(i * PI / 48.0) * RADIUS * side)
-			sector.append(CROSSHAIR + Vector2(0, CROSSHAIR.y) * side)
-			sector.append(CROSSHAIR + CROSSHAIR * side)
-			sector.append(CROSSHAIR + Vector2(CROSSHAIR.x, 0) * side)
-			scope_shade.append(sector)
-	for sector in scope_shade:
-		effects_layer.draw_colored_polygon(sector, Color(0.02, 0.035, 0.05, aim_zoom * 0.56))
-	var ink := Color(shot_color, aim_zoom * 0.82)
-	effects_layer.draw_arc(CROSSHAIR, RADIUS, 0.0, TAU, 96, Color("#091420", aim_zoom), 3.5, true)
-	effects_layer.draw_arc(CROSSHAIR, RADIUS - 1.5, 0.0, TAU, 96, ink, 0.8, true)
-	for side in [-1, 1]:
-		effects_layer.draw_line(CROSSHAIR + Vector2(side * 15, 0), CROSSHAIR + Vector2(side * RADIUS, 0), ink, 0.85)
-		for n in range(1, 6):
-			var at := CROSSHAIR + Vector2(side * n * 11, 0)
-			effects_layer.draw_line(at - Vector2(0, 2), at + Vector2(0, 2), ink, 0.85)
-
-
 func _draw_vitals() -> void:
 	var frac := clampf(sim.hp / sim.max_hp, 0.0, 1.0)
 	var fill := UI.GOOD.lerp(UI.BAD, 1.0 - frac)
@@ -1244,231 +1191,6 @@ func _draw_vitals() -> void:
 		bounds.size.x *= clampf(frac * 12.0 - i, 0.0, 1.0)
 		if bounds.size.x > 0:
 			vitals_bar.draw_rect(bounds, fill)
-
-
-func _weapon_size() -> Vector2:
-	var tex: Texture2D = weapon_model["texture"]
-	return tex.get_size() * (float(weapon_model["height"]) / tex.get_height())
-
-
-## Keep the painted bore aimed at the crosshair even while the hand sways or kicks back.
-func _weapon_pose() -> Transform2D:
-	var size := _weapon_size()
-	var age := 1.0 - recoil / (RECOIL_TIME * float(weapon_model.weight))
-	var kick := (1.0 - smoothstep(0.055, 0.74, age)) - 0.12 * (1.0 - smoothstep(0.74, 1.0, age))
-	var roll := held_art.lean if held_art != null else 0.0
-	roll += float(weapon_model.tilt) * vent - kick * float(weapon_model.kick) * 0.0034
-	var axis := ((Vector2(weapon_model["muzzle"]) - Vector2(weapon_model["rear"])) * size).normalized().rotated(roll)
-	var plant := pow(0.5 + 0.5 * cos(step_phase * TAU), 2.4)
-	var travel := held_art.travel if held_art != null else 0.0
-	var distance := float(weapon_model["offset"]) + (plant * 4.6 - 1.2) * sway + kick * float(weapon_model["kick"])
-	distance += travel + vent * 9.0
-	return Transform2D(roll, CROSSHAIR - axis * distance)
-
-
-func _present_tool() -> void:
-	var power := clampf(flash / float(weapon_model.flash), 0.0, 1.0)
-	tool_pose = _weapon_pose()
-	var phase := sim.reload_progress()
-	if phase > 0.0:
-		tool_pose = held_art.reload_pose(tool_pose, phase)
-	held_art.present(tool_pose, aim_zoom, vent, sim.heat, power, rotor_phase, phase, recoil / (RECOIL_TIME * float(weapon_model.weight)))
-
-
-var _gun_shown := PackedFloat64Array()
-
-
-## Everything the gun layer is drawn from, apart from the camera behind a muzzle flash and
-## the clock behind vent steam. A frame that finds these as drawn leaves the layer alone.
-func _gun_inputs() -> PackedFloat64Array:
-	if _showing_pilot():
-		return PackedFloat64Array([sim.heat, flash, float(sim.weapon_rank), float(sim.overheated), sim.ammo_left, sim.reload_left])
-	return PackedFloat64Array([step_phase, sway, held_art.lean, held_art.travel, recoil, aim_zoom, flash, vent,
-		sim.heat, sim.spool, rotor_phase, float(sim.weapon_rank), float(sim.overheated), sim.ammo_left, sim.reload_left])
-
-
-func _draw_gun() -> void:
-	_gun_shown = _gun_inputs()
-	if _showing_pilot():
-		_draw_weapon_status(shot_color.lerp(DANGER, smoothstep(0.35, 0.90, sim.heat)))
-		if flash > 0.0 and not camera.is_position_behind(pilot.socket):
-			var port := _project(pilot.socket)
-			var pulse := clampf(flash / float(weapon_model.flash), 0.0, 1.0)
-			_draw_discharge(port, reticle, pulse)
-		return
-	var size := _weapon_size()
-	var pose := tool_pose
-	var muzzle := pose.origin
-	gun.draw_set_transform_matrix(pose)
-	var muzzle_uv: Vector2 = weapon_model["muzzle"]
-	var rear_uv: Vector2 = weapon_model["rear"]
-	# The heat cue sits on the painted coil windows above the frame.
-	var heat_color := shot_color.lerp(DANGER, smoothstep(0.35, 0.90, sim.heat))
-	var heat_glow := smoothstep(0.25, 0.92, sim.heat)
-	var vents: Array = weapon_model["vents"]
-	for vent_index in vents.size():
-		var uv: Vector2 = vents[vent_index]
-		var coil: Vector2 = (uv - muzzle_uv) * size
-		if vent_index < sim.weapon_rank and aim_zoom < 0.5 and sim.reload_left == 0.0:
-			gun.draw_circle(coil, 3.0, Color(shot_color, 0.28), true, -1, true)
-			gun.draw_circle(coil, 1.55, shot_color.lightened(0.45), true, -1, true)
-		if heat_glow > 0.0 and aim_zoom < 0.5:
-			for i in range(4, 0, -1):
-				gun.draw_circle(coil, i * 1.7, Color(heat_color, heat_glow * 0.10), true, -1, true)
-		if vent > 0.0 and aim_zoom < 0.5:
-			for i in 6:
-				var u := fposmod(sim.time * 1.4 + i * 0.173, 1.0)
-				var drift := Vector2((uv.x - rear_uv.x) * u * 39.0 + sin(i * 3.6 + 5.0 * u) * u * 7.0, -u * 42.0)
-				var steam := coil + drift + Vector2(i - 3, -2.0)
-				var alpha := vent * sin(u * PI)
-				var color := shot_color.lerp(Color("#ecfcff"), u)
-				gun.draw_line(steam, steam + drift * 0.16, Color(color, 0.45 * alpha), 0.84, true)
-				gun.draw_circle(steam, 1.0 + 4.0 * u, Color(color, 0.078 * alpha), true, -1, true)
-	if sim.weapon.id == "neon" and (sim.spool > 0.0 or vent > 0.0):
-		_draw_rotor(size)
-	gun.draw_set_transform(Vector2.ZERO)
-	if sim.reload_left > 0.0:
-		held_art.draw_reload(gun, pose, sim.reload_progress())
-	_draw_weapon_status(heat_color)
-	if flash <= 0.0:
-		return
-	var strength := clampf(flash / float(weapon_model["flash"]), 0.0, 1.0)
-	if aim_zoom >= 0.8:
-		gun.draw_arc(CROSSHAIR, 2.0 + 8.0 * (1.0 - strength), 0.0, TAU, 24, Color(shot_color, strength * 0.67), 1.0, true)
-		if shot_rank > 0:
-			_draw_rail_flash(CROSSHAIR, Vector2.UP, strength, true)
-		return
-	_draw_discharge(muzzle, CROSSHAIR, strength)
-
-
-func _draw_discharge(muzzle: Vector2, aim: Vector2, strength: float) -> void:
-	match sim.weapon["id"]:
-		"arc":
-			if not camera.is_position_behind(shot_at):
-				var impact := _project(shot_at)
-				_draw_filaments(muzzle, impact, strength)
-		"cinder":
-			gun.draw_circle(muzzle, 7.0 * strength, Color("#ff7922", strength * 0.42), true, -1, true)
-			gun.draw_circle(muzzle, 3.2 * strength, Color("#fff4c2", strength), true, -1, true)
-			return
-		"neon":
-			gun.draw_arc(muzzle, 5.0 + 7.5 * (1.0 - strength), 0, TAU, 24, Color(shot_color, strength), 1.6, true)
-			if shot_rank > 0:
-				var axis := muzzle.direction_to(aim)
-				var center := muzzle + axis * (16.0 - 9.0 * strength)
-				var side := axis.orthogonal() * sin(rotor_phase) * (4.0 if shot_rank == 2 else 0.0)
-				gun.draw_line(muzzle, center + side, Color("#ff91d4", strength * 0.7), 4.0, true)
-				gun.draw_circle(center + side, 2.6, Color("#fff1fb", strength), true, -1, true)
-				if shot_rank == 2:
-					gun.draw_circle(center - side, 2.8, Color("#95ffe4", strength), true, -1, true)
-			return
-		"ferrite":
-			if shot_rank > 0:
-				_draw_rail_flash(muzzle, muzzle.direction_to(aim), strength, false)
-			var smoke := 1.0 - strength
-			for i in 3:
-				var at := muzzle + Vector2(-5.0 - i * 5.2, -3.0 - i * 2.2) * smoke
-				gun.draw_circle(at, 1.5 + 3.0 * smoke, Color("#d8d5c2", strength * 0.30), true, -1, true)
-			return
-	var axis := muzzle.direction_to(aim)
-	if axis.is_zero_approx():
-		axis = Vector2.UP
-	var fan := axis.orthogonal()
-	var flare := PackedVector2Array([muzzle - axis * 3.0, muzzle + fan * 10.0 + axis * 4.0,
-		muzzle + fan * 3.0 + axis * 8.0, muzzle + axis * 23.0, muzzle - fan * 2.0 + axis * 8.0,
-		muzzle - fan * 10.0 + axis * 6.0])
-	gun.draw_colored_polygon(flare, Color(shot_color, strength * 0.92))
-	gun.draw_circle(muzzle + axis * 3.0, 3.0, Color(0.94, 1.0, 1.0, strength))
-
-
-func _draw_filaments(muzzle: Vector2, impact: Vector2, strength: float) -> void:
-	var side := muzzle.direction_to(impact).orthogonal()
-	for strand in shot_rank + 1:
-		var bolt := PackedVector2Array([muzzle])
-		for i in range(1, 14):
-			var u := i / 14.0
-			var bend := sin(i * 17.2 + flash * 75.0) * 2.2
-			if shot_rank > 0:
-				bend += sin(u * TAU * 1.7 + strand * TAU / (shot_rank + 1) + flash * 20.0) * (3.8 + shot_rank)
-			bolt.append(muzzle.lerp(impact, u) + side * bend * sin(u * PI) * strength)
-		bolt.append(impact)
-		var col := Color("#ba9bff") if strand == 2 else shot_color
-		gun.draw_polyline(bolt, Color(col, strength * 0.40), 3.2, true)
-		gun.draw_polyline(bolt, Color(col.lightened(0.70), strength * 0.95), 1.0, true)
-
-
-func _draw_rail_flash(muzzle: Vector2, axis: Vector2, strength: float, scoped: bool) -> void:
-	var travel := 1.0 - strength
-	var length := 4.0 if scoped else 27.0
-	var tip := muzzle + axis * length * (0.45 + travel * 0.55)
-	gun.draw_line(muzzle, tip, Color("#ffce73", strength * 0.85), 2.4, true)
-	if shot_rank == 2:
-		for i in 3:
-			var center := muzzle.lerp(tip, (i + 1) / 4.0)
-			var radius := 2.4 + i * (2.3 if scoped else 0.8) + travel * 3.0
-			gun.draw_arc(center, radius, travel * PI + i, travel * PI + i + PI * 1.65, 16, Color("#fff1b5", strength), 1.0, true)
-
-
-## Six running lights follow the tilted ring of the painted cyclotron.
-func _draw_rotor(weapon_size: Vector2) -> void:
-	var radius := weapon_size * Vector2(0.22, 0.197)
-	for i in 6:
-		var theta := rotor_phase - (1.0 - sim.heat) * vent * TAU + i * TAU / 6.0
-		var trail := PackedVector2Array()
-		for j in 7:
-			var point := Vector2.from_angle(theta + j * 0.046) * radius
-			trail.append(point.rotated(0.50))
-		gun.draw_polyline(trail, Color(shot_color, 0.46 * maxf(sim.spool, vent)), 2.8, true)
-		gun.draw_circle(trail[-1], 0.9 + sim.spool, Color(shot_color.lightened(0.65), 0.85 * maxf(sim.spool, vent)), true, -1, true)
-
-
-func _draw_weapon_status(ink: Color) -> void:
-	var capacity := int(sim.weapon.get("capacity", 0))
-	var label := "HEAT"
-	var value := "%d%%" % roundi(100.0 * sim.heat)
-	var fill := sim.heat
-	if capacity > 0:
-		label = "EMBERS" if sim.weapon.id == "cinder" else String(sim.weapon.id).to_upper()
-		value = "%d / %d" % [sim.ammo_left, capacity]
-		fill = float(sim.ammo_left) / capacity
-		if sim.reload_left > 0.0:
-			label = "RELOADING"
-			fill = sim.reload_progress()
-			value = "%.1fs" % (ceilf(sim.reload_left * 10.0) * 0.1)
-	elif sim.overheated:
-		label = "CHARGING" if sim.weapon.id == "arc" else "COOLING"
-		fill = 1.0 - sim.heat
-		value = "%d%%" % floori(fill * 100.0)
-	gun.draw_style_box(weapon_panel, Rect2(526, 270, 104, 40))
-	var font := ThemeDB.fallback_font
-	var caption := String(sim.weapon.name)
-	if sim.weapon_rank > 0:
-		caption = String(sim.weapon.upgrades[sim.weapon_rank - 1].name) + "  " + ("II" if sim.weapon_rank == 2 else "I")
-	gun.draw_string(font, Vector2(535, 280), caption, HORIZONTAL_ALIGNMENT_LEFT, 86, 7, UI.DIM)
-	gun.draw_string(font, Vector2(535, 293), label, HORIZONTAL_ALIGNMENT_LEFT, 55, 8, ink)
-	gun.draw_string(font, Vector2(590, 293), value, HORIZONTAL_ALIGNMENT_RIGHT, 31, 10, UI.TEXT)
-	var count := capacity if capacity > 0 and sim.reload_left == 0.0 else 10
-	var pitch := 88.0 / count
-	for i in count:
-		var p := Rect2(535 + pitch * i, 298, pitch - 2.0, 5)
-		gun.draw_rect(p, Color("#334657"))
-		p.size.x *= clampf(fill * count - i, 0.0, 1.0)
-		if p.size.x > 0.0:
-			gun.draw_rect(p, ink)
-
-
-func _reload_sounds() -> void:
-	var phase := sim.reload_progress()
-	var bloom: bool = sim.weapon.id == "cinder"
-	if reload_step == 0 and phase >= WeaponArt.RELEASE:
-		sfx.play("pack_release", 0.88, 0.86 if bloom else 1.09)
-		reload_step += 1
-	if reload_step == 1 and phase >= WeaponArt.PICKUP:
-		sfx.play("pack_draw", 0.42 if bloom else 0.68, 0.72 if bloom else 1.0)
-		reload_step += 1
-	if reload_step == 2 and phase >= WeaponArt.SEAT:
-		sfx.play("pack_seat", 0.94, 0.88 if bloom else 1.04)
-		reload_step += 1
 
 
 func _draw_minimap_tiles() -> void:
@@ -1638,7 +1360,7 @@ func _draw_waypoint() -> void:
 		if pad < 0:
 			return
 		at = sim.relays[pad]
-		nameplate = "WEAPON PAD I" if pad == 0 else "WEAPON PAD II"
+		nameplate = "BOND PAD I" if pad == 0 else "BOND PAD II"
 		col = UI.WARN
 	var point := sim.level.on_floor(at, height)
 	if sim.working_route() and not sim.fieldwork.needs_restart:
@@ -1711,10 +1433,13 @@ func _update_hud() -> void:
 		var status := "AUTO" if ready else "%ds" % ceili(sim.call_cooldown)
 		var message := "%s ACTIVE  ·  %ds" % [skill.to_upper(), ceili(sim.call_left)] if active else "%s  ·  %s" % [skill.to_upper(), status]
 		UI.set_text(call_label, message)
-	if companion_status != null and sim.time >= companion_report_until:
+	if lead_card != null and sim.time >= companion_report_until:
 		var fixing := sim.companion_work().is_finite()
-		UI.set_text(companion_status, "Repairing core" if fixing else "Covering you")
-		companion_status.modulate = PARTNER_COLOR if fixing else UI.DIM
+		var status := "Repairing core" if fixing else String(sim.attack.name)
+		if sim.time < sim.regroup_until and sim.pending_cast.is_empty():
+			status = "Moving into view"
+		UI.set_text(lead_card.status, status)
+		lead_card.status.modulate = call_color if fixing or sim.firing else UI.DIM
 	if displayed_hp != sim.hp:
 		if (displayed_hp < 30) != (sim.hp < 30) or displayed_hp < 0.0:
 			hp_label.add_theme_color_override("font_color", UI.BAD if sim.hp < 30 else UI.TEXT)
@@ -1725,7 +1450,7 @@ func _update_hud() -> void:
 	var pad := sim.active_relay()
 	pad_label.visible = pad >= 0
 	if pad >= 0:
-		var legend := "WEAPON PAD I" if pad == 0 else "WEAPON PAD II"
+		var legend := "BOND PAD I" if pad == 0 else "BOND PAD II"
 		if sim.relay_left > 0.0:
 			legend = "PAD II  ·  %ds" % ceili(sim.relay_left)
 		UI.set_text(pad_label, "%s  ·  %dm" % [legend, roundi(sim.pos.distance_to(sim.relays[pad]))])
@@ -1814,7 +1539,7 @@ func _route_hint(target: Vector2) -> String:
 func _show_orders() -> void:
 	if touchdown:
 		if sim.mission_ready():
-			_set_objective("Power up the field radio", _route_hint(sim.exit_pos()) + "   ·   Mouse to aim and fire")
+			_set_objective("Power up the field radio", _route_hint(sim.exit_pos()) + "   ·   Hold click to direct attacks")
 		else:
 			_set_objective("Recover the power pack", "WASD to move   ·   " + _route_hint(power_pack))
 		return
@@ -1853,14 +1578,14 @@ func _show_orders() -> void:
 				else:
 					_set_objective("Escort Mara to extraction", route)
 	elif sim.relay_left > 0.0:
-		_set_objective("Weapon pad II   ·   %ds left" % ceili(sim.relay_left), "%s   ·   %s" % [sim.weapon.upgrades[1].name, _route_hint(sim.relays[1])])
+		_set_objective("Bond pad II   ·   %ds left" % ceili(sim.relay_left), "%s   ·   %s" % [sim.attack.upgrades[1].name, _route_hint(sim.relays[1])])
 	elif not sim.wild.is_empty() and sim.wild.seen and not sim.wild.calmed and sim.pos.distance_to(sim.wild.pos) < 6.0:
 		_set_objective("Stand beside %s to calm it" % _wild_name(), "%d%% trust   ·   %s" % [floori(sim.calm_progress() * 100), _bearing(sim.wild.pos)])
-	elif not sim.relays.is_empty() and sim.weapon_rank < 2:
-		var order := "Weapon pad I" if sim.weapon_rank == 0 else "Retry at weapon pad I"
-		if sim.weapon_rank == 1 and sim.pos.distance_to(sim.relays[0]) <= float(sim.cfg.relays.radius):
-			order = "Step off weapon pad I and back on to retry"
-		_set_objective(order, "%s   ·   %s" % [sim.weapon.upgrades[sim.weapon_rank].name, _route_hint(sim.relays[0])])
+	elif sim.active_relay() >= 0:
+		var order := "Bond pad I" if sim.attack_rank == 0 else "Retry at bond pad I"
+		if sim.attack_rank == 1 and sim.pos.distance_to(sim.relays[0]) <= float(sim.cfg.relays.radius):
+			order = "Step off bond pad I and back on to retry"
+		_set_objective(order, "%s   ·   %s" % [sim.attack.upgrades[sim.attack_rank].name, _route_hint(sim.relays[0])])
 	else:
 		var order := "Bring %s to extraction" % _wild_name() if sim.wild.get("calmed", false) else "Reach the extraction beacon"
 		_set_objective(order, _route_hint(sim.exit_pos()))
@@ -1895,14 +1620,14 @@ func _show_fieldwork() -> void:
 				if sim.calm_progress() == 0.0:
 					detail = route + "   ·   Or tune the west resonator / break the seam"
 			else:
-				detail = route + "   ·   Or shoot the front seam"
+				detail = route + "   ·   Or target the front seam"
 		elif colony.beat == 3:
 			detail = ("North passage open" if colony.service_used or colony.choice == "caller" else "Watch the east approach") + "   ·   " + route
 	elif step.action == "isolate" and sim.mission.get("chapter") == 7:
-		goal = "Silence the echo   ·   shoot lit fuse %d/3" % (work.fuse_hits + 1)
+		goal = "Silence the echo   ·   target lit fuse %d/3" % (work.fuse_hits + 1)
 	elif step.action == "sequence":
 		var next := int(step.code[work.code_step])
-		goal = "Shoot contact %d on %s" % [next, step.site]
+		goal = "Target contact %d on %s" % [next, step.site]
 		if sim.pos.distance_to(at) < 1.3:
 			goal = "Step back to see contact %d" % next
 		detail = "Code   %s   ·   %d/%d entered   ·   %s" % [work.code_prompt, work.code_step, step.code.size(), route]
@@ -1920,7 +1645,7 @@ func _show_fieldwork() -> void:
 	elif step.action == "reroute" and work.entered:
 		var core = work.operation()
 		if not core.disabled and not core.repairing:
-			var status := "Shoot the other relay from inside its ring" if core.following else route
+			var status := "Target the other relay from inside its ring" if core.following else route
 			detail = "%d%% charged   ·   %s" % [floori(100 * work.work / work.duration()), status]
 	elif step.action == "boost" and sim.dash_ready > 0:
 		detail = "Dash ready in %ds   ·   %s" % [ceili(sim.dash_ready), route]
@@ -1970,7 +1695,7 @@ func _station_signal(ev: Dictionary) -> void:
 
 func _process(dt: float) -> void:
 	if preparation != null:
-		# The armory can already miss frames on software renderers even
+		# The briefing can already miss frames on software renderers even
 		# when the CPU decoded the field assets quickly.
 		if prepare_web_draws and world_view == null and _track_stall(dt):
 			params.light_field = true
@@ -2015,23 +1740,8 @@ func _process(dt: float) -> void:
 	_sync_world(elapsed)
 	toast_time = maxf(0.0, toast_time - elapsed)
 	toast.modulate.a = clampf(toast_time / 0.4, 0.0, 1.0)
-	flash = maxf(0.0, flash - elapsed)
 	marker = maxf(0.0, marker - elapsed)
-	recoil = maxf(0.0, recoil - elapsed)
-	vent = smoothstep(0.0, 0.17, sim.heat) * (1.0 - smoothstep(0.77, 1.0, sim.heat)) if sim.overheated else 0.0
-	if sim.reload_left > 0.0:
-		_reload_sounds()
-	elif sim.overheated and sim.heat < 0.78 - recharge_step * 0.31:
-		sfx.play("armory_tick", 0.43, 0.76 + recharge_step * 0.24)
-		recharge_step += 1
 	_update_hud()
-	# The shoulder view draws only the readout and flash on this layer.
-	if _showing_pilot():
-		if flash > 0.0 or _gun_inputs() != _gun_shown:
-			gun.queue_redraw()
-	elif flash > 0.0 or vent > 0.0 or _gun_shown.is_empty() or step_phase != _gun_shown[0] or _gun_inputs() != _gun_shown:
-		_present_tool()
-		gun.queue_redraw()
 	minimap.queue_redraw()
 	effects_layer.queue_redraw()
 
@@ -2095,15 +1805,14 @@ func _play(dt: float) -> void:
 	var turn := (float(_down(KEY_RIGHT)) - float(_down(KEY_LEFT)) + float(_down(KEY_E)) - float(_down(KEY_Q))) * float(Game.scavenge["player"]["turn_speed"]) * dt
 	var lift := (float(_down(KEY_UP)) - float(_down(KEY_DOWN))) * dt * 1.65
 	var recharging := sim.dash_ready > 0.0
-	sim.step(dt, move, turn, lift, _down(KEY_MOUSE_FIRE), dash_queued)
+	sim.step(dt, move, turn, lift, attack_queued or _down(KEY_MOUSE_FIRE), dash_queued)
+	attack_queued = false
 	dash_queued = false
-	if sim.spool > 0.0:
-		rotor_phase = fmod(rotor_phase + dt * sim.spool * 15.0, TAU)
 	if recharging and sim.dash_ready <= 0.0:
 		dash_pulse_until = sim.time + 0.24
-	var sighted := sim.weapon.has("scope_fov") and _down(MOUSE_BUTTON_RIGHT) and sim.dash_time <= 0.0 and sim.reload_left == 0.0
+	var sighted := _down(MOUSE_BUTTON_RIGHT) and sim.dash_time <= 0.0
 	aim_zoom = move_toward(aim_zoom, 1.0 if sighted else 0.0, dt * 7.5)
-	var fov := lerpf(BASE_FOV, float(sim.weapon.get("scope_fov", BASE_FOV)), aim_zoom)
+	var fov := lerpf(BASE_FOV, 44.0, aim_zoom)
 	var lens := camera.fov
 	var widened := lerpf(lens, fov + (DASH_FOV if sim.dash_time > 0.0 else 0.0), minf(1.0, dt * 18.0))
 	# A lens at rest already has this angle.
@@ -2143,21 +1852,18 @@ func _play(dt: float) -> void:
 func _walk_feedback(dt: float) -> void:
 	var stride := sim.walk_delta.length()
 	var pace := clampf(stride / (dt * float(sim.cfg["player"]["speed"])), 0.0, 1.0)
-	var f := sim.forward()
-	var side := sim.walk_delta.dot(Vector2(-f.y, f.x)) / (dt * float(sim.cfg["player"]["speed"]))
 	sway = move_toward(sway, pace, dt * 8.0)
-	strafe_lean = move_toward(strafe_lean, side, dt * 7.0)
 	var next := step_phase + stride / STEP_LENGTH
 	if floori(next) > floori(step_phase):
 		sfx.play("step_left" if floori(next) % 2 == 0 else "step_right", lerpf(0.20, 0.48, pace))
 	step_phase = fposmod(next, 2.0)
-	if Game.field_first_person_enabled:
-		held_art.advance(dt, Vector2(sim.yaw, sim.pitch), sim.dash_time > 0.0, step_phase, sway, strafe_lean)
 
 
 ## Sounds and effects for what just happened in the run.
 func _react(ev: Dictionary) -> void:
 	sfx.react(ev)
+	if _showing_pilot():
+		pilot.react(ev, sim)
 	match ev["type"]:
 		"mission_beat", "mission_choice":
 			_radio(ev.text)
@@ -2197,7 +1903,7 @@ func _react(ev: Dictionary) -> void:
 				_say(ev.text, UI.WARN)
 				operation_notice_until = sim.time + 2.0
 		"field_switch_range":
-			_say("Approach inside the relay ring, then shoot its light", UI.WARN)
+			_say("Approach inside the relay ring, then target its light", UI.WARN)
 		"field_wave":
 			_say("%s · incoming wave %d/%d" % [ev.site, ev.wave, ev.count], UI.WARN)
 			sfx.play("armory_latch", 0.8)
@@ -2233,23 +1939,19 @@ func _react(ev: Dictionary) -> void:
 		"companion_call":
 			companion_greet_at = sim.time
 			_burst(sim.level.on_floor(sim.companion_at, 0.45), call_color, 12, 0.055, 1.7)
-		"companion_shot":
+		"support_attack":
+			support_shot_at = sim.time
+			support_cast.begin(ev)
+			sfx.play("dash", 0.29, 1.42)
+		"support_hit":
+			if ev.shielded and sprites.has(ev.id):
+				sprites[ev.id].flash_shield(ev.at, sim.time)
+			_burst(ev.at, support_color, 8, 0.046, 1.85)
+			sfx.play("hit", 0.45, 1.41)
+		"companion_shot", "companion_attack":
 			companion_shot_at = sim.time
 			companion_cast.begin(ev)
-		"shot":
-			if not sim.volleys.is_empty() and sim.volleys.back().distance == 0.0:
-				var volley: Dictionary = sim.volleys.back()
-				if _showing_pilot():
-					var local := (volley.basis as Basis).inverse()
-					volley["pilot_offset"] = local * (pilot.socket - volley.origin)
-				else:
-					var port := (_weapon_pose().origin - CROSSHAIR) * Vector2(1.0, -1.0) / CROSSHAIR.y
-					volley["view_offset"] = port * (0.56 * tan(deg_to_rad(camera.fov) * 0.5) * (1.0 - aim_zoom))
-			shot_at = ev["at"]
-			shot_rank = ev["rank"]
-			flash = float(weapon_model["flash"])
-			recoil = RECOIL_TIME * float(weapon_model.weight)
-			sfx.play("shot" if sim.weapon["id"] == "arc" else "shot_" + String(sim.weapon["id"]), 0.8)
+			companion_report_until = sim.time
 		"bloom":
 			var bloom := BloomView.new(ev)
 			world.add_child(bloom)
@@ -2269,16 +1971,29 @@ func _react(ev: Dictionary) -> void:
 			sfx.play("crit" if marker_crit else "hit", 0.8)
 			marker = 0.18 if marker_crit else 0.12
 			marker_kill = false
-			_round_impact(ev["at"], false, marker_crit)
+			_cast_impact(ev["at"], false, marker_crit)
+		"level_up":
+			var member := sim.support if ev.support else sim.companion
+			var power := sim.support_power if ev.support else sim.companion_power
+			upgrade_title.text = "%s reached level %d!" % [member.name, ev.level]
+			upgrade_detail.text = "%s   ·   +%d%% damage from levels" % [Game.form_name(member.model, ev.level),
+				roundi((power - 1.0) * 100.0)]
+			if sim.events.any(func(e): return e.type == "level_up" and e.support != ev.support):
+				upgrade_title.text = "Both companions leveled up!"
+				upgrade_detail.text = "%s  ·  Lv %d      %s  ·  Lv %d" % [sim.companion.name, sim.companion.level, sim.support.name, sim.support.level]
+			upgrade_until = sim.time + 3.5
 		"kill":
-			if not ev.get("companion", false):
+			lead_card.sync_xp(sim.companion)
+			if support_card != null:
+				support_card.sync_xp(sim.support)
+			if not ev.get("automatic", false):
 				sfx.play("kill")
 				marker = 0.2
 				marker_kill = true
 			_dying(ev)
 			_pickup_node(ev["drop"], ev)
 		"miss":
-			_round_impact(ev["at"], true, false, ev.surface == "floor")
+			_cast_impact(ev["at"], true, false, ev.surface == "floor")
 		"hurt":
 			sfx.play("hurt")
 			if not sim.wild.is_empty() and not sim.wild["calmed"]:
@@ -2300,16 +2015,6 @@ func _react(ev: Dictionary) -> void:
 						_radio("LOG  /  The pack still has a charge. Maybe the field radio can pick up Mara’s pod.")
 		"windup":
 			sfx.play("windup_" + String(ev["kind"]), _volume_of(ev["id"]))
-		"reload":
-			reload_step = 0
-		"reloaded":
-			sfx.play("armory_tick", 0.52, 1.36)
-		"overheat":
-			recharge_step = 0
-			sfx.play("overheat", 0.75)
-		"vented":
-			sfx.play("vent", 0.55)
-			sfx.play("armory_latch", 0.48, 1.18)
 		"charge_windup", "slam_windup":
 			sfx.play("windup_titan", _volume_of(ev["id"]))
 		"rush":
@@ -2373,12 +2078,12 @@ func _react(ev: Dictionary) -> void:
 		"shield_break":
 			sfx.play("crit", 0.7)
 			_burst(sim.level.on_floor(ev["at"], ev.height), Color("#8fd3ff"), 12, 0.05, 2.2)
-		"weapon_upgrade":
+		"attack_upgrade":
 			_refresh_relays()
 			sfx.play("armory_latch", 0.85)
-			var ammo: Dictionary = sim.weapon["upgrades"][ev["rank"] - 1]
-			upgrade_title.text = "WEAPON UPGRADE %s   ·   %s" % ["I" if ev["rank"] == 1 else "II", String(ammo["name"]).to_upper()]
-			upgrade_detail.text = ammo["tip"]
+			var upgrade: Dictionary = sim.attack["upgrades"][ev["rank"] - 1]
+			upgrade_title.text = "ATTACK UPGRADE %s   ·   %s" % ["I" if ev["rank"] == 1 else "II", String(upgrade["name"]).to_upper()]
+			upgrade_detail.text = upgrade["tip"]
 			upgrade_until = sim.time + 4.5
 		"escort_joined", "radio_start", "radio_sent":
 			minimap_cell = Vector2i(-1, -1)
@@ -2492,6 +2197,11 @@ func _volume_of(id) -> float:
 	return 0.5
 
 
+func _fall_delay(kill: Dictionary) -> float:
+	# Only the lead's automatic cover shot applies damage before contact.
+	return companion_cast.contact if kill.get("automatic", false) and not kill.support else 0.0
+
+
 func _dying(ev: Dictionary) -> void:
 	if not sprites.has(ev["id"]):
 		return
@@ -2501,8 +2211,7 @@ func _dying(ev: Dictionary) -> void:
 		actor.rig.position.y = ev.altitude
 	actor.begin_fall(ev["pos"], camera.global_position, ev["id"])
 	var duration: float = CreatureView.FALL_TIME[actor.kind]
-	# Damage and drops are immediate. Hold only the falling pose until the cast reaches it.
-	var delay := companion_cast.contact if ev.get("companion", false) else 0.0
+	var delay := _fall_delay(ev)
 	effects.append({"node": actor, "life": duration + delay, "total": duration, "defeated": true})
 
 
@@ -2542,20 +2251,14 @@ func _present_camera(dt: float, preview := false) -> void:
 		shoulder.frame(camera, sim, dt, aim_zoom)
 	if third != _showing_pilot():
 		pilot.visible = third
-		held_art.visible = not third
-		if not third:
-			_present_tool()
-		for actor: WildView in [companion_actor, wild_actor]:
+		for actor: WildView in [companion_actor, support_actor, wild_actor]:
 			if actor != null:
 				actor.skin.set_shader_parameter("shoulder_view", third)
-		gun.queue_redraw()
 	if third:
-		pilot.pose(sim, dt, step_phase, sway, recoil / (RECOIL_TIME * float(weapon_model.weight)), shoulder.aim_point, rotor_phase, shoulder.reach, sim.time - companion_shot_at)
-		muzzle_light.position = camera.to_local(pilot.socket)
+		pilot.pose(sim, dt, step_phase, sway, sim.time - companion_shot_at, shoulder.focus, shoulder.reach, camera)
 		reticle = _project(shoulder.focus)
 	else:
 		_aim_camera()
-		muzzle_light.position = FIRST_PERSON_LIGHT
 		reticle = CROSSHAIR
 
 
@@ -2591,8 +2294,8 @@ func _partner_contact() -> void:
 		if ev.shielded:
 			victim.flash_shield(companion_cast.target, sim.time)
 	var action := "Downed" if ev.downed else ("Hit shield" if ev.shielded else "Hit")
-	companion_status.text = "%s · %s" % [action, String(ev.kind).capitalize()]
-	companion_status.modulate = PARTNER_COLOR
+	lead_card.status.text = "%s · %s" % [action, String(ev.kind).capitalize()]
+	lead_card.status.modulate = PARTNER_COLOR
 	companion_report_until = sim.time + (2.2 if ev.downed else 1.4)
 	sfx.play("hit", 0.34, 1.28)
 
@@ -2600,6 +2303,24 @@ func _partner_contact() -> void:
 func _taps() -> void:
 	tapping = 3
 	next_tap = sim.time + 0.32
+
+
+func _sync_support(dt: float) -> void:
+	var at := sim.support_at
+	var age := sim.time - support_shot_at
+	var casting := age < support_cast.contact + CompanionCast.FADE
+	var focus := at + sim.forward()
+	if casting:
+		if sim.pending_support.is_empty():
+			support_cast.target = support_cast.event.to
+		else:
+			var target: Dictionary = sim.pending_support.trace.target
+			support_cast.target = sim.level.on_floor(target.pos, Sim.aim_height(target))
+		focus = Vector2(support_cast.target.x, support_cast.target.z)
+	support_actor.visible = _showing_pilot() or at.distance_squared_to(sim.pos) > 1.0
+	support_cast.pose_actor(support_actor, age)
+	support_actor.pose(at, focus, sim.time, dt, 0.0, 0.0, true, casting)
+	support_cast.sync(camera, support_actor, age, Vector3.INF, sim.time)
 
 
 func _sync_partner(dt: float) -> void:
@@ -2616,10 +2337,18 @@ func _sync_partner(dt: float) -> void:
 	companion_idle = companion_idle + dt if not busy and sim.velocity.length_squared() < 0.05 else 0.0
 	var pause := 0.65 if companion_actor.eager else (1.8 if companion_actor.deliberate else 1.1)
 	var checking := companion_idle > pause and fmod(companion_idle - pause, 6.8) < 1.65
+	if _showing_pilot():
+		pilot.greet_partner(checking, sim.time, dt)
 	var focus := work
 	if aiming:
 		focus = victim.at if victim != null else sim.companion_target
-		if not companion_cast.arrived:
+		if companion_cast.event.type == "companion_attack":
+			var point: Vector3 = companion_cast.event.to
+			if not sim.pending_cast.is_empty() and victim != null:
+				var trace: Dictionary = sim.pending_cast.trace
+				point = sim.level.on_floor(victim.at, Sim.aim_height(trace.target)) + trace.offset
+			companion_cast.target = point
+		elif not companion_cast.arrived:
 			var kind: Dictionary = sim.cfg.kinds[companion_cast.event.kind]
 			var point := sim.level.on_floor(focus, float(kind.height) * 0.57)
 			if companion_cast.event.kind == "shardwing":
@@ -2637,17 +2366,15 @@ func _sync_partner(dt: float) -> void:
 		else:
 			focus = sim.pos if checking else at + sim.forward()
 	var greeting := companion_actor.greeting_phase(sim.time - companion_greet_at)
-	var t := since - CompanionCast.WINDUP
-	companion_actor.brace = smoothstep(-0.16, -0.065, t) * (1.0 - smoothstep(-0.068, 0.0, t))
-	companion_actor.spring_out = smoothstep(-0.05, 0.024, t) * (1.0 - smoothstep(0.024, 0.26, t))
+	companion_cast.pose_actor(companion_actor, since)
 	companion_actor.visible = _showing_pilot() or at.distance_squared_to(sim.pos) > 1.0
 	companion_actor.pose(at, focus, sim.time, dt, 0.0, greeting, true, busy or checking or companion_idle > 0.6)
 	var core := Vector3.INF
 	if not casting and work.is_finite() and at.distance_squared_to(work) < 36.0 and sim.level.line_of_sight(at, work):
 		core = sim.fieldwork.operation().target(sim.level)
-	if casting and t >= 0.0 and not companion_cast.origin.is_finite():
-		sfx.play("dash", 0.29, 1.73)
-	if companion_cast.sync(camera, companion_actor, since, core, sim.time):
+	if casting and since >= companion_cast.windup and not companion_cast.origin.is_finite():
+		sfx.play("dash", 0.36, 1.73)
+	if companion_cast.sync(camera, companion_actor, since, core, sim.time) and companion_cast.event.type == "companion_shot":
 		_partner_contact()
 
 
@@ -2660,8 +2387,6 @@ func _sync_world(dt: float) -> void:
 		if tapping == 0 and companion_actor != null:
 			companion_greet_at = sim.time
 			sfx.reply()
-	var pulse := clampf(flash / float(weapon_model.flash), 0.0, 1.0)
-	muzzle_light.light_energy = (1.9 + float(weapon_model.kick) * 0.067) * pulse * pulse
 	if impact_until >= 0.0:
 		impact_light.light_energy = 2.35 * smoothstep(0.0, 0.12, impact_until - sim.time)
 		if sim.time >= impact_until:
@@ -2675,8 +2400,6 @@ func _sync_world(dt: float) -> void:
 		echo_response.sync(sim, companion_actor, sfx)
 	if ridge != null:
 		ridge.sync(sim, dt)
-	for view in round_views:
-		view.sync(sim.volleys, aim_zoom)
 	if arc_bolt != null and arc_bolt.visible and sim.time >= arc_until:
 		arc_bolt.visible = false
 	for fuse: Dictionary in sim.fuses:
@@ -2722,6 +2445,8 @@ func _sync_world(dt: float) -> void:
 			_sync_warning(e)
 	if companion_actor != null and companion_cast != null:
 		_sync_partner(dt)
+	if support_cast != null:
+		_sync_support(dt)
 	# Every hostile has a view now. One left without its hostile makes the views outnumber
 	# the hostiles, and a warning can only be left over if one was showing, so most frames
 	# skip the roll call.
@@ -2792,7 +2517,7 @@ func _sync_world(dt: float) -> void:
 func _input(event: InputEvent) -> void:
 	if Game.field_first_person_enabled and event is InputEventKey and not paused and sim.state == "playing":
 		var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
-		if key == KEY_V and (started or (overlay is Armory and overlay.mission_brief == null)):
+		if key == KEY_V and (started or (overlay is Briefing and overlay.mission_brief == null)):
 			if event.pressed and not event.echo:
 				_switch_view()
 			get_viewport().set_input_as_handled()
@@ -2819,12 +2544,15 @@ func _input(event: InputEvent) -> void:
 			var motion: Vector2 = event.screen_relative.limit_length(160.0) * MOUSE_TURN * Game.look_speed() * lerpf(1.0, 0.52, aim_zoom)
 			sim.look(motion.x, -motion.y)
 		get_viewport().set_input_as_handled()
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and sim.weapon.has("scope_fov") and not paused:
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not paused:
 		keys[MOUSE_BUTTON_RIGHT] = event.pressed
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not paused:
-		if event.pressed and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if event.pressed:
+			# Press and release can arrive together on a slow frame.
+			attack_queued = flight == null
+			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		keys[KEY_MOUSE_FIRE] = event.pressed
 		get_viewport().set_input_as_handled()
 
@@ -2839,6 +2567,7 @@ func _panel(title: String, color: Color, bounds := Rect2(156, 84, 328, 192)) -> 
 	if overlay != null:
 		overlay.queue_free()
 	keys.clear()
+	attack_queued = false
 	dash_queued = false
 	locked = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -2855,28 +2584,27 @@ func _panel(title: String, color: Color, bounds := Rect2(156, 84, 328, 192)) -> 
 	return overlay
 
 
-func _intro() -> Armory:
-	var armory := Armory.new()
-	armory.touchdown = touchdown
-	armory.weapons = sim.cfg["weapons"]
-	armory.weapon = sim.weapon
-	armory.region = region
-	armory.rule = sim.rule
-	armory.rescue_mission = sim.rescue_mission
-	armory.mission = sim.mission
-	armory.elapsed_at_entry = float(params.get("armory_elapsed", 0.0))
-	armory.launch.connect(_begin)
-	armory.back.connect(_leave)
-	armory.change_region.connect(func(next: String):
-		main.goto("scavenge", {"region": next, "seed": run_seed, "armory_elapsed": armory.wheel.elapsed}))
-	overlay = armory
-	add_child(UI.place(armory, 0, 0, 640, 360))
+func _intro() -> Briefing:
+	var briefing := Briefing.new()
+	briefing.touchdown = touchdown
+	briefing.selected_id = params.partner.get("id", -1)
+	briefing.support_id = params.support.get("id", -1)
+	briefing.region = region
+	briefing.rule = sim.rule
+	briefing.rescue_mission = sim.rescue_mission
+	briefing.mission = sim.mission
+	briefing.launch.connect(_begin)
+	briefing.back.connect(_leave)
+	briefing.change_region.connect(func(next: String):
+		main.goto("scavenge", {"region": next, "seed": run_seed, "partner_id": briefing.selected_id, "support_id": briefing.support_id}))
+	overlay = briefing
+	add_child(UI.place(briefing, 0, 0, 640, 360))
 	if touchdown:
-		_view_button(armory, 310, 274, 107)
+		_view_button(briefing, 310, 274, 107)
 	else:
-		_view_button(armory, 248, 275, 94)
-		_look_control(armory, 277, 350, 213)
-	return armory
+		_view_button(briefing, 354, 302, 80)
+		_look_control(briefing, 277, 350, 213)
+	return briefing
 
 
 func _look_control(box: Control, y: float, x := 172.0, width := 296.0) -> void:
@@ -2896,70 +2624,134 @@ func _look_control(box: Control, y: float, x := 172.0, width := 296.0) -> void:
 	box.add_child(UI.place(slider, x + 94, y, width - 132, 15))
 
 
-## Load the chosen model while the field is being prepared, before the first combat frame.
-## The browser build fetches it first: SET OUT waits meanwhile, and a companion whose model
-## cannot be had stays behind.
-func _prepare_companion(armory: Armory) -> void:
-	if companion_actor != null:
+func _partner_actor(member: Dictionary, at: Vector2) -> WildView:
+	var actor := WildView.new(Game.model(member.model), at, sim.level, true)
+	actor.skin.set_shader_parameter("equipped_partner", true)
+	world.add_child(actor)
+	return actor
+
+
+## A late web download must never replace a newer team or enable Set Out early.
+func _prepare_companion(briefing: Briefing) -> void:
+	companion_choice += 1
+	var choice := companion_choice
+	briefing.set_companion_ready(false)
+	var lead := Game.machine_by_id(briefing.selected_id)
+	var support := Game.field_support(lead, briefing.support_id)
+	if companion_actor != null and sim.companion.id != briefing.selected_id:
 		companion_actor.queue_free()
 		companion_actor = null
-	sim.companion = Game.machine_by_id(armory.companions.get_selected_id())
-	companion_choice += 1
-	if not sim.companion.is_empty():
-		armory.set_companion_ready(false)
-		var choice := companion_choice
-		var family := WildPacks.family_of(Game.model(sim.companion["model"]))
-		if wild_packs.fetching(family):
-			while wild_packs.fetching(family):
-				await wild_packs.settled
+	if support_actor != null and sim.support.id != briefing.support_id:
+		support_actor.queue_free()
+		support_actor = null
+	sim.companion = lead
+	sim.support = support
+	var members := [lead]
+	if not support.is_empty():
+		members.append(support)
+	if sim.attack.is_empty():
+		briefing.set_companion_ready(false, "Lead")
+		return
+	var families: Array[String] = []
+	for member: Dictionary in members:
+		var family := WildPacks.family_of(Game.model(member.model))
+		families.append(family)
+		wild_packs.fetch(family)
+	for family in families:
+		while wild_packs.fetching(family):
+			await wild_packs.settled
 			if choice != companion_choice:
 				return
-		if WildPacks.has(family):
-			var flank := sim.companion_flank()
-			sim.companion_at = flank if flank.is_finite() else sim.start_pos()
-			companion_actor = WildView.new(Game.model(sim.companion["model"]), sim.companion_at, sim.level, true)
-			companion_actor.skin.set_shader_parameter("equipped_partner", true)
-			world.add_child(companion_actor)
-			# A portrait measures its artwork the first time it is drawn. Draw the partner's once
-			# in a viewport that is never shown, so the first frame of the expedition does not wait.
-			var rehearsal := SubViewport.new()
-			rehearsal.size = Vector2i(26, 26)
-			rehearsal.render_target_update_mode = SubViewport.UPDATE_ONCE
-			var portrait := UI.portrait(sim.companion["model"], 26, int(sim.companion["level"]))
-			rehearsal.add_child(portrait)
-			add_child(rehearsal)
-			if DisplayServer.get_name() != "headless":
-				await RenderingServer.frame_post_draw
-			rehearsal.queue_free()
-			if choice != companion_choice:
-				return
-		else:
-			sim.companion = {}
-			armory.skill_hint.text = "This companion couldn’t load. Pick another or go solo."
-	armory.set_companion_ready(true)
+		if not WildPacks.has(family):
+			var missing_lead := family == families[0]
+			if missing_lead:
+				sim.companion = {}
+			else:
+				sim.support = {}
+			briefing.set_companion_ready(false, "Lead" if missing_lead else "Support")
+			return
+	var flank := sim.companion_flank()
+	sim.companion_at = flank if flank.is_finite() else sim.start_pos()
+	if companion_actor == null:
+		companion_actor = _partner_actor(lead, sim.companion_at)
+	if not support.is_empty():
+		var spot := sim.support_flank()
+		sim.support_at = spot if spot.is_finite() else sim.start_pos()
+		if support_actor == null:
+			support_actor = _partner_actor(support, sim.support_at)
+	# Rehearse both portraits in one hidden draw before the first combat frame.
+	if DisplayServer.get_name() != "headless":
+		var rehearsal := SubViewport.new()
+		rehearsal.size = Vector2i(26 * members.size(), 26)
+		rehearsal.render_target_update_mode = SubViewport.UPDATE_ONCE
+		for i in members.size():
+			var member: Dictionary = members[i]
+			rehearsal.add_child(UI.place(UI.portrait(member.model, 26, int(member.level)), 26 * i, 0, 26, 26))
+		add_child(rehearsal)
+		await RenderingServer.frame_post_draw
+		rehearsal.queue_free()
+		if choice != companion_choice:
+			return
+	briefing.set_companion_ready(true)
+
+
+class PartnerCard:
+	var portrait: UI.Art
+	var status := UI.label("", 8, Color.WHITE)
+	var level := UI.label("", 8, UI.GOOD)
+	var progress := UI.label("", 8, UI.TEXT)
+	var meter := UI.rect(UI.GOOD)
+
+	func _init(hud: Control, y: int, member: Dictionary, action: String) -> void:
+		portrait = UI.portrait(member.model, 26, int(member.level))
+		portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hud.add_child(UI.place(portrait, 13, y + 3, 26, 26))
+		hud.add_child(UI.place(UI.label(member.name, 10, UI.TEXT), 42, y + 1, 90, 15))
+		status.text = action
+		status.modulate = UI.DIM
+		hud.add_child(UI.place(status, 42, y + 16, 90, 13))
+		hud.add_child(UI.place(level, 19, y + 29, 39, 12))
+		progress.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		hud.add_child(UI.place(progress, 58, y + 29, 69, 12))
+		hud.add_child(UI.place(UI.rect(UI.BORDER), 19, y + 42, 108, 3))
+		# UI.place would restore its initial width after the first XP update.
+		meter.position = Vector2(19, y + 42)
+		meter.size.y = 3
+		hud.add_child(meter)
+		sync_xp(member)
+
+	func sync_xp(member: Dictionary) -> void:
+		portrait.creature_level = int(member.level)
+		level.text = "LV %d" % member.level
+		progress.text = Game.xp_progress(member)
+		meter.size.x = 108.0 * Game.xp_fraction(member)
 
 
 func _begin() -> void:
-	if not (overlay is Armory) or overlay.deploy.disabled:
+	if not (overlay is Briefing) or overlay.deploy.disabled or companion_actor == null or sim.attack.is_empty():
 		return
-	if not sim.companion.is_empty():
-		Game.save["field_companion"] = sim.companion["id"]
-		companion_cast = CompanionCast.new(companion_actor.family, Game.type_color(sim.companion.type))
-		world.add_child(companion_cast)
-		call_color = Game.type_color(sim.companion.type).lightened(0.28)
-		_hud_panel(Rect2(10, 258, 126, 53), call_color)
-		var portrait := UI.portrait(sim.companion["model"], 26, int(sim.companion["level"]))
-		portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		hud.add_child(UI.place(portrait, 13, 261, 26, 26))
-		hud.add_child(UI.place(UI.label(sim.companion["name"], 10, UI.TEXT), 42, 259, 90, 15))
-		companion_status = UI.label("Covering you", 8, Color.WHITE)
-		companion_status.modulate = UI.DIM
-		hud.add_child(UI.place(companion_status, 42, 274, 90, 13))
-		call_label = UI.label("", 8, Color.WHITE)
-		hud.add_child(UI.place(call_label, 19, 288, 114, 12))
-		hud.add_child(UI.place(UI.rect(UI.BORDER), 19, 302, 108, 3))
-		call_meter = UI.rect(call_color)
-		hud.add_child(UI.place(call_meter, 19, 302, 108, 3))
+	_refresh_relays()
+	_map_route(sim.level.cell_at(sim.pos))
+	Game.save["field_companion"] = sim.companion.id
+	if not touchdown:
+		Game.save["field_support"] = sim.support.get("id", -1)
+	if not sim.support.is_empty():
+		support_color = Game.type_color(sim.support.type).lightened(0.28)
+		support_cast = CompanionCast.new(support_actor.family, support_color)
+		world.add_child(support_cast)
+		_hud_panel(Rect2(10, 186, 126, 50), support_color)
+		support_card = PartnerCard.new(hud, 186, sim.support, "Support  ·  Auto")
+		support_card.status.modulate = support_color
+	companion_cast = CompanionCast.new(companion_actor.family, Game.type_color(sim.companion.type))
+	world.add_child(companion_cast)
+	call_color = Game.type_color(sim.companion.type).lightened(0.28)
+	_hud_panel(Rect2(10, 240, 126, 71), call_color)
+	lead_card = PartnerCard.new(hud, 240, sim.companion, sim.attack.name)
+	call_label = UI.label("", 8, Color.WHITE)
+	hud.add_child(UI.place(call_label, 19, 288, 114, 12))
+	hud.add_child(UI.place(UI.rect(UI.BORDER), 19, 302, 108, 3))
+	call_meter = UI.rect(call_color)
+	hud.add_child(UI.place(call_meter, 19, 302, 108, 3))
 	sfx.start_field(sim, touchdown)
 	if EchoResponse.applies(sim):
 		echo_response = EchoResponse.new()
@@ -3023,11 +2815,11 @@ func _pause() -> void:
 	sfx.pause_field(true)
 	var box := _panel("PAUSED", UI.ACCENT)
 	_view_button(box, 346, 94, 122)
-	box.add_child(UI.place(UI.wrap_label("Cells collected: %d. Turning back keeps %d of them." % [sim.cells, floori(sim.cells * float(Game.scavenge["death_keep"]))], 296, 8, UI.DIM), 172, 134, 296, 30))
+	box.add_child(UI.place(UI.wrap_label("Turn back with %d of %d cells and all companion XP." % [floori(sim.cells * float(Game.scavenge["death_keep"])), sim.cells], 296, 8, UI.DIM), 172, 134, 296, 30))
 	_look_control(box, 172)
-	if sim.weapon_rank > 0:
-		var ammo: Dictionary = sim.weapon["upgrades"][sim.weapon_rank - 1]
-		box.add_child(UI.place(UI.wrap_label("%s  ·  %s" % [ammo["name"], ammo["tip"]], 296, 8, UI.WARN), 172, 201, 296, 31))
+	if sim.attack_rank > 0:
+		var upgrade: Dictionary = sim.attack["upgrades"][sim.attack_rank - 1]
+		box.add_child(UI.place(UI.wrap_label("%s  ·  %s" % [upgrade["name"], upgrade["tip"]], 296, 8, UI.WARN), 172, 201, 296, 31))
 	box.add_child(UI.place(UI.button("Turn back", _abandon, 9), 172, 242, 120, 22))
 	box.add_child(UI.place(UI.primary(UI.button("RESUME", _resume, 10)), 348, 240, 120, 24))
 
@@ -3044,6 +2836,23 @@ func _resume() -> void:
 func _abandon() -> void:
 	sim.abandon()
 	_finish()
+
+
+func _xp_report(for_support := false) -> String:
+	var member := sim.support if for_support else sim.companion
+	var start := sim.support_starting_level if for_support else sim.starting_level
+	var xp := sim.support_xp if for_support else sim.companion_xp
+	var change := "Lv %d" % start
+	if member.level > start:
+		change += " → %d" % member.level
+	var earned := "+%d XP" % xp if start < int(Game.econ.level_cap) else "MAX"
+	return "%s  ·  %s  ·  %s" % [member.name, earned, change]
+
+
+func _xp_rows(box: Control, x: int, y: int, width: int) -> void:
+	box.add_child(UI.place(UI.label(_xp_report(), 9, UI.GOOD), x, y, width, 14))
+	if not sim.support.is_empty():
+		box.add_child(UI.place(UI.label(_xp_report(true), 9, support_color), x, y + 14, width, 14))
 
 
 func _chapter_report(res: Dictionary) -> void:
@@ -3077,10 +2886,12 @@ func _chapter_report(res: Dictionary) -> void:
 	var stats := "%d:%02d   /   +%d cells   /   %d defeated" % [int(res.time) / 60, int(res.time) % 60, res.kept, res.kills]
 	if int(res.get("reserve", 0)) > 0:
 		stats = "+%d cells   /   %d from the signal" % [res.kept, res.reserve]
-	box.add_child(UI.place(UI.label(stats, 9, UI.TEXT), 128, 236, 212, 14))
+	box.add_child(UI.place(UI.label(stats, 9, UI.TEXT), 128, 230, 212, 14))
 	if not sim.companion.is_empty():
-		var partner := "%s  ·  %s  ×%d" % [sim.companion.name, Sim.field_skill(sim.companion.type), sim.calls_used]
-		box.add_child(UI.place(UI.label(partner, 8, call_color), 128, 252, 212, 14))
+		var skill := UI.label("%s  ×%d" % [Sim.field_skill(sim.companion.type), sim.calls_used], 8, call_color)
+		skill.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		box.add_child(UI.place(skill, 404, 201, 108, 15))
+		_xp_rows(box, 128, 245, 212)
 	box.add_child(UI.place(UI.primary(UI.button("MEET CREATURE" if found != "" else "BACK TO CAMP", _leave, 10)), 348, 240, 164, 24))
 
 
@@ -3100,10 +2911,10 @@ func _finish() -> void:
 			flight = null
 		var reception := "The radio is live. Something heard us. Protect the wreck while we trace Mara’s pod." if sim.state == "extracted" else "The creatures carried me back to the wreck. We need to hold it until the receiver comes online."
 		Game.add_log(reception)
-		Game.save["cells"] = Game.cells() + found_cells
-		Game.save_game()
+		Game.bank_scavenge(res, region, true)
 		var report := _panel("Signal acquired" if sim.state == "extracted" else "Back at the wreck", UI.WARN)
 		report.add_child(UI.place(UI.wrap_label(reception, 296, 11, UI.TEXT), 172, 138, 296, 64))
+		report.add_child(UI.place(UI.label(_xp_report(), 9, UI.GOOD), 172, 193, 296, 15))
 		report.add_child(UI.place(UI.label("Reactor reserve   /   %d cells" % Game.cells(), 9, UI.CHARGE), 172, 212, 285, 15))
 		report.add_child(UI.place(UI.primary(UI.button("WRECK CAMP", _leave, 10)), 332, 240, 136, 24))
 		return
@@ -3115,23 +2926,24 @@ func _finish() -> void:
 		_chapter_report(res)
 		return
 	var titles := {"extracted": "EXTRACTED", "dead": "OVERRUN", "abandoned": "TURNED BACK"}
-	var box := _panel(String(titles.get(res["state"], "RUN OVER")), UI.GOOD if res["state"] == "extracted" else UI.BAD)
+	var box := _panel(String(titles.get(res["state"], "RUN OVER")), UI.GOOD if res["state"] == "extracted" else UI.BAD, Rect2(156, 73, 328, 214))
 	var found := String(res["creature"])
 	var lines := "Cells collected: %d\nCells kept: %d\nCreatures defeated: %d\nTime: %d:%02d" % [res["cells"], res["kept"], res["kills"], int(res["time"]) / 60, int(res["time"]) % 60]
-	box.add_child(UI.place(UI.wrap_label(lines, 174, 9, UI.TEXT), 172, 134, 174, 64))
-	box.add_child(UI.place(UI.label("Reactor cells banked: %d" % Game.cells(), 9, UI.CHARGE), 172, 202, 174, 14))
+	box.add_child(UI.place(UI.wrap_label(lines, 174, 9, UI.TEXT), 172, 120, 174, 64))
+	box.add_child(UI.place(UI.label("Reactor cells banked: %d" % Game.cells(), 9, UI.CHARGE), 172, 185, 174, 14))
+	_xp_rows(box, 172, 200, 174)
 	if found != "":
 		var rescued := CompanionReveal.new()
 		rescued.model = found
 		box.add_child(UI.place(rescued, 350, 130, 118, 87))
 		var message := "The surveyor and %s made it back to camp." if res["survivor"] else "%s made it out with you."
 		var label := UI.label(message % Game.model_name(found), 8, UI.GOOD)
-		box.add_child(UI.place(label, 172, 222, 296, 12))
+		box.add_child(UI.place(label, 172, 232, 296, 12))
 	elif res["survivor"]:
-		box.add_child(UI.place(UI.label("The surveyor made it back to camp.", 8, UI.GOOD), 172, 218, 296, 12))
+		box.add_child(UI.place(UI.label("The surveyor made it back to camp.", 8, UI.GOOD), 172, 232, 296, 12))
 	elif bool(res["calmed"]):
-		box.add_child(UI.place(UI.label("The creature you calmed fled back into the dark.", 8, UI.WARN), 172, 218, 296, 12))
-	box.add_child(UI.place(UI.primary(UI.button("MEET CREATURE" if found != "" else "BACK TO CAMP", _leave, 10)), 348, 240, 120, 24))
+		box.add_child(UI.place(UI.label("The creature you calmed fled back into the dark.", 8, UI.WARN), 172, 232, 296, 12))
+	box.add_child(UI.place(UI.primary(UI.button("MEET CREATURE" if found != "" else "BACK TO CAMP", _leave, 10)), 348, 250, 120, 24))
 
 
 func _leave() -> void:

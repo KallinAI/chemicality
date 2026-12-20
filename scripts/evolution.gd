@@ -1,7 +1,33 @@
 extends RefCounted
-## Form selection follows the authored forms at the companion's current level.
+## Shared companion progression and form selection for defense and field runs.
 
 const LEVELS := [1, 25, 50, 75]
+
+
+static func xp_to_next(econ: Dictionary, level: int) -> float:
+	return float(econ["xp_base"]) * pow(float(econ.get("xp_growth", 1.2)), level - 1)
+
+
+## How far a level has grown: 0 at Lv 1. economy.json "level_curve" below 1 gives diminishing returns
+## (1.0 is linear). Damage, range and deploy cost all scale with this.
+static func level_growth(econ: Dictionary, level: int) -> float:
+	return pow(maxf(0.0, float(level - 1)), float(econ.get("level_curve", 1.0)))
+
+
+static func damage_multiplier(econ: Dictionary, level: int) -> float:
+	return 1.0 + float(econ["level_damage"]) * level_growth(econ, level)
+
+
+## Adds XP and returns how many levels were gained.
+static func add_xp(econ: Dictionary, m: Dictionary, amount: float) -> int:
+	var gained := 0
+	var cap := int(econ["level_cap"])
+	m["xp"] = float(m["xp"]) + amount
+	while int(m["level"]) < cap and float(m["xp"]) >= xp_to_next(econ, int(m["level"])):
+		m["xp"] = float(m["xp"]) - xp_to_next(econ, int(m["level"]))
+		m["level"] = int(m["level"]) + 1
+		gained += 1
+	return gained
 
 
 static func forms(cd: Dictionary) -> Array:

@@ -201,8 +201,9 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 	if screen == "scavenge":
 		params = Game.plan_scavenge(params)
 		params["requested_at"] = began
-		if not params.partner.is_empty():
-			wild_packs.fetch(WildPacks.family_of(Game.model(params.partner.model)))
+		for member: Dictionary in [params.partner, params.support]:
+			if not member.is_empty():
+				wild_packs.fetch(WildPacks.family_of(Game.model(member.model)))
 		if params.wild != "":
 			wild_packs.fetch(WildPacks.family_of(Game.model(params.wild)))
 	var path: String = SCREENS[screen]
@@ -321,12 +322,13 @@ func goto(screen: String, params: Dictionary = {}) -> bool:
 	loading_layer.queue_free()
 	loading_layer = null
 	Perf.elapsed("navigation.interactive", began, {"screen": screen, "request": request})
-	# Only the equipped companion is predictable in camp. Leave the encounter
-	# roll and its download until the player chooses a region.
+	# Defer the wild encounter until a region is chosen.
 	if screen == "hub":
 		var partner := Game.field_partner()
-		if not partner.is_empty():
-			wild_packs.fetch(WildPacks.family_of(Game.model(partner.model)))
+		var support := Game.field_support(partner, int(Game.save.get("field_support", -1)))
+		for member: Dictionary in [partner, support]:
+			if not member.is_empty():
+				wild_packs.fetch(WildPacks.family_of(Game.model(member.model)))
 	navigation_finished.emit(screen)
 	return true
 
@@ -347,8 +349,9 @@ func _screen_artwork(screen: String, params: Dictionary) -> Array[String]:
 		var region_type := String(Game.region(params.region).get("type", ""))
 		var slot := maxi(0, Visuals.ORDER.find(region_type))
 		files.append_array(Visuals.canyon_art(slot).values())
-		if not params.partner.is_empty():
-			portraits.append(params.partner)
+		for member: Dictionary in [params.partner, params.support]:
+			if not member.is_empty():
+				portraits.append(member)
 	elif screen in ["hub", "bench", "stage"]:
 		portraits.append_array(Game.bench_machines())
 	if screen == "hub":
@@ -516,8 +519,8 @@ func open_settings() -> void:
 	_refresh_cloud_box()
 	if not last_field_load.is_empty():
 		var load_time := "LAST SCAVENGE   %.1f s" % last_field_load.total
-		var details := "Armory %.1f s   ·   Field %.1f s   ·   Creature wait %.1f s   ·   Spin wait %.1f s" % [
-			last_field_load.open, last_field_load.field, last_field_load.creatures, last_field_load.draw]
+		var details := "Briefing %.1f s   ·   Field %.1f s   ·   Creature wait %.1f s" % [
+			last_field_load.open, last_field_load.field, last_field_load.creatures]
 		UI.rule(settings_panel, 152, 242, 336)
 		settings_panel.add_child(UI.place(UI.label(load_time, 10, UI.ACCENT), 154, 250, 330, 14))
 		settings_panel.add_child(UI.place(UI.wrap_label(details, 330, 8, UI.DIM), 154, 268, 330, 29))

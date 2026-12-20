@@ -7,7 +7,7 @@ The user explicitly rejected the industrial outpost and robot direction. Human b
 factory machinery and armored robot enemies are not the reference for this world.
 
 Judge changes in the running Compatibility renderer at the survivor's eye height, with
-the normal field lighting, weapon and HUD. A model lineup can reveal shape problems,
+the normal field lighting, companion and HUD. A model lineup can reveal shape problems,
 but cannot establish whether an enemy reads during combat. A completed bot route proves
 that a mission can be completed, not that its pacing or choices are enjoyable.
 
@@ -23,7 +23,7 @@ Large mineral fans, cleaved ribs, accretion colonies and hollow geodes establish
 world's silhouette. Small inclusions and fines support those forms; decorative crystal
 cones and rainbow spikes do not establish an alien ecology. Human equipment appears
 as stranded wreckage and portable survival instruments, never an unexplained settlement.
-Visible bulk must agree with movement and shot collision, including passages and
+Visible bulk must agree with movement and attack collision, including passages and
 mineral cover that change during a mission.
 
 ## Hostiles

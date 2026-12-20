@@ -49,11 +49,11 @@ func target(level) -> Vector3:
 
 func instruction() -> String:
 	match beat:
-		0: return "Shoot the ringing filament to silence the lure"
+		0: return "Target the ringing filament to silence the lure"
 		1:
 			if caller_waiting:
 				return "Stand beside the caller to calm it"
-			return "Face the west resonator up close without firing"
+			return "Face the west resonator up close without attacking"
 		2:
 			if choice == "caller":
 				return "Use the opening the caller made to reach the shard"
@@ -72,9 +72,9 @@ func _wake(sim, group: String) -> void:
 			enemy.awake = true
 
 
-func shoot_equipment(field, sim, origin: Vector3, ray: Vector3) -> Vector3:
+func strike_equipment(field, sim, origin: Vector3, ray: Vector3) -> Vector3:
 	var feed: Vector3 = sim.level.on_floor(FEED, 1.45)
-	if not feed_cut and field._in_sights(sim, origin, ray, feed, 0.3):
+	if not feed_cut and field._can_strike(sim, origin, ray, feed, 0.3):
 		feed_cut = true
 		beat = 1
 		caller_waiting = not sim.wild.is_empty() and not sim.wild.calmed
@@ -84,7 +84,7 @@ func shoot_equipment(field, sim, origin: Vector3, ray: Vector3) -> Vector3:
 			_say(sim, "The ringing stopped. Its core is still repeating a voice. We need a piece of it.")
 		return feed
 	var latch: Vector3 = sim.level.on_floor(BREACH, 1.45)
-	if feed_cut and not direct_used and choice != "caller" and field._in_sights(sim, origin, ray, latch, 0.28):
+	if feed_cut and not direct_used and choice != "caller" and field._can_strike(sim, origin, ray, latch, 0.28):
 		direct_used = true
 		caller_waiting = false
 		choice = "direct" if choice == "" else choice

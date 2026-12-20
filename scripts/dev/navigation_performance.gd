@@ -114,8 +114,8 @@ func run() -> void:
 		var field = main.current
 		while field.overlay.deploy.disabled:
 			await get_tree().process_frame
-		check(field.preparation == null and field.overlay.companion_ready and not field.overlay.wheel.is_processing()
-			and field.sim.time == 0.0, "deployment waits for the field, companion and draw without advancing gameplay")
+		check(field.preparation == null and field.overlay.companion_ready and field.companion_actor != null
+			and field.sim.time == 0.0, "deployment waits for the field and companion without advancing gameplay")
 		check(field.world_view.size == Vector2i(640, 360) and field.world_view.msaa_3d == Viewport.MSAA_DISABLED
 			and not field.world.get_node("Sun").shadow_enabled, "slow local decoding starts with lighter rendering")
 		for frame in 1200:
@@ -128,7 +128,7 @@ func run() -> void:
 			check(not field.field_environment.ssao_enabled, "resolution recovery keeps the prepared browser lighting")
 		var timing: Dictionary = main.last_field_load
 		check(not timing.is_empty() and timing.total > 0.0 and is_equal_approx(
-			timing.total, timing.open + timing.field + timing.creatures + timing.draw),
+			timing.total, timing.open + timing.field + timing.creatures),
 			"the load breakdown counts each interval once")
 		main.open_settings()
 		check(main.settings_panel.find_children("*", "Label", true, false).any(

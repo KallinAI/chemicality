@@ -127,6 +127,9 @@ func _load_data() -> void:
 	stages = s["stages"]
 	econ = _read_json("res://data/economy.json")
 	scavenge = _read_json("res://data/scavenge.json")
+	scavenge["economy"] = econ
+	for kind in scavenge.kinds:
+		scavenge.kinds[kind]["xp"] = enemies[kind].xp
 	var n: Dictionary = _read_json("res://data/names.json")
 	name_pool = n["names"]
 
@@ -1024,7 +1027,7 @@ func random_names(count: int) -> Array:
 
 
 func xp_to_next(level: int) -> float:
-	return float(econ["xp_base"]) * pow(float(econ.get("xp_growth", 1.2)), level - 1)
+	return Evolution.xp_to_next(econ, level)
 
 
 ## How many creatures a squad brings into a stage (economy.json "bench_size").
@@ -1032,22 +1035,22 @@ func bench_size() -> int:
 	return int(econ.get("bench_size", 6))
 
 
-## How far a level has grown: 0 at Lv 1. economy.json "level_curve" below 1 gives diminishing returns
-## (1.0 is linear). Damage, range and deploy cost all scale with this.
+func xp_fraction(m: Dictionary) -> float:
+	return 1.0 if int(m.level) >= int(econ.level_cap) else float(m.xp) / xp_to_next(int(m.level))
+
+
+func xp_progress(m: Dictionary) -> String:
+	if int(m.level) >= int(econ.level_cap):
+		return "MAX"
+	return "%d/%d XP" % [floori(float(m.xp)), ceili(xp_to_next(int(m.level)))]
+
+
 func level_growth(level: int) -> float:
-	return pow(maxf(0.0, float(level - 1)), float(econ.get("level_curve", 1.0)))
+	return Evolution.level_growth(econ, level)
 
 
-## Adds XP and returns how many levels were gained.
 func add_xp(m: Dictionary, amount: float) -> int:
-	var gained := 0
-	var cap := int(econ["level_cap"])
-	m["xp"] = float(m["xp"]) + amount
-	while int(m["level"]) < cap and float(m["xp"]) >= xp_to_next(int(m["level"])):
-		m["xp"] = float(m["xp"]) - xp_to_next(int(m["level"]))
-		m["level"] = int(m["level"]) + 1
-		gained += 1
-	return gained
+	return Evolution.add_xp(econ, m, amount)
 
 
 # --- Salvage ----------------------------------------------------------------
@@ -1209,12 +1212,25 @@ func stage_refund(stage: Dictionary, waves_cleared: int, waves_total: int) -> in
 
 ## Banks a finished scavenge run (scripts/scavenge/sim.gd result) and returns the cells kept. A creature
 ## brought home from `rid` waits at camp for a name. A sighting is followed by one quiet extraction.
-func bank_scavenge(result: Dictionary, rid := "") -> int:
+func bank_scavenge(result: Dictionary, rid := "", touchdown := false) -> int:
+	var partner := machine_by_id(int(result.get("partner_id", -1)))
+	var xp := float(result.get("companion_xp", 0))
+	if not partner.is_empty() and xp > 0:
+		add_xp(partner, xp)
+	var support := machine_by_id(int(result.get("support_id", -1)))
+	var support_xp := int(result.get("support_xp", 0))
+	if not support.is_empty() and support != partner and support_xp > 0:
+		add_xp(support, support_xp)
+	if touchdown:
+		# The crash tutorial doesn't advance discoveries or campaign missions.
+		var recovered := int(result.kept)
+		save["cells"] = cells() + recovered
+		save_game()
+		return recovered
 	var id := String(result.get("field_mission", ""))
 	var reserve := 0
 	var found := String(result.get("creature", ""))
 	if result.get("state") == "extracted":
-		var partner := machine_by_id(int(result.get("partner_id", -1)))
 		if result.get("survivor", false) and ridge_waiting(rid):
 			save["survivor_home"] = true
 			if not partner.is_empty():
@@ -1270,7 +1286,13 @@ func field_partner(touchdown := false) -> Dictionary:
 	return partner
 
 
-## Decide the encounter once, before loading the field, so both models can arrive in parallel.
+func field_support(partner: Dictionary, id: int) -> Dictionary:
+	if id < 0 or partner.is_empty() or id == int(partner.id):
+		return {}
+	return machine_by_id(id)
+
+
+## Decide the encounter once so all selected models can load in parallel.
 func plan_scavenge(params: Dictionary) -> Dictionary:
 	var rid := String(params.get("region", scavenge_region()))
 	var run_seed := int(params.get("seed", Time.get_ticks_usec() % 2147483647))
@@ -1296,8 +1318,11 @@ func plan_scavenge(params: Dictionary) -> Dictionary:
 		wild = String(params.wild)
 	else:
 		wild = roll_sighting(rid, run_seed, story_encounter, order.is_empty())
+	var partner := machine_by_id(params.partner_id) if params.has("partner_id") else field_partner(touchdown)
+	var support_id := int(params.get("support_id", save.get("field_support", -1)))
+	var support := {} if touchdown else field_support(partner, support_id)
 	return params.merged({"region": rid, "seed": run_seed, "order": order, "order_id": order_id,
-		"place_pod": place_pod, "discover_rescue": discover_rescue, "wild": wild, "partner": field_partner(touchdown)}, true)
+		"place_pod": place_pod, "discover_rescue": discover_rescue, "wild": wild, "partner": partner, "support": support}, true)
 
 
 ## Roll a sighting, then a rarity and eligible build. Picking a rarity first keeps the size of

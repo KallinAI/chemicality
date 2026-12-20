@@ -805,7 +805,7 @@ func _effect(u: Unit, t: String) -> Dictionary:
 # --- Creatures: stats ----------------------------------------------------------
 
 func _level_mult(u: Unit) -> float:
-	return 1.0 + float(econ["level_damage"]) * Game.level_growth(u.level)
+	return Evolution.damage_multiplier(econ, u.level)
 
 
 ## Everything that scales a creature's damage numbers (level, upgrades, cards, aura, active).

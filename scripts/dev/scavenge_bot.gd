@@ -12,7 +12,7 @@ const AIM_ERROR := 0.05
 
 var sim
 var greedy := true
-## Plays like someone who found a safe spot: retreats and shoots instead of moving around fights.
+## Plays like someone who found a safe spot: retreats and directs attacks instead of moving around fights.
 var camp := false
 var rng := RandomNumberGenerator.new()
 var _paths := {}
@@ -32,8 +32,6 @@ var _wanted := -1
 var _wanted_since := 0.0
 var _wanted_last := -10.0
 var _beside_since := -1.0
-## Where each target was last seen, when, and how fast it was going, for leading slow rounds.
-var _tracks := {}
 var _mission_revision := -1
 var listening_route := "protected"
 var detour_to_pads := true
@@ -68,7 +66,7 @@ func think(dt: float) -> Dictionary:
 		on_target = on_target and absf(target_pitch - (sim.pitch + lift)) < 0.10
 		var move := Vector2(_strafe * 0.7, 0)
 		if camp:
-			# Backs away down whatever corridor is behind it and shoots, never closing in.
+			# Backs away down whatever corridor is behind it and attacks, never closing in.
 			move = Vector2(0, -1.0 if to.length() < 8.0 else 0.0)
 		elif _calming():
 			move = Vector2.ZERO
@@ -112,8 +110,7 @@ func step(dt: float) -> void:
 	# Holding the beacon: drift back toward it before leaving the zone.
 	if sim.extracting and sim.pos.distance_to(sim.exit_pos()) > float(sim.cfg["extraction"]["hold_radius"]) * 0.7:
 		input["move"] = _local((sim.exit_pos() - sim.pos).normalized())
-	var close: bool = sim.enemies.any(func(e): return e["awake"] and sim.pos.distance_to(e["pos"]) < 3.0)
-	sim.step(dt, input["move"], input["turn"], input.get("lift", 0.0), input["fire"] and (sim.heat < 0.85 or close))
+	sim.step(dt, input["move"], input["turn"], input.get("lift", 0.0), input["fire"])
 
 
 ## Getting out of the way of the big attacks, once it has had a moment to react: backing out of a
@@ -219,7 +216,7 @@ func _goal() -> Vector2:
 	if sim.extracting or (not sim.mission.is_empty() and sim.mission_ready()):
 		return sim.exit_pos()
 	if sim.mission.get("goal") == "relays" and not sim.relays.is_empty():
-		if sim.weapon_rank == 1 and sim.relay_left <= 0 and sim._on_first_relay:
+		if sim.attack_rank == 1 and sim.relay_left <= 0 and sim._on_first_relay:
 			return sim.start_pos()
 		return sim.relays[sim.active_relay()]
 	if sim.mission.get("goal") == "guardian":
@@ -228,7 +225,7 @@ func _goal() -> Vector2:
 		return sim.relays[1]
 	var best: Vector2 = sim.exit_pos()
 	var best_d := INF
-	if greedy and sim.weapon_rank == 0 and not sim.relays.is_empty():
+	if greedy and sim.attack_rank == 0 and not sim.relays.is_empty():
 		best = sim.relays[0]
 		best_d = _path_length(best)
 	for p in sim.pickups:
@@ -268,7 +265,7 @@ func _next_waypoint(goal: Vector2) -> Vector2:
 
 
 ## Cross the chapter's route while aiming independently of travel. Both the balance
-## simulation and the screen playthrough use these same movement and weapon inputs.
+## simulation and the screen playthrough use these same movement and attack inputs.
 func chapter_controls() -> Dictionary:
 	if _mission_revision != sim.level.mission_revision:
 		_mission_revision = sim.level.mission_revision
@@ -306,9 +303,9 @@ func chapter_controls() -> Dictionary:
 				goal = e.pos
 				hunting = true
 	if not sim.extracting:
-		if detour_to_pads and sim.relay_left > 0 and sim.weapon_rank == 1:
+		if detour_to_pads and sim.relay_left > 0 and sim.attack_rank == 1:
 			goal = sim.relays[1]
-		elif detour_to_pads and sim.weapon_rank == 0 and sim.time < 30 and not sim.rescue_mission and sim.optional_rescue.is_empty() and not sim.relays.is_empty():
+		elif detour_to_pads and sim.attack_rank == 0 and sim.time < 30 and not sim.rescue_mission and sim.optional_rescue.is_empty() and not sim.relays.is_empty():
 			goal = sim.relays[0]
 		if sim.hp < sim.max_hp * 0.50:
 			var closest := 14.0
@@ -343,7 +340,7 @@ func chapter_controls() -> Dictionary:
 				covered = e.pos
 			continue
 		closest = d
-		direction = sim.pos.angle_to_point(e.pos + _lead(e, d))
+		direction = sim.pos.angle_to_point(e.pos)
 		pitch = atan2(aim.y,d)
 		fire = true
 	if sim.extracting and sim.in_extraction_zone() and closest < 12 and not hunting:
@@ -434,22 +431,7 @@ func chapter_controls() -> Dictionary:
 	var movement := Vector2(signf(strafe) if absf(strafe) > 0.38 else 0.0,
 		signf(forward) if absf(forward) > 0.38 else 0.0)
 	return {"turn": turn, "lift": pitch - sim.pitch, "move": movement,
-		"fire": fire and (sim.heat < 0.87 or closest < 4), "dash": dash_gate or evade.dash or burst != Vector2.ZERO}
-
-
-## How far a target will have moved when a slow round reaches it, judged from how it has just been
-## moving. Weapons that hit at once need no lead.
-func _lead(e: Dictionary, distance: float) -> Vector2:
-	var speed := float(sim.weapon.get("round_speed", 0.0))
-	if speed <= 0.0:
-		return Vector2.ZERO
-	var velocity := Vector2.ZERO
-	var seen: Array = _tracks.get(e["id"], [])
-	if not seen.is_empty() and sim.time > seen[1] and sim.time - seen[1] < 0.25:
-		var before: Vector2 = seen[2]
-		velocity = before.lerp((e["pos"] - seen[0]) / (sim.time - seen[1]), 0.35)
-	_tracks[e["id"]] = [e["pos"], sim.time, velocity]
-	return velocity * (distance / speed)
+		"fire": fire, "dash": dash_gate or evade.dash or burst != Vector2.ZERO}
 
 
 ## The way clear of fallen creatures about to burst, as a direction on the map, or zero.

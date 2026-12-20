@@ -5,8 +5,6 @@ signal work_slice
 signal view_drawn
 signal progress(message: String)
 
-const ANIMATION_SLICE_USEC := 3500
-var prioritize_animation := false
 var deadline_usec := 0
 var viewport: SubViewport
 var terrain_faces: Array[TriangleMesh] = []
@@ -45,17 +43,12 @@ func _exit_tree() -> void:
 		browser_indicator.remove()
 
 
-func finish_spin() -> void:
-	prioritize_animation = false
-
-
 func _process(dt: float) -> void:
 	if get_parent().is_queued_for_deletion():
 		return
-	# Leave room for input and the armory at both 30 and 120 Hz.
+	# Leave room for input and the briefing at both 30 and 120 Hz.
 	var slice_seconds := clampf(dt * 0.75, 0.005, 0.028)
-	var budget := ANIMATION_SLICE_USEC if prioritize_animation else roundi(slice_seconds * 1_000_000)
-	deadline_usec = Time.get_ticks_usec() + budget
+	deadline_usec = Time.get_ticks_usec() + roundi(slice_seconds * 1_000_000)
 	work_slice.emit()
 	work_frame.emit()
 
@@ -85,8 +78,7 @@ func _on_idle(args: Array) -> void:
 	if cancelled or not can_process() or get_parent().is_queued_for_deletion():
 		return
 	# An idle deadline lets the survey use spare time without borrowing the next draw.
-	var margin := 3000 if prioritize_animation else 1500
-	var spare := mini(8000, floori(float(args[0].timeRemaining()) * 1000.0) - margin)
+	var spare := mini(8000, floori(float(args[0].timeRemaining()) * 1000.0) - 1500)
 	if spare > 1500:
 		deadline_usec = Time.get_ticks_usec() + spare
 		work_slice.emit()
@@ -112,7 +104,7 @@ func _on_view_drawn() -> void:
 
 
 ## The generator still has the triangle list in CPU memory before indexing.
-## Building the shot trace here avoids reading each render mesh back from WebGL.
+## Building the aim trace here avoids reading each render mesh back from WebGL.
 func add_terrain_faces(vertices: PackedVector3Array) -> void:
 	if vertices.is_empty():
 		return

@@ -65,7 +65,6 @@ func clearing() -> Sim:
 	sim.level.exit = Vector2i(25, 25)
 	sim.pos = Vector2(13, 13)
 	sim.yaw = 0
-	sim.weapon = cfg.weapons[0]
 	var e := sim._spawn("shardwing", sim.pos + Vector2(5, 0), true)
 	e.cooldown = 0.0
 	return sim
@@ -97,18 +96,21 @@ func check_pass(rate: int, dodge: bool) -> void:
 
 func check_aim() -> void:
 	var sim := clearing()
+	sim.companion = {"type": "transition"}
 	var e: Dictionary = sim.enemies[0]
 	var behind := sim._spawn("brute", sim.pos + Vector2(8, 0), false)
 	sim.pitch = atan2(0.7 - Sim.EYE_HEIGHT, 8.0)
 	check(sim.trace_shot().target == behind, "Gap beneath wings blocked a ground target")
 	sim.pitch = atan2(e.altitude - Sim.EYE_HEIGHT, 5.0)
 	check(sim.trace_shot().target == e, "Missed airborne body center")
-	sim.shoot()
+	sim.command_attack()
+	sim._land_cast()
 	check(sim.events.any(func(ev): return ev.type == "hit" and ev.crit), "Missed the amber eye")
 	check(e.hp > 0.0 and e in sim.enemies, "A fresh Shardwing should survive a single Arc critical hit")
-	sim.shot_cooldown = 0.0
+	sim.attack_cooldown = 0.0
 	sim.pitch = atan2(e.altitude - Sim.EYE_HEIGHT, sim.pos.distance_to(e.pos))
-	sim.shoot()
+	sim.command_attack()
+	sim._land_cast()
 	check(e not in sim.enemies, "Two precise Arc hits should still down a Shardwing")
 	sim = clearing()
 	e = sim.enemies[0]
@@ -119,7 +121,8 @@ func check_aim() -> void:
 	check(sim.events.any(func(ev): return ev.type == "companion_shot" and ev.to.is_equal_approx(center)), "Companion aimed below the flier")
 	sim._update_enemies(0.01)
 	sim.pitch = atan2(e.altitude - 0.32 - Sim.EYE_HEIGHT, 5.0)
-	sim.shoot()
+	sim.command_attack()
+	sim._land_cast()
 	check(e.windup == 0.0 and e.dive_dir == Vector2.ZERO, "Stagger did not cancel a dive")
 
 

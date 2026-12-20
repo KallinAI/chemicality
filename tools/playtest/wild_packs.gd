@@ -4,10 +4,9 @@ extends SceneTree
 ##   python3 -m http.server 8123 --bind 127.0.0.1 --directory export/site
 ##   godot --headless --fixed-fps 60 --path /tmp --main-pack "$PWD/export/web/towers/index.pck"
 ##       --script "$PWD/tools/playtest/wild_packs.gd" -- --wild-packs=http://127.0.0.1:8123/chemicality/packs/
-## A run with a wild creature and a chosen companion fetches both models, the companion is
-## changed twice while a model is on its way, and the field is played for a few seconds.
-## --absent=Ti,Na names creatures whose packs the server will not deliver. The run must then
-## set out without them.
+## Switch lead while a model is on its way, add support alongside the wild creature and play.
+## With --absent=Ti,Na the server omits those packs. A missing encounter is optional.
+## A missing companion must block launch until the player picks an available one.
 const Wild := "Ti"
 ## Frames a field may take to prepare. The game gives a model up after 30 seconds.
 const Patience := 12000
@@ -50,10 +49,10 @@ func run() -> void:
 		if wild_packs.has(family(Wild)) or packs.fetching(family(Wild)):
 			requested_early = true
 		await process_frame
-	check(requested_early, "the encounter request starts before the armory opens")
+	check(requested_early, "the encounter request starts before the briefing opens")
 	await process_frame
 	var field = main.current
-	if await set_out_ready(field):
+	if await prepared(field, "Na"):
 		expect("wild creature", Wild, field.wild_actor, not field.sim.wild.is_empty())
 		expect("companion", "Na", field.companion_actor, field.sim.companion.get("model", "") == "Na")
 		# Two choices in one frame: the first model is still on its way when the second is asked for.
@@ -63,18 +62,36 @@ func run() -> void:
 		if field.wild_packs.fetching(family("Ne")):
 			check(field.overlay.deploy.disabled, "SET OUT waits while the changed companion's model is on its way")
 		await process_frame
-		if await set_out_ready(field):
+		if await prepared(field, "Ne"):
 			expect("changed companion", "Ne", field.companion_actor, field.sim.companion.get("model", "") == "Ne")
 			var built := 0
 			for node: Node in field.world.get_children():
 				built += int(node.get_script() == wild_view)
 			check(built == int(field.wild_actor != null) + int(field.companion_actor != null), "no creature from an earlier choice is left in the field")
-			field._begin()
-			for frame in 240:
-				field.sim.hp = field.sim.max_hp
-				field.keys = {KEY_W: frame < 120, KEY_RIGHT: true, field.KEY_MOUSE_FIRE: true}
-				await process_frame
-			check(field.started and field.sim.state == "playing" and field.sim.time > 0.0, "the run sets out and plays")
+			if not absent.has("Ne"):
+				var board = field.overlay
+				board.supports.select(2)
+				board.supports.item_selected.emit(2)
+				if not await prepared(field, "Na", true):
+					quit(1)
+					return
+				if absent.has("Na"):
+					check(board.unavailable == "Support" and board.field_status.text.contains("Support"),
+						"missing support identifies the slot and offers retry")
+					board.supports.select(1)
+					board.supports.item_selected.emit(1)
+					if not await prepared(field, "Li", true):
+						quit(1)
+						return
+				var selected := "Li" if absent.has("Na") else "Na"
+				expect("support", selected, field.support_actor, field.sim.support.get("model", "") == selected)
+				check(field.sim.companion.model == "Ne", "support changes leave the lead intact")
+				field._begin()
+				for frame in 240:
+					field.sim.hp = field.sim.max_hp
+					field.keys = {KEY_W: frame < 120, KEY_RIGHT: true, field.KEY_MOUSE_FIRE: true}
+					await process_frame
+				check(field.started and field.sim.state == "playing" and field.sim.time > 0.0, "the run sets out and plays")
 	main.queue_free()
 	await process_frame
 	OS.delay_msec(650) # Let the audio mixer retire the final field voices.
@@ -90,15 +107,23 @@ func family(id: String) -> String:
 	return wild_packs.family_of(game.model(id))
 
 ## A field that never finishes preparing fails the check instead of hanging it.
-func set_out_ready(field) -> bool:
+func prepared(field, id: String, support := false) -> bool:
 	for frame in Patience:
 		if not is_instance_valid(field) or not is_instance_valid(field.get("overlay")) or not is_instance_valid(field.overlay.get("deploy")):
-			check(false, "the exported field and its armory load")
+			check(false, "the exported field and its briefing load")
 			return false
+		if field.overlay.field_ready and not field.overlay.unavailable.is_empty():
+			check(absent.has(id) and field.overlay.deploy.disabled and field.overlay.retry_button.visible,
+				"the briefing offers retry for a missing companion")
+			field._begin()
+			check(not field.started and (field.sim.support.is_empty() if support else field.sim.attack.is_empty()),
+				"an unavailable selection cannot launch")
+			return true
 		if not field.overlay.deploy.disabled:
+			check(not absent.has(id), "SET OUT requires the selected companion")
 			return true
 		await process_frame
-	check(false, "the field finishes preparing and SET OUT is enabled")
+	check(false, "the field finishes preparing and resolves the companion choice")
 	return false
 
 ## A creature whose model arrived stands in the field. One whose model did not is left out of the run.

@@ -27,60 +27,184 @@ func deploy(seed_value: int, touchdown := false):
 	return field
 
 
-func check_loadout(seed_value: int, kind: String) -> void:
-	var field = await deploy(seed_value)
+func check_commands(first_person: bool) -> void:
+	game.field_third_person = not first_person
+	var field = await deploy(197)
+	var board = field.overlay
+	board.companions.select(2)
+	board.companions.item_selected.emit(2)
+	while board.deploy.disabled:
+		await process_frame
 	field._begin()
 	var sim = field.sim
-	var tool = field.pilot.emitter
-	var bloom := kind == "cinder"
-	var refills: bool = sim.weapon.has("capacity")
-	check(sim.weapon.id == kind and field._showing_pilot(), "Wrong field equipment for " + kind)
-	check(tool.get_parent() == field.pilot.glove and field.pilot.glove.name == "LeftGlove", "Lost the left-hand grip for " + kind)
-	check((tool.pack != null) == (kind == "ferrite"), "Unexpected detachable pack for " + kind)
-	var resting := Basis.IDENTITY
-	if bloom:
-		check(tool.petals.size() == 10 and tool.heart != null, "Bloom model is missing the core or petals")
-		check(field.held_art.texture is AtlasTexture, "First person is missing the animated bloom")
-		resting = tool.petals[0].basis
-	else:
-		check(tool.glow.get_shader_parameter("painting") == field.held_art.texture, "Mismatched armory art for " + kind)
-	if refills:
-		sim.ammo_left = 1
-	field.keys[field.KEY_MOUSE_FIRE] = true
-	var lifted := false
-	var folded := false
-	var flared := false
-	var spinning := false
-	var hot := false
-	for frame in 88:
+	check(sim.companion.model == "Ne" and sim.attack.name == "Star Pulse" and field.lead_card.status.text == sim.attack.name,
+		"the selected companion owns the attack shown in the HUD")
+	check(field.lead_card.level.text == "LV %d" % sim.companion.level and field.lead_card.progress.text == game.xp_progress(sim.companion),
+		"the HUD shows the selected companion's level and XP")
+	check(field._showing_pilot() != first_person, "the camera choice survives partner selection")
+	var gestures := false
+	var launches := 0
+	var visible_cast := false
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	field._input(click)
+	click.pressed = false
+	field._input(click)
+	field._process(STEP)
+	check(not sim.pending_cast.is_empty(), "a quick click between frames still commands one attack")
+	for frame in 12:
 		field._process(STEP)
-		if frame == (2 if refills else 26):
-			field.keys.clear()
-		if tool.rotor != null and absf(tool.rotor.rotation.z) > 0.01:
-			spinning = true
-		hot = hot or sim.heat > 0.0
-		if tool.pack != null and tool.pack.visible and not tool.pack.position.is_equal_approx(tool.slot):
-			lifted = true
-		if bloom and sim.reload_progress() < 0.1 and not tool.petals[0].basis.is_equal_approx(resting):
-			flared = true
-		if bloom and not folded and sim.reload_progress() > 0.43:
-			folded = tool.heart.scale.x < 0.5 and not tool.petals[0].basis.is_equal_approx(resting)
-			field._switch_view()
-			field._process(STEP)
-			check(field.held_art.visible and field.held_art.texture.region.position == Vector2.ZERO, "Bloom reopened during a view change")
-			field._switch_view()
-		if field._showing_pilot() and not field.pilot.socket.is_equal_approx(tool.port.global_position):
-			check(false, "Light contact lost the moving model for " + kind)
-			break
-	if refills:
-		check(sim.ammo_left == int(sim.weapon.capacity), "Incomplete reload for " + kind)
-		if bloom:
-			check(flared and folded and tool.petals[0].basis.is_equal_approx(resting), "Bloom failed to flare, fold and reopen")
-		else:
-			check(lifted and tool.pack.visible and tool.pack.position.is_equal_approx(tool.slot), "Cell failed to return for " + kind)
-	else:
-		check(hot, "Missing heat cycle for " + kind)
-	check(spinning == (kind == "neon"), "Unexpected rotor motion for " + kind)
+	check(sim.attack_cooldown == 0.0 and sim.pending_cast.is_empty(), "a tap does not keep attacking")
+	click.pressed = true
+	field._input(click)
+	for frame in 30:
+		field._process(STEP)
+		if not first_person:
+			gestures = gestures or field.pilot.ready_pose > 0.9
+		for event in sim.events:
+			if event.type == "companion_attack":
+				launches += 1
+				check(event.from.distance_to(sim.cast_origin()) < 0.4 and not event.from.is_equal_approx(sim.eye_position()),
+					"the cast originates at the companion")
+		visible_cast = visible_cast or (field.companion_cast.origin.is_finite() and field.companion_cast.multimesh.visible_instance_count > 0)
+	check(launches >= 3 and visible_cast, "holding the command produces repeated visible casts")
+	check(first_person or gestures, "the pilot raises an empty hand to signal")
+	click.pressed = false
+	field._input(click)
+	for frame in 20:
+		field._process(STEP)
+	check(sim.attack_cooldown == 0.0 and field.pilot.ready_pose == 0.0, "releasing the command returns to rest")
+
+
+func check_pilot_reactions() -> void:
+	game.save.field_companion = game.save.machines[0].id
+	var field = await deploy(197)
+	field._begin()
+	var sim = field.sim
+	var pilot = field.pilot
+	sim.enemies.clear()
+	var idle_wave := false
+	var start: Vector2 = sim.pos
+	var aim: Vector3 = sim.sight_direction()
+	for i in 95:
+		field._process(STEP)
+		idle_wave = idle_wave or (pilot.wave > 0.8 and absf(pilot.glance) > 0.1 and pilot.support.rotation.x > 0.75)
+	check(idle_wave and pilot.wave == 0.0, "the pilot waves back at an idle partner and settles")
+	var kill := {"type":"kill", "kind":"crawler"}
+	pilot.react(kill, sim)
+	var first: float = pilot.cheer_at
+	for i in 12:
+		field._process(STEP)
+	check(pilot.support.rotation.x > 2.0 and pilot.cheer_text.contains(sim.companion.name)
+		and field._cheer_anchor().is_finite(), "a defeat earns a fist pump and a bubble over the helmet")
+	pilot.react(kill, sim)
+	check(pilot.cheer_at == first, "consecutive defeats share a single cheer")
+	check(sim.pos == start and sim.sight_direction() == aim and sim.kills == 0 and sim.attack_cooldown == 0.0,
+		"pilot gestures have no effect on aim, movement or combat")
+	field._pause()
+	check(not field._cheer_anchor().is_finite(), "the pause menu hides the bubble")
+	field._resume()
+	field.keys[MOUSE_BUTTON_RIGHT] = true
+	for i in 8:
+		field._process(STEP)
+	check(not field._cheer_anchor().is_finite(), "focusing clears the sightline")
+	field.keys.clear()
+	for i in 45:
+		field._process(STEP)
+	check(pilot.support.rotation.x < 0.3 and sim.time > first + pilot.CHEER_DURATION,
+		"the cheer ends on the field clock")
+	pilot.react({"type":"kill", "kind":"titan"}, sim)
+	check(pilot.gesture == pilot.Gesture.VICTORY and pilot.cheer_at == sim.time, "the guardian gets a victory cheer")
+
+
+func check_field_progress() -> void:
+	var partner = game.save.machines[0]
+	game.save.field_companion = partner.id
+	partner.xp = game.xp_to_next(1) - 1
+	var field = await deploy(197)
+	check(field.overlay.class_nameplate.text.contains(game.xp_progress(partner)), "the briefing shows permanent progress")
+	field._begin()
+	var sim = field.sim
+	sim.events.clear()
+	sim._kill(sim.enemies.front())
+	for event in sim.events:
+		field._react(event)
+	check(field.pilot.gesture == field.pilot.Gesture.VICTORY and field.pilot.cheer_at == sim.time,
+		"a level-up celebration takes priority over a kill on the same frame")
+	field._say("+6 cells")
+	field._update_hud()
+	check(field.lead_card.level.text == "LV 2" and field.lead_card.progress.text == game.xp_progress(sim.companion)
+		and field.lead_card.meter.size.x > 0 and field.upgrade_panel.visible and field.upgrade_title.text.contains("level 2"),
+		"the new level stays visible when cells are picked up on the same frame")
+	field._abandon()
+	field._finish()
+	check(partner.level == 2 and partner.xp == sim.companion.xp and field.overlay.get_children().any(
+		func(child): return child is Label and child.text == field._xp_report()), "the result shows XP and credits it only once")
+
+
+func check_duo() -> void:
+	game.new_game(["Scout", "Pip", "Nova"], ["Ge", "Li", "Xe"])
+	var lead = game.save.machines[0]
+	var support = game.save.machines[2]
+	lead.xp = game.xp_to_next(1) - 1
+	support.xp = lead.xp
+	var field = await deploy(197)
+	var board = field.overlay
+	check(board.support_id == -1 and board.supports.get_item_index(lead.id) == -1,
+		"the briefing starts solo and excludes the lead from support")
+	board.supports.select(2)
+	board.supports.item_selected.emit(2)
+	check(board.support_id == support.id and board.support_portrait.creature_id == support.model
+		and board.support_progress.text.contains(game.xp_progress(support)), "support selection shows its portrait and XP")
+	for index in [2, 0]:
+		board.companions.select(index)
+		board.companions.item_selected.emit(index)
+		check(board.selected_id == game.save.machines[index].id and board.support_id == game.save.machines[2 - index].id,
+			"promoting support swaps roles without duplicating a companion")
+	while board.deploy.disabled:
+		await process_frame
+	field._begin()
+	var sim = field.sim
+	await process_frame
+	check(is_equal_approx(field.lead_card.meter.size.x, 108.0 * game.xp_fraction(sim.companion))
+		and is_equal_approx(field.support_card.meter.size.x, 108.0 * game.xp_fraction(sim.support)),
+		"the first drawn frame keeps both starting XP fractions")
+	check(field.support_actor != null and field.support_actor.skin.get_shader_parameter("shoulder_view")
+		and sim.support_at.distance_to(sim.companion_at) > 0.9, "the second fighter deploys on its own flank")
+	sim.enemies.clear()
+	var target = sim._spawn("crawler", sim.pos + sim.forward() * 4.0, true)
+	target.hp = 1.0
+	sim.companion_cooldown = 10.0
+	var visible := false
+	for tick in 45:
+		field._process(STEP)
+		visible = visible or field.support_cast.multimesh.visible_instance_count > 0
+	check(visible and sim.kills == 1 and sim.support_xp > sim.companion_xp and sim.companion_xp > 0,
+		"an independent support cast hits and shares XP")
+	check(field.upgrade_panel.visible and field.upgrade_detail.text.contains("Nova") and field.upgrade_detail.text.contains("Scout")
+		and field.lead_card.level.text == "LV 2" and field.support_card.level.text == "LV 2"
+		and field.support_card.progress.text == game.xp_progress(sim.support),
+		"both level-ups appear together on the HUD")
+	field._abandon()
+	field._finish()
+	check(lead.level == 2 and support.level == 2 and lead.xp == sim.companion.xp and support.xp == sim.support.xp,
+		"turning back credits both companions exactly once")
+	for secondary in [true, false]:
+		check(field.overlay.get_children().any(func(node): return node is Label and node.text == field._xp_report(secondary)),
+			"the report shows each share")
+	game.save = JSON.parse_string(game.save_text())
+	game._normalize()
+	field = await deploy(197)
+	board = field.overlay
+	check(board.support_id == support.id and field.sim.support.level == 2, "the next briefing remembers support and XP")
+	board.supports.select(0)
+	board.supports.item_selected.emit(0)
+	while board.deploy.disabled:
+		await process_frame
+	field._begin()
+	check(field.support_actor == null and field.support_card == null and field.sim.support.is_empty()
+		and game.save.field_support == -1, "clearing support returns to solo")
 
 
 func check_turning(seed_value: int, frames: int) -> void:
@@ -115,23 +239,21 @@ func run() -> void:
 	await process_frame
 	game.new_game(["Pip", "Rivet", "Moss"], ["Li", "Na", "Ne"])
 	var field = await deploy(197)
-	check(not game.field_first_person_enabled and field.view_button == null, "Disabled view choice appeared in the armory")
+	check(not game.field_first_person_enabled and field.view_button == null, "Disabled view choice appeared in the briefing")
 	var key := InputEventKey.new()
 	key.physical_keycode = KEY_V
 	key.pressed = true
 	field._input(key)
-	check(game.field_third_person, "V changed the view in the armory")
+	check(game.field_third_person, "V changed the view in the briefing")
 	field._begin()
-	check(field._showing_pilot() and not field.held_art.visible, "Launch did not honor the armory view")
+	check(field._showing_pilot(), "Launch did not honor the briefing view")
 	var sim = field.sim
 	check(field.companion_actor.visible and field.companion_actor.skin.get_shader_parameter("shoulder_view"), "Companion still uses the first-person fade")
 	var to_pilot: Vector3 = sim.eye_position() - field.camera.position
 	var setback: float = to_pilot.dot(sim.sight_direction())
 	check(setback >= 1.9 and setback <= 2.4, "Expected a close shoulder view in the open")
-	var tip: Vector2 = field._project(field.pilot.socket)
-	var head: Vector2 = field._project(field.pilot.helmet.global_position)
-	check(tip.x < head.x - 40.0 and tip.distance_to(field.reticle) > 16.0 and Rect2(Vector2.ZERO, field.SCREEN_SIZE).has_point(tip),
-		"The tool must clear the pilot and leave the crosshair unobstructed")
+	check(field.pilot.glove.get_child_count() == 0 and field.pilot.hand.get_child_count() == 0,
+		"the pilot carries nothing in either glove")
 	var hit: Vector3 = sim.trace_shot().at
 	var screen: Vector2 = field.reticle * field.world_view.get_visible_rect().size / field.SCREEN_SIZE
 	var ray: Vector3 = field.camera.project_ray_normal(screen)
@@ -139,12 +261,12 @@ func run() -> void:
 	var origin: Vector2 = sim.pos
 	var elapsed: float = sim.time
 	field._input(key)
-	check(field._showing_pilot() and not field.held_art.visible, "V enabled first person on foot")
+	check(field._showing_pilot(), "V enabled first person on foot")
 	check(sim.trace_shot().at.is_equal_approx(hit) and sim.time == elapsed and sim.pos == origin, "V changed the simulation")
 	field._pause()
 	check(field.view_button == null, "Disabled view choice appeared in pause")
 	field._resume()
-	check(field._showing_pilot() and not field.held_art.visible, "Pause changed the view")
+	check(field._showing_pilot(), "Pause changed the view")
 	var trace: Callable = sim.static_impact
 	# Place a solid surface 45 cm behind the eye, leaving forward sight intact.
 	var forward: Vector3 = sim.sight_direction()
@@ -156,7 +278,7 @@ func run() -> void:
 		sim.static_impact = wall if i >= 30 or i % 6 < 3 else trace
 		field._present_camera(STEP)
 		var offset: Vector3 = field.camera.position - sim.eye_position()
-		check(field._showing_pilot() and not field.held_art.visible and offset.length() > 0.5, "Lost third person at a wall")
+		check(field._showing_pilot() and offset.length() > 0.5, "Lost third person at a wall")
 		if sim.static_impact == wall:
 			check(-offset.dot(forward) < 0.45, "Camera went through close cover")
 		if i == 70:
@@ -171,44 +293,54 @@ func run() -> void:
 	await check_turning(2116, 560)
 	field = await deploy(205)
 	field._begin()
-	check(field.sim.weapon.has("scope_fov") and field._showing_pilot(), "Scoped field did not retain the camera choice")
+	check(field._showing_pilot(), "Field did not retain the camera choice")
 	field.keys[MOUSE_BUTTON_RIGHT] = true
 	for i in 10:
 		field._process(STEP)
-	check(field.aim_zoom > 0.99 and field._showing_pilot() and not field.held_art.visible
-		and field.reticle.distance_to(field.CROSSHAIR) < 0.1, "Scope failed to center the target in shoulder view")
+	check(field.aim_zoom > 0.99 and field._showing_pilot()
+		and field.reticle.distance_to(field.CROSSHAIR) < 0.1, "Focus failed to center the target in shoulder view")
 	field.keys.clear()
 	for i in 10:
 		field._process(STEP)
-	check(field._showing_pilot() and not field.held_art.visible, "Scope left the pilot hidden")
+	check(field._showing_pilot(), "Focus left the pilot hidden")
 	field = await deploy(197, true)
 	field._begin()
 	check(field.flight != null and not field._showing_pilot() and not field.hud.visible, "Pilot inside the cockpit view")
+	var cockpit_click := InputEventMouseButton.new()
+	cockpit_click.button_index = MOUSE_BUTTON_LEFT
+	cockpit_click.pressed = true
+	field._input(cockpit_click)
+	cockpit_click.pressed = false
+	field._input(cockpit_click)
 	for i in 100:
 		field._process(STEP)
 		if field.flight == null:
 			break
 	check(field.flight == null and field.hud.visible and field._showing_pilot(), "View missing on the first frame after impact")
+	field._process(STEP)
+	check(field.sim.pending_cast.is_empty(), "a cockpit click does not issue an attack on landing")
 	# Exercise the preserved view code separately from the shipping setting.
 	game.field_first_person_enabled = true
 	field = await deploy(197)
 	field._input(key)
 	key.echo = true
 	field._input(key)
-	check(not game.field_third_person and field.view_button.text.begins_with("First"), "Armory toggle repeated or lost its label")
+	check(not game.field_third_person and field.view_button.text.begins_with("First"), "Briefing toggle repeated or lost its label")
 	field._begin()
-	check(not field._showing_pilot() and field.held_art.visible and field.reticle == field.CROSSHAIR, "First-person overlays did not return")
+	check(not field._showing_pilot() and field.reticle == field.CROSSHAIR and not field._cheer_anchor().is_finite(),
+		"first person uses the center of the screen with no pilot or speech bubble")
 	check(not field.companion_actor.skin.get_shader_parameter("shoulder_view"), "First-person companion cover did not return")
 	field._pause()
 	field.view_button.pressed.emit()
 	field._resume()
-	check(field._showing_pilot() and not field.held_art.visible, "Pause menu choice did not apply on resume")
-	await check_loadout(197, "arc")
-	await check_loadout(205, "ferrite")
-	await check_loadout(200, "neon")
-	await check_loadout(198, "cinder")
+	check(field._showing_pilot(), "Pause menu choice did not apply on resume")
+	await check_commands(true)
+	await check_commands(false)
 	game.field_first_person_enabled = false
-	print("Third person: armory, aim, pause, cover, turning, scope, crash, companion and all four loadouts. Failures: ", failures)
+	await check_pilot_reactions()
+	await check_field_progress()
+	await check_duo()
+	print("Third person: briefing, aim, pause, cover, turning, focus, crash and companion commands. Failures: ", failures)
 	main.queue_free()
 	await process_frame
 	OS.delay_msec(650)

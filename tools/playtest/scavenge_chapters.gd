@@ -2,9 +2,10 @@ extends SceneTree
 ## godot --headless --fixed-fps 60 --script tools/playtest/scavenge_chapters.gd
 ## Optional user arguments after -- are chapter numbers. Only defense victories are
 ## fixtures in a full run. Use --alternate to reverse the region order and change seeds.
-## --trail follows marked bends on the minimap and skips optional weapon pads.
+## --trail follows marked bends on the minimap and skips optional bond pads.
+## --duo brings Moss as automatic support and checks both partners' saved XP.
 ## The default exercises the shoulder camera every frame. Use --first-person for the eye view.
-## The driver deploys from the armory, clears the field sites and extracts through the FPS screen.
+## The driver deploys from the briefing, clears the field sites and extracts through the FPS screen.
 ## A run that does not extract also reports where it ended, and every failure says why it counts.
 const Regions := ["nw","n","ne","e","se","s","sw","w"]
 const Step := 1.0 / 30.0
@@ -16,6 +17,7 @@ var pilot_frames := 0
 var field_frames := 0
 var follow_trail := false
 var alternate := false
+var duo := false
 var main
 var game
 var requested := Array(OS.get_cmdline_user_args())
@@ -43,6 +45,10 @@ func campaign() -> void:
 	root.add_child(main)
 	await process_frame
 	game.new_game(["Pip","Rivet","Moss"], ["Li","Na","Ne"])
+	duo = requested.has("--duo")
+	requested.erase("--duo")
+	if duo:
+		game.save.field_support = game.save.machines[2].id
 	var route := Regions.duplicate()
 	var base_seed := 2012
 	var chapters_seen := 0
@@ -125,11 +131,11 @@ func campaign() -> void:
 	await process_frame
 	quit(int(failures > 0))
 
-func check_camera(field, equipment: Array[Node], meshes: Dictionary) -> void:
+func check_camera(field, suit: Array[Node], meshes: Dictionary) -> void:
 	field_frames += 1
 	var outside: bool = field._showing_pilot()
-	if outside == field.held_art.visible or not Rect2(Vector2.ZERO, field.SCREEN_SIZE).has_point(field.reticle):
-		push_error("Missing reticle or incorrect first-person overlay")
+	if field.companion_actor == null or not Rect2(Vector2.ZERO, field.SCREEN_SIZE).has_point(field.reticle):
+		push_error("Missing reticle or missing field companion")
 		failures += 1
 	if not outside:
 		return
@@ -149,9 +155,9 @@ func check_camera(field, equipment: Array[Node], meshes: Dictionary) -> void:
 	if field._trace_static(eye, eye.direction_to(lens), to_lens) < to_lens - 0.01 or field._trace_static(lens, lens.direction_to(target), to_target) < to_target - 0.21:
 		push_error("Terrain obstructed the shoulder camera or its aim point")
 		failures += 1
-	# The space inside Neon's ring and between petals is clear. Only
-	# count a crossing if the sightline hits the actual moving surface.
-	for part: MeshInstance3D in equipment:
+	# At very close range the suit shader clears the view along the aim ray.
+	# Elsewhere the gesture must keep the reticle clear on its own.
+	for part: MeshInstance3D in suit:
 		if not part.is_visible_in_tree():
 			continue
 		var start := part.to_local(lens)
@@ -163,9 +169,15 @@ func check_camera(field, equipment: Array[Node], meshes: Dictionary) -> void:
 			triangles.create_from_faces(part.mesh.get_faces())
 			meshes[part.mesh] = triangles
 		if not meshes[part.mesh].intersect_segment(start, end).is_empty():
-			push_error("Reticle obstructed by %s at %.2fs" % [field.sim.weapon.id, field.sim.time])
-			failures += 1
-			break
+			var ray: Vector3 = field.camera.to_local(target).normalized()
+			for surface in part.mesh.get_surface_count():
+				var material := part.get_surface_override_material(surface) as ShaderMaterial
+				var cutout: Variant = material.get_shader_parameter("aim_ray") if material != null else null
+				if cutout is Vector3 and ray.is_equal_approx(cutout):
+					continue
+				push_error("Reticle obstructed by %s at %.2fs" % [part.name, field.sim.time])
+				failures += 1
+				break
 
 
 func play(id: String, rid: String, chapter: int, seed_value: int) -> bool:
@@ -195,7 +207,7 @@ func play(id: String, rid: String, chapter: int, seed_value: int) -> bool:
 	if sim.working_route() and field._direction(field.route_turn if field.route_turn.is_finite() else sim.fieldwork.station()) != "ahead":
 		push_error("Deployed facing away from the first objective in " + id)
 		failures += 1
-	var equipment: Array[Node] = field.pilot.emitter.find_children("*", "MeshInstance3D", true, false)
+	var suit: Array[Node] = field.pilot.body.find_children("*", "MeshInstance3D", true, false)
 	var meshes := {}
 	check_order(field)
 	for tick in 30*490:
@@ -204,7 +216,7 @@ func play(id: String, rid: String, chapter: int, seed_value: int) -> bool:
 		steer(field, driver)
 		if game.field_third_person:
 			field._process(Step)
-			check_camera(field, equipment, meshes)
+			check_camera(field, suit, meshes)
 		else:
 			field._play(Step)
 			if tick % 8 == 0:
@@ -239,6 +251,16 @@ func play(id: String, rid: String, chapter: int, seed_value: int) -> bool:
 	if not sim.mission_ready() or not game.save.field_missions.has(id) or sim.time > 480:
 		failures += 1
 		print("    FAILED: chapter must complete its objectives and bank the win within 480 s")
+	if duo:
+		if sim.support.is_empty() or sim.companion_xp <= 0 or sim.support_xp <= 0:
+			push_error("Both companions must earn XP in " + id)
+			failures += 1
+		else:
+			for member: Dictionary in [sim.companion, sim.support]:
+				var saved = game.machine_by_id(member.id)
+				if saved.level != member.level or not is_equal_approx(saved.xp, member.xp):
+					push_error("Incorrect saved progress for " + member.name + " in " + id)
+					failures += 1
 	await check_return(field, chapter)
 	return true
 

@@ -9,7 +9,7 @@ const Sim = preload("res://scripts/scavenge/sim.gd")
 const Bot = preload("res://scripts/dev/scavenge_bot.gd")
 const STEP := 1.0 / 30.0
 const ROUTE := ["nw","n","ne","e","se","s","sw","w"]
-const PARTNERS := ["alkali","transition","metalloid","noble"]
+const PARTNERS := ["alkali","transition","carbon","noble"]
 
 
 func _initialize() -> void:
@@ -117,13 +117,13 @@ func measure(run) -> Dictionary:
 		minimum_hp = minf(minimum_hp, run.hp)
 		var busy: bool = order.fire or site.work != progress or run.extracting
 		for event: Dictionary in run.events:
-			if event.type == "companion_shot":
+			if event.type in ["companion_shot", "hit"]:
 				partner_hits += 1
 			if event.type == "hurt":
 				damage += event.damage
-			if event.type in ["hurt", "kill", "companion_shot", "station_done", "mission_beat"]:
+			if event.type in ["hurt", "kill", "hit", "companion_shot", "station_done", "mission_beat"]:
 				busy = true
-			if event.type in ["hurt", "kill", "companion_shot"] and first_contact < 0:
+			if event.type in ["hurt", "kill", "hit", "companion_shot"] and first_contact < 0:
 				first_contact = run.time
 			if event.type == "link_lost":
 				delays += 1

@@ -28,7 +28,8 @@ func capture() -> void:
 	sim.pos = Vector2(41, 57)
 	sim.fieldwork.advance(sim, 0.1)
 	var feed: Vector3 = sim.level.on_floor(mission.FEED, 1.45)
-	sim.fieldwork.shoot_equipment(sim, sim.eye_position(), sim.eye_position().direction_to(feed))
+	sim.companion_at = sim.pos
+	sim.fieldwork.strike_equipment(sim, sim.eye_position(), sim.eye_position().direction_to(feed))
 	await pose(Vector2(40, 44), sim.level.on_floor(mission.BREACH, 1.45), "sealed")
 	await pose(Vector2(33.5, 43), sim.level.on_floor(mission.SERVICE, 1.35), "resonator")
 	sim.pos = mission.SERVICE + Vector2(1.7, 0)
@@ -49,10 +50,12 @@ func capture() -> void:
 	sim.pos = Vector2(41, 57)
 	sim.fieldwork.advance(sim, 0.1)
 	feed = sim.level.on_floor(mission.FEED, 1.45)
-	sim.fieldwork.shoot_equipment(sim, sim.eye_position(), sim.eye_position().direction_to(feed))
+	sim.companion_at = sim.pos
+	sim.fieldwork.strike_equipment(sim, sim.eye_position(), sim.eye_position().direction_to(feed))
 	sim.pos = Vector2(41, 42)
 	var seam: Vector3 = sim.level.on_floor(mission.BREACH, 1.45)
-	sim.fieldwork.shoot_equipment(sim, sim.eye_position(), sim.eye_position().direction_to(seam))
+	sim.companion_at = sim.pos
+	sim.fieldwork.strike_equipment(sim, sim.eye_position(), sim.eye_position().direction_to(seam))
 	await pose(Vector2(41, 41), Vector3(41, 1.45, 31.5), "direct")
 	print("CAPTURE direct_used=", mission.direct_used, " service_used=", mission.service_used)
 	main.queue_free()

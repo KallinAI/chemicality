@@ -25,7 +25,8 @@ func _face(sim, point: Vector3) -> void:
 
 func _fire(sim, point: Vector3) -> void:
 	_face(sim, point)
-	sim.fieldwork.shoot_equipment(sim, sim.eye_position(), sim.sight_direction())
+	sim.companion = {"type":"transition"}
+	sim.fieldwork.strike_equipment(sim, sim.eye_position(), sim.sight_direction())
 
 
 func _cavity_connected(sim, radius: float) -> bool:
@@ -75,7 +76,7 @@ func _visual_checks(sim) -> void:
 
 
 func run_checks() -> void:
-	var cfg: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/scavenge.json"))
+	var cfg: Dictionary = root.get_node("Game").scavenge
 	var early = Sim.new(cfg, 2038, "transition", 0, "Ti", false, cfg.campaign_missions[1])
 	_fire(early, early.level.on_floor(Mission.FEED, 1.45))
 	var colony = early.fieldwork.authored_operation()
@@ -156,6 +157,7 @@ func run_checks() -> void:
 	if OS.get_cmdline_user_args().has("--bot"):
 		for route in ["protected", "direct", "caller"]:
 			var sim = Sim.new(cfg, 2038, "transition", 0, "Ti" if route == "caller" else "", false, cfg.campaign_missions[1])
+			sim.companion = {"type":"transition", "name":"Rivet"}
 			var bot := Bot.new(sim, false)
 			bot.listening_route = route
 			var damage := 0.0
@@ -172,6 +174,7 @@ func run_checks() -> void:
 	if OS.get_cmdline_user_args().has("--reckless"):
 		for route in ["protected", "direct"]:
 			var sim = Sim.new(cfg, 2038, "transition", 0, "", false, cfg.campaign_missions[1])
+			sim.companion = {"type":"transition", "name":"Rivet"}
 			var bot := Bot.new(sim, false)
 			var mission = sim.fieldwork.authored_operation()
 			var damage := 0.0

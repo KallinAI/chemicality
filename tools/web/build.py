@@ -18,11 +18,10 @@ EXPORT = ROOT / "export"
 GAME = EXPORT / "web/towers"
 SITE = EXPORT / "site"
 CHUNK_SIZE = 16 * 1024 * 1024
-# A run shows at most two wild creature models. Each ships in its own pack.
+# The lead, optional support and wild encounter each load a model pack on demand.
 FIELD = ROOT / "assets/art/scavenge/field"
 FIELD_MODELS = {"field-relay.glb", "cell-cache.glb", "medical-case.glb", "reactor-cell.glb",
-                "weapon-press.glb", "ridge-pod.glb", "orange-chute.glb", "ridge-surveyor.glb", "flight-pilot.glb",
-                "flight-arc.glb", "flight-ferrite.glb", "flight-neon.glb", "flight-cinder.glb"}
+                "weapon-press.glb", "ridge-pod.glb", "orange-chute.glb", "ridge-surveyor.glb", "flight-pilot.glb"}
 PACKS = SITE / "chemicality/packs"
 # Family -> pack file name. Exported inside the game pack for scripts/scavenge/wild_packs.gd.
 WILD_MANIFEST = ROOT / "data/wild_packs.json"
@@ -54,11 +53,10 @@ def export_preset(bundle_wild=False):
         "expedition/elemental-cores-v1.png", "expedition/reactor-v1.png", "expedition/survey-ship-v1.png",
         "expedition/camp-valley.webp", "expedition/ridge-shelter.webp",
         "expedition/td-mineral-hostiles-v1.png",
-        "scavenge/arc-pistol-v3.png", "scavenge/ferrite-rail-v1.webp", "scavenge/neon-cyclotron-v1.webp",
-        "scavenge/ember-bloom.webp", "scavenge/night-sky-v1.png",
+        "scavenge/night-sky-v1.png",
         "scavenge/expedition-sky.gdshader", "scavenge/grade.gdshaderinc", "scavenge/relay-signal.gdshader",
-        "scavenge/field-creature.gdshader", "scavenge/wild-skin.gdshader", "scavenge/field-metal.gdshader", "scavenge/field-fabric.gdshader", "scavenge/flight-cloth.gdshader", "scavenge/flight-finish.gdshader", "scavenge/armor-wear-v1.png",
-        "scavenge/mineral-drift.gdshader", "scavenge/field-coils.gdshader", "scavenge/habitat-growth.gdshader",
+        "scavenge/field-creature.gdshader", "scavenge/wild-skin.gdshader", "scavenge/field-metal.gdshader", "scavenge/field-fabric.gdshader", "scavenge/flight-cloth.gdshader", "scavenge/armor-wear-v1.png",
+        "scavenge/mineral-drift.gdshader", "scavenge/habitat-growth.gdshader",
         "scavenge/growth-motion.gdshaderinc", "scavenge/habitat-veil.gdshader",
         "scavenge/mineral-growth-1-v1.png", "scavenge/mineral-growth-2-v1.png", "scavenge/survey-equipment-v1.png",
         "scavenge/armor-surface.gdshader", "scavenge/sediment.gdshader", "scavenge/crash-alloy.gdshader",

@@ -28,6 +28,7 @@ var patrol_direction := 1
 var dropped := false
 var sweep := 0.0
 var locked := false
+var strike_blocked := false
 var code_step := 0
 var last_panel := -1
 var code_prompt := ""
@@ -40,7 +41,7 @@ var operations := {}
 const ListeningOperation = preload("res://scripts/scavenge/listening_operation.gd")
 var authored := {}
 
-func _init(level, orders: Array, weapon_pads := PackedVector2Array(), occupied := PackedVector2Array()) -> void:
+func _init(level, orders: Array, upgrade_pads := PackedVector2Array(), occupied := PackedVector2Array()) -> void:
 	steps = orders
 	var previous: Vector2i = level.start
 	var to_exit: PackedInt32Array = level.distances(level.exit)
@@ -58,7 +59,7 @@ func _init(level, orders: Array, weapon_pads := PackedVector2Array(), occupied :
 		var slot := Vector2i(-1, -1)
 		for offset: Vector2i in [Vector2i.ZERO, Vector2i(1,0), Vector2i(-1,0), Vector2i(0,1), Vector2i(0,-1), Vector2i(2,0), Vector2i(-2,0), Vector2i(0,2), Vector2i(0,-2)]:
 			var spot: Vector2 = level.center_of(cell + offset)
-			if not room.has_point(cell + offset) or not level.footprint_open(spot, 0.35) or not _away_from_pads(spot, weapon_pads):
+			if not room.has_point(cell + offset) or not level.footprint_open(spot, 0.35) or not _away_from_pads(spot, upgrade_pads):
 				continue
 			if slot.x < 0:
 				slot = cell + offset
@@ -128,7 +129,7 @@ func _init(level, orders: Array, weapon_pads := PackedVector2Array(), occupied :
 		readers.append(points)
 		previous = chosen
 	var excluded: Array[Vector2] = sites.duplicate()
-	for pad: Vector2 in weapon_pads:
+	for pad: Vector2 in upgrade_pads:
 		excluded.append(pad)
 	for i in steps.size():
 		if steps[i].action in EscapeOperation.ACTIONS:
@@ -263,21 +264,29 @@ func _in_sights(sim, origin: Vector3, ray: Vector3, target: Vector3, radius: flo
 	return sim._enemy_trace(origin, ray, maxf(0.0, along - radius)).target.is_empty()
 
 
-func shoot_equipment(sim, origin: Vector3, ray: Vector3) -> Vector3:
-	if not active() or needs_restart or link_left > 0.0:
+func _can_strike(sim, origin: Vector3, ray: Vector3, target: Vector3, radius: float) -> bool:
+	if not _in_sights(sim, origin, ray, target, radius):
+		return false
+	strike_blocked = not sim.can_reach(target, radius)
+	return not strike_blocked
+
+
+func strike_equipment(sim, origin: Vector3, ray: Vector3) -> Vector3:
+	strike_blocked = false
+	if sim.attack.is_empty() or not active() or needs_restart or link_left > 0.0:
 		return Vector3.INF
 	var action: String = steps[index].action
 	if authored.has(index):
-		return authored[index].shoot_equipment(self, sim, origin, ray)
+		return authored[index].strike_equipment(self, sim, origin, ray)
 	if operations.has(index):
-		return operations[index].shoot_equipment(self, sim, origin, ray)
+		return operations[index].strike_equipment(self, sim, origin, ray)
 	if action == "sequence":
 		var nearest := INF
 		var hit := -1
 		for i in 3:
 			var panel := panel_position(sim.level, index, i)
 			var distance := origin.distance_to(panel)
-			if distance < nearest and _in_sights(sim, origin, ray, panel, 0.43):
+			if distance < nearest and _can_strike(sim, origin, ray, panel, 0.43):
 				hit = i
 				nearest = distance
 		if hit < 0:
@@ -287,7 +296,7 @@ func shoot_equipment(sim, origin: Vector3, ray: Vector3) -> Vector3:
 			last_panel = hit
 			var correct := hit + 1 == int(steps[index].code[code_step])
 			code_step = code_step + 1 if correct else 0
-			# Keep a held burst on an accepted key from entering it a second time.
+			# Holding the command on an accepted key must not enter it twice.
 			if not correct and hit + 1 == int(steps[index].code[0]):
 				last_panel = -1
 			sim.events.append({"type":"panel_key", "correct":correct, "at":at})
@@ -297,7 +306,7 @@ func shoot_equipment(sim, origin: Vector3, ray: Vector3) -> Vector3:
 	if action != "isolate" and (action != "intercept" or dropped):
 		return Vector3.INF
 	var target := aim_point(sim.level)
-	if not _in_sights(sim, origin, ray, target, 0.42 if action == "intercept" else 0.34):
+	if not _can_strike(sim, origin, ray, target, 0.42 if action == "intercept" else 0.34):
 		return Vector3.INF
 	if action == "intercept":
 		dropped = true
@@ -339,11 +348,11 @@ func instruction(partnered := false) -> String:
 			if jammed and hostiles_left == 0:
 				status = "Clear nearby hostiles"
 			return "%s · %s · wave %d/%d" % [name, status, waves_sent, steps[index].waves.size()]
-		"intercept": return ("Collect dropped " + name) if dropped else ("Shoot the courier’s gold latch · " + name)
+		"intercept": return ("Collect dropped " + name) if dropped else ("Target the courier’s gold latch · " + name)
 		"track": return "Track the moving light with your crosshair"
 		"boost": return "Dash through %s · Space" % name
-		"sequence": return "Shoot %s · %s · %d/%d" % [name, code_prompt, code_step, steps[index].code.size()]
-		"isolate": return "%s · shoot lit fuse %d/3" % [name,fuse_hits+1]
+		"sequence": return "Target %s · %s · %d/%d" % [name, code_prompt, code_step, steps[index].code.size()]
+		"isolate": return "%s · target lit fuse %d/3" % [name,fuse_hits+1]
 		"salvage": return "Recover " + name
 		"recover": return "%s · recover %d/2" % [name, int(recovered >= 0)]
 		"install": return "Deliver %s to %s" % [cargo, name]

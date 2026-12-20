@@ -32,6 +32,10 @@ func campaign() -> void:
 					get_tree().quit(1)
 					return
 	print("PERF complete")
+	main.current.queue_free()
+	main.current = null
+	# Let the audio mixer release the final field voices before exit.
+	await get_tree().create_timer(0.7).timeout
 	get_tree().quit()
 
 func play(id: String, rid: String, chapter: int, seed_value: int) -> bool:
@@ -45,10 +49,9 @@ func play(id: String, rid: String, chapter: int, seed_value: int) -> bool:
 	if field.sim.time != 0.0 or not field.camera.position.is_equal_approx(field.sim.eye_position()) or field.preparing_optics:
 		push_error("Preparation did not restore the untouched spawn: chapter=%d" % chapter)
 		return false
-	for view in field.round_views:
-		if view.multimesh.visible_instance_count != 0:
-			push_error("Preparation left projectile samples visible: chapter=%d" % chapter)
-			return false
+	if field.companion_actor == null or field.sim.attack.is_empty() or not field.sim.pending_cast.is_empty():
+		push_error("Expected a ready companion before entering combat in chapter %d" % chapter)
+		return false
 	field._begin()
 	var field_frames: PackedFloat64Array = await sample_frames(field, 360, true, ready, chapter)
 	if field.sim.time < 1.0 or field.paused or field_frames.size() != 360:
@@ -56,14 +59,15 @@ func play(id: String, rid: String, chapter: int, seed_value: int) -> bool:
 		return false
 	print("PERF %02d load=%.3f through_start=%.3f %s viewport=%s" % [chapter, (ready-launch)/1e6,
 		(Time.get_ticks_usec()-launch)/1e6, frame_stats(field_frames), field.world_view.size])
-	# Exercise all three normal extraction packs together while turning and firing.
+	# Exercise all three extraction packs together while turning and directing casts.
 	for wave: Dictionary in field.sim.cfg.extraction.waves:
 		field.sim._send_wave(wave.pack, 0, true)
 	var combat_frames: PackedFloat64Array = await sample_frames(field, 540, false, 0, chapter)
-	if combat_frames.is_empty():
-		push_error("No combat frames recorded: chapter=%d state=%s paused=%s" % [chapter, field.sim.state, field.paused])
+	if combat_frames.size() != 540:
+		push_error("Combat sample stopped: chapter=%d state=%s frames=%d" % [chapter, field.sim.state, combat_frames.size()])
 		return false
-	print("COMBAT %02d frames=%d %s viewport=%s" % [chapter, combat_frames.size(), frame_stats(combat_frames), field.world_view.size])
+	print("COMBAT %02d frames=%d %s viewport=%s kills=%d xp=%d" % [chapter, combat_frames.size(), frame_stats(combat_frames),
+		field.world_view.size, field.sim.kills, field.sim.companion_xp])
 	Game.bank_scavenge({"state":"extracted","field_mission":id,"survivor":chapter==1},rid)
 	return true
 
