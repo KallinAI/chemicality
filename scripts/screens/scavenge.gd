@@ -163,6 +163,7 @@ var support_shot_at := -10.0
 var support_color: Color
 var lead_card: PartnerCard
 var support_card: PartnerCard
+var special: LeadSpecial
 var companion_shot_at := -10.0
 var companion_report_until := -1.0
 var companion_idle := 0.0
@@ -1025,15 +1026,15 @@ func _build_hud() -> void:
 	hud.add_child(UI.place(hp_label, 72, 317, 54, 12))
 
 	if sim.rule_is("irradiated"):
-		_hud_panel(Rect2(10, 145, 126, 36), UI.WARN)
-		hud.add_child(UI.place(UI.label("EXPOSURE", 7, UI.DIM), 19, 148, 56, 12))
+		_hud_panel(Rect2(10, 125, 126, 36), UI.WARN)
+		hud.add_child(UI.place(UI.label("EXPOSURE", 7, UI.DIM), 19, 128, 56, 12))
 		exposure_status = UI.label("", 7, UI.TEXT)
 		exposure_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		hud.add_child(UI.place(exposure_status, 75, 148, 51, 12))
+		hud.add_child(UI.place(exposure_status, 75, 128, 51, 12))
 		exposure_gauge = Control.new()
 		exposure_gauge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		exposure_gauge.draw.connect(_draw_exposure)
-		hud.add_child(UI.place(exposure_gauge, 19, 164, 108, 7))
+		hud.add_child(UI.place(exposure_gauge, 19, 144, 108, 7))
 
 	_hud_panel(Rect2(526, 314, 104, 36), UI.CHARGE)
 	hud.add_child(UI.place(UI.label("CELLS", 7, UI.DIM), 536, 319, 50, 12))
@@ -1133,9 +1134,8 @@ func _draw_effects() -> void:
 	_draw_waypoint()
 	var c := reticle
 	var cross_col := Color(UI.TEXT, 0.92)
-	if sim.attack_cooldown > 0.0:
-		var progress := clampf(1.0 - sim.attack_cooldown / sim.attack_interval(), 0.0, 1.0)
-		effects_layer.draw_arc(c, 10, -PI/2, -PI/2 + TAU * progress, 32, call_color, 1.5, true)
+	if special != null and special.charge < 1.0:
+		effects_layer.draw_arc(c, 10, -PI/2, -PI/2 + TAU * special.charge, 32, call_color, 1.5, true)
 	for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
 		effects_layer.draw_line(c + d * 3, c + d * 7, Color("#081018"), 3.0)
 		effects_layer.draw_line(c + d * 3, c + d * 7, cross_col, 1.0)
@@ -1435,11 +1435,14 @@ func _update_hud() -> void:
 		UI.set_text(call_label, message)
 	if lead_card != null and sim.time >= companion_report_until:
 		var fixing := sim.companion_work().is_finite()
-		var status := "Repairing core" if fixing else String(sim.attack.name)
-		if sim.time < sim.regroup_until and sim.pending_cast.is_empty():
+		var status := "Repairing core" if fixing else "Lead  ·  Auto"
+		var casting := special.casting(sim.time)
+		if casting:
+			status = "Lead  ·  Special"
+		elif sim.time < sim.regroup_until:
 			status = "Moving into view"
 		UI.set_text(lead_card.status, status)
-		lead_card.status.modulate = call_color if fixing or sim.firing else UI.DIM
+		lead_card.status.modulate = call_color if fixing or casting else UI.DIM
 	if displayed_hp != sim.hp:
 		if (displayed_hp < 30) != (sim.hp < 30) or displayed_hp < 0.0:
 			hp_label.add_theme_color_override("font_color", UI.BAD if sim.hp < 30 else UI.TEXT)
@@ -1508,6 +1511,8 @@ func _update_hud() -> void:
 	else:
 		_show_orders()
 	field_radio.sync(sim.time, objective_panel.position.y)
+	if special != null:
+		special.sync(sim, field_radio.position.y if field_radio.visible else objective_panel.position.y)
 
 
 func _set_objective(order: String, detail: String) -> void:
@@ -1539,7 +1544,7 @@ func _route_hint(target: Vector2) -> String:
 func _show_orders() -> void:
 	if touchdown:
 		if sim.mission_ready():
-			_set_objective("Power up the field radio", _route_hint(sim.exit_pos()) + "   ·   Hold click to direct attacks")
+			_set_objective("Power up the field radio", _route_hint(sim.exit_pos()) + "   ·   Left-click for " + sim.attack.name)
 		else:
 			_set_objective("Recover the power pack", "WASD to move   ·   " + _route_hint(power_pack))
 		return
@@ -1948,7 +1953,12 @@ func _react(ev: Dictionary) -> void:
 				sprites[ev.id].flash_shield(ev.at, sim.time)
 			_burst(ev.at, support_color, 8, 0.046, 1.85)
 			sfx.play("hit", 0.45, 1.41)
+		"command_blocked":
+			special.blocked(sim)
+			companion_report_until = sim.time
 		"companion_shot", "companion_attack":
+			if ev.type == "companion_attack":
+				special.launched(sim)
 			companion_shot_at = sim.time
 			companion_cast.begin(ev)
 			companion_report_until = sim.time
@@ -2695,6 +2705,56 @@ func _prepare_companion(briefing: Briefing) -> void:
 	briefing.set_companion_ready(true)
 
 
+class LeadSpecial:
+	var key := Briefing.special_key()
+	var attack := UI.label("", 8, UI.TEXT)
+	var meter: ColorRect
+	var cue := UI.outlined(UI.label("", 10, UI.TEXT), 4)
+	var charge := 1.0
+	var _until := 7.0
+	var _used := false
+	var _accent: Color
+
+	func _init(hud: Control, sim: Sim, accent: Color) -> void:
+		_accent = accent
+		key.modulate = accent
+		hud.add_child(UI.place(key, 19, 268, 45, 13))
+		attack.text = sim.attack.name
+		hud.add_child(UI.place(attack, 68, 268, 64, 13))
+		hud.add_child(UI.place(UI.rect(UI.BORDER), 19, 283, 108, 2))
+		meter = UI.rect(accent)
+		meter.position = Vector2(19, 283)
+		meter.size.y = 2
+		hud.add_child(meter)
+		cue.text = "Aim and left-click for %s’s special   ·   Hold to repeat" % sim.companion.name
+		cue.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		hud.add_child(UI.place(cue, 144, 285, 352, 18))
+
+	func launched(sim: Sim) -> void:
+		_used = true
+		_until = sim.time + 1.1
+		UI.set_text(cue, "%s used %s" % [sim.companion.name, sim.attack.name])
+		cue.modulate = _accent
+
+	func blocked(sim: Sim) -> void:
+		_used = false
+		_until = sim.regroup_until
+		UI.set_text(cue, "%s needs a clear shot" % sim.companion.name)
+		cue.modulate = UI.WARN
+
+	func casting(now: float) -> bool:
+		return _used and now < _until
+
+	func sync(sim: Sim, bottom: float) -> void:
+		# A blocked command has a brief retry delay, but spends no attack.
+		charge = clampf(1.0 - sim.attack_cooldown / sim.attack_interval(), 0.0, 1.0) if _used else 1.0
+		meter.size.x = 108.0 * charge
+		cue.visible = sim.time < _until and bottom >= 247.0
+		if cue.visible:
+			cue.position.y = bottom - 25.0
+			cue.modulate.a = clampf((_until - sim.time) / 0.25, 0.0, 1.0)
+
+
 class PartnerCard:
 	var portrait: UI.Art
 	var status := UI.label("", 8, Color.WHITE)
@@ -2739,14 +2799,15 @@ func _begin() -> void:
 		support_color = Game.type_color(sim.support.type).lightened(0.28)
 		support_cast = CompanionCast.new(support_actor.family, support_color)
 		world.add_child(support_cast)
-		_hud_panel(Rect2(10, 186, 126, 50), support_color)
-		support_card = PartnerCard.new(hud, 186, sim.support, "Support  ·  Auto")
+		_hud_panel(Rect2(10, 166, 126, 50), support_color)
+		support_card = PartnerCard.new(hud, 166, sim.support, "Support  ·  Auto")
 		support_card.status.modulate = support_color
 	companion_cast = CompanionCast.new(companion_actor.family, Game.type_color(sim.companion.type))
 	world.add_child(companion_cast)
 	call_color = Game.type_color(sim.companion.type).lightened(0.28)
-	_hud_panel(Rect2(10, 240, 126, 71), call_color)
-	lead_card = PartnerCard.new(hud, 240, sim.companion, sim.attack.name)
+	_hud_panel(Rect2(10, 220, 126, 91), call_color)
+	lead_card = PartnerCard.new(hud, 220, sim.companion, "Lead  ·  Auto")
+	special = LeadSpecial.new(hud, sim, call_color)
 	call_label = UI.label("", 8, Color.WHITE)
 	hud.add_child(UI.place(call_label, 19, 288, 114, 12))
 	hud.add_child(UI.place(UI.rect(UI.BORDER), 19, 302, 108, 3))
@@ -2817,9 +2878,12 @@ func _pause() -> void:
 	_view_button(box, 346, 94, 122)
 	box.add_child(UI.place(UI.wrap_label("Turn back with %d of %d cells and all companion XP." % [floori(sim.cells * float(Game.scavenge["death_keep"])), sim.cells], 296, 8, UI.DIM), 172, 134, 296, 30))
 	_look_control(box, 172)
+	box.add_child(UI.place(UI.label("Left-click for %s. Hold to repeat." % sim.attack.name, 9, call_color), 172, 149, 296, 17))
 	if sim.attack_rank > 0:
 		var upgrade: Dictionary = sim.attack["upgrades"][sim.attack_rank - 1]
 		box.add_child(UI.place(UI.wrap_label("%s  ·  %s" % [upgrade["name"], upgrade["tip"]], 296, 8, UI.WARN), 172, 201, 296, 31))
+	else:
+		box.add_child(UI.place(UI.wrap_label(sim.attack.tip, 296, 8, UI.TEXT), 172, 201, 296, 31))
 	box.add_child(UI.place(UI.button("Turn back", _abandon, 9), 172, 242, 120, 22))
 	box.add_child(UI.place(UI.primary(UI.button("RESUME", _resume, 10)), 348, 240, 120, 24))
 

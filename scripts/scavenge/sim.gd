@@ -916,6 +916,7 @@ func command_attack() -> bool:
 	if trace.is_empty():
 		regroup_until = time + 0.8
 		attack_cooldown = 0.1
+		events.append({"type": "command_blocked"})
 		return false
 	var origin := cast_origin()
 	var at: Vector3 = trace.at

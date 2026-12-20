@@ -25,6 +25,7 @@ var lead_role: Label
 var support_role: Label
 var portrait: Control
 var attack_name: Label
+var attack_key: Label
 var attack_hint: Label
 var skill_hint: Label
 var class_nameplate: Label
@@ -72,7 +73,7 @@ func _ready() -> void:
 	add_child(UI.place(lead_role, 141, 77, 126, 17))
 	class_nameplate = UI.label("", 8, UI.TEXT)
 	add_child(UI.place(class_nameplate, 141, 98, 126, 15))
-	_picker(companions, 134, "Aim to direct this companion. It also guides you and repairs equipment.")
+	_picker(companions, 134, "Your lead attacks nearby enemies automatically. Aim and left-click for its special attack.")
 	companions.item_selected.connect(_show_partner)
 	UI.rule(self, 77, 164, 190, UI.BORDER)
 	support_role = UI.label("", 9, UI.ACCENT)
@@ -82,7 +83,9 @@ func _ready() -> void:
 	supports = OptionButton.new()
 	_picker(supports, 232, "Support attacks nearby threats automatically. Both companions earn XP.")
 	supports.item_selected.connect(_show_support)
-	add_child(UI.place(UI.label("LEAD ATTACK", 8, UI.DIM), 289, 71, 274, 14))
+	attack_key = special_key()
+	add_child(UI.place(attack_key, 289, 71, 45, 13))
+	add_child(UI.place(UI.label("Special attack   ·   Hold to repeat", 9, UI.TEXT), 340, 70, 223, 15))
 	attack_name = UI.label("", 16, UI.TEXT)
 	add_child(UI.place(attack_name, 288, 86, 275, 24))
 	attack_hint = UI.wrap_label("", 274, 9, UI.TEXT)
@@ -102,9 +105,10 @@ func _ready() -> void:
 	if not rule.is_empty():
 		add_child(UI.place(UI.wrap_label("%s  ·  %s" % [rule["name"], rule["tip"]], 265, 7, UI.WARN), 289, 236, 265, 16))
 	UI.rule(self, 77, 268, 486, UI.BORDER)
-	add_child(UI.place(UI.label("Hold left click to direct attacks   ·   Right click to focus", 8, UI.TEXT), 77, 275, 266, 17))
+	add_child(UI.place(UI.label("Your lead attacks on its own. Aim and left-click for a stronger hit.", 8, UI.TEXT), 77, 275, 266, 17))
 	add_child(UI.place(UI.button("Back", back.emit, 9), 77, 302, 82, 23))
-	add_child(UI.place(UI.label("WASD move   ·   Space dash   ·   Esc pause", 8, UI.DIM), 172, 305, 185, 18))
+	var controls := "WASD move   ·   Space dash   ·   Esc pause" if Game.field_first_person_enabled else "WASD move   ·   Space dash   ·   Right-click focus   ·   Esc pause"
+	add_child(UI.place(UI.label(controls, 8, UI.DIM), 172, 305, 264, 18))
 	field_status = UI.label("Preparing field…", 8, UI.DIM)
 	add_child(UI.place(field_status, 289, 253, 274, 14))
 	add_child(UI.place(retry_button, 442, 301, 121, 25))
@@ -135,7 +139,8 @@ func _flight_deck() -> void:
 	add_child(UI.place(UI.wrap_label("MARA   /   I can’t see a ship down there. Pull up! The wind’s pushing us into the ridge!", 350, 12, UI.TEXT), 58, 157, 350, 70))
 	field_status = UI.label("", 8, UI.DIM)
 	add_child(UI.place(field_status, 58, 239, 400, 16))
-	add_child(UI.place(UI.label("WASD move   /   Hold click to direct attacks   /   Esc pause", 8, UI.TEXT), 58, 274, 245, 20))
+	add_child(UI.place(UI.label("After landing, left-click for your companion’s special.", 8, UI.TEXT), 58, 264, 245, 18))
+	add_child(UI.place(UI.label("WASD move   /   Hold left click to repeat   /   Esc pause", 8, UI.DIM), 58, 281, 245, 18))
 	deploy = UI.primary(UI.button("", launch.emit, 10))
 	add_child(UI.place(deploy, 437, 266, 145, 29))
 	UI.rule(self, 58, 313, 524, UI.BORDER)
@@ -143,6 +148,13 @@ func _flight_deck() -> void:
 	companions.hide()
 	add_child(companions)
 	_set_state()
+
+
+static func special_key() -> Label:
+	var key := UI.label("LEFT CLICK", 7, UI.BG)
+	key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	key.add_theme_stylebox_override("normal", UI.sb(Color.WHITE, Color.WHITE, 0))
+	return key
 
 
 func _picker(picker: OptionButton, y: int, hint: String) -> void:
@@ -176,6 +188,7 @@ func _show_partner(index: int) -> void:
 	lead_role.add_theme_color_override("font_color", accent)
 	class_nameplate.text = "LV %d   ·   %s" % [partner.level, Game.xp_progress(partner)]
 	attack_name.text = attack.name
+	attack_key.modulate = accent
 	attack_name.add_theme_color_override("font_color", accent)
 	attack_hint.text = attack.tip
 	skill_hint.text = "%s   ·   AUTO     %s" % [skill, Sim.FIELD_SKILLS[skill]]
@@ -235,7 +248,7 @@ func _show_mission_brief() -> void:
 	copy.add_child(UI.wrap_label(mission["brief"], 444, 11, UI.TEXT))
 	copy.add_child(UI.label("FIELD OBJECTIVES", 8, UI.ACCENT))
 	copy.add_child(UI.wrap_label(mission["order"], 444, 10, UI.TEXT))
-	copy.add_child(UI.wrap_label("Aim and hold left click to direct your lead at enemies or marked equipment. Your lead guides you, calms wild creatures and repairs equipment within 6 m when clear. Support attacks nearby enemies automatically. Both earn XP based on damage, with at least 1 XP each until max level.", 444, 9, Color("#84e6cb")))
+	copy.add_child(UI.wrap_label("Your lead attacks nearby enemies automatically. Aim at an enemy or marked equipment and left-click for your lead’s special attack. Hold to repeat. Your lead guides you, calms wild creatures and repairs equipment within 6 m when clear. Support attacks independently. Both earn XP based on damage, with at least 1 XP each until max level.", 444, 9, Color("#84e6cb")))
 	if not rule.is_empty():
 		copy.add_child(UI.wrap_label("%s · %s" % [rule["name"], rule["tip"]], 444, 9, UI.WARN))
 	mission_brief.add_child(UI.place(UI.label("Bring everyone home.", 8, UI.DIM), 88, 278, 300, 20))

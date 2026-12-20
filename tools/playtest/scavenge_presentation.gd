@@ -150,9 +150,13 @@ func check_briefing() -> void:
 	board.finish_preparation()
 	check(board.deploy.disabled, "a prepared field waits for the selected companion")
 	check(board.attack_name.text == "Ember Bloom" and board.portrait.creature_id == "Li", "starter attack and portrait agree")
+	check(board.attack_key.text == "LEFT CLICK" and board.attack_key.visible
+		and displayed.any(func(label): return label.text.contains("Hold to repeat")),
+		"the briefing pairs the lead special with its mouse control and repeat hint")
 	board.companions.select(2)
 	board.companions.item_selected.emit(2)
-	check(board.attack_name.text == "Star Pulse" and board.portrait.creature_id == "Ne" and board.skill_hint.text.contains("Stillness"),
+	check(board.attack_name.text == "Star Pulse" and board.portrait.creature_id == "Ne" and board.skill_hint.text.contains("Stillness")
+		and board.attack_key.modulate == board.attack_name.get_theme_color("font_color"),
 		"switching companions updates the attack, automatic skill and portrait together")
 	board.set_companion_ready(false, "Lead")
 	check(board.deploy.disabled and not board.deploy.visible and board.retry_button.visible, "a missing partner offers retry and prevents going solo")

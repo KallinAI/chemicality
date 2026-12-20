@@ -37,8 +37,12 @@ func check_commands(first_person: bool) -> void:
 		await process_frame
 	field._begin()
 	var sim = field.sim
-	check(sim.companion.model == "Ne" and sim.attack.name == "Star Pulse" and field.lead_card.status.text == sim.attack.name,
-		"the selected companion owns the attack shown in the HUD")
+	var special = field.special
+	check(sim.companion.model == "Ne" and sim.attack.name == "Star Pulse" and special.attack.text == sim.attack.name
+		and special.key.text == "LEFT CLICK" and field.lead_card.status.text.contains("Auto"),
+		"the lead card separates the left-click attack from automatic fire")
+	check(special.cue.visible and special.cue.text.contains(sim.companion.name) and special.cue.text.contains("Hold to repeat"),
+		"the opening hint teaches the selected lead's command")
 	check(field.lead_card.level.text == "LV %d" % sim.companion.level and field.lead_card.progress.text == game.xp_progress(sim.companion),
 		"the HUD shows the selected companion's level and XP")
 	check(field._showing_pilot() != first_person, "the camera choice survives partner selection")
@@ -53,9 +57,13 @@ func check_commands(first_person: bool) -> void:
 	field._input(click)
 	field._process(STEP)
 	check(not sim.pending_cast.is_empty(), "a quick click between frames still commands one attack")
+	check(special.cue.text == "%s used Star Pulse" % sim.companion.name and special.cue.visible
+		and special.charge < 1.0 and field.lead_card.status.text.contains("Special"),
+		"a tap names the attack that actually launched and starts its recharge")
 	for frame in 12:
 		field._process(STEP)
 	check(sim.attack_cooldown == 0.0 and sim.pending_cast.is_empty(), "a tap does not keep attacking")
+	check(special.charge == 1.0 and is_equal_approx(special.meter.size.x, 108.0), "the special refills when ready")
 	click.pressed = true
 	field._input(click)
 	for frame in 30:
@@ -75,6 +83,25 @@ func check_commands(first_person: bool) -> void:
 	for frame in 20:
 		field._process(STEP)
 	check(sim.attack_cooldown == 0.0 and field.pilot.ready_pose == 0.0, "releasing the command returns to rest")
+	for frame in 20:
+		field._process(STEP)
+	check(not special.cue.visible and special.key.visible and special.attack.text == "Star Pulse",
+		"the command fades but the binding and attack name remain")
+	var impact: Callable = sim.static_impact
+	sim.static_impact = func(origin: Vector3, _ray: Vector3, reach: float) -> float:
+		return 0.0 if origin.is_equal_approx(sim.cast_origin()) else reach
+	click.pressed = true
+	field._input(click)
+	field._process(STEP)
+	check(sim.pending_cast.is_empty() and special.cue.text.contains("clear shot") and special.charge == 1.0,
+		"a blocked command explains the obstruction without showing a spent special")
+	sim.static_impact = impact
+	for frame in 6:
+		field._process(STEP)
+	check(special.cue.text.contains("used Star Pulse") and special.charge < 1.0,
+		"a held click replaces the blocked hint after the lead finds a clear shot")
+	click.pressed = false
+	field._input(click)
 
 
 func check_pilot_reactions() -> void:
@@ -182,6 +209,8 @@ func check_duo() -> void:
 		visible = visible or field.support_cast.multimesh.visible_instance_count > 0
 	check(visible and sim.kills == 1 and sim.support_xp > sim.companion_xp and sim.companion_xp > 0,
 		"an independent support cast hits and shares XP")
+	check(field.special.cue.text.contains("left-click") and field.special.charge == 1.0,
+		"support firing never claims the lead used a special")
 	check(field.upgrade_panel.visible and field.upgrade_detail.text.contains("Nova") and field.upgrade_detail.text.contains("Scout")
 		and field.lead_card.level.text == "LV 2" and field.support_card.level.text == "LV 2"
 		and field.support_card.progress.text == game.xp_progress(sim.support),
