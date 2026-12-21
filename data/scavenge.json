@@ -651,6 +651,11 @@
       "grace": 0.06
     }
   },
+  "pistol": {
+    "damage": 14, "cooldown": 0.28, "knockback": 0.3, "stagger": 0.15,
+    "weak_spot": 0.4, "weak_mult": 1.75,
+    "heat_per_shot": 0.1, "cool_rate": 0.34, "cool_delay": 0.3, "vent_rate": 0.6
+  },
   "companion_attacks": [
     {
       "classes": ["transition", "metalloid"],

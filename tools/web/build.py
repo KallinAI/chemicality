@@ -21,7 +21,7 @@ CHUNK_SIZE = 16 * 1024 * 1024
 # The lead, optional support and wild encounter each load a model pack on demand.
 FIELD = ROOT / "assets/art/scavenge/field"
 FIELD_MODELS = {"field-relay.glb", "cell-cache.glb", "medical-case.glb", "reactor-cell.glb",
-                "weapon-press.glb", "ridge-pod.glb", "orange-chute.glb", "ridge-surveyor.glb", "flight-pilot.glb"}
+                "weapon-press.glb", "ridge-pod.glb", "orange-chute.glb", "ridge-surveyor.glb", "flight-pilot.glb", "flight-arc.glb"}
 PACKS = SITE / "chemicality/packs"
 # Family -> pack file name. Exported inside the game pack for scripts/scavenge/wild_packs.gd.
 WILD_MANIFEST = ROOT / "data/wild_packs.json"
@@ -56,6 +56,7 @@ def export_preset(bundle_wild=False):
         "scavenge/night-sky-v1.png",
         "scavenge/expedition-sky.gdshader", "scavenge/grade.gdshaderinc", "scavenge/relay-signal.gdshader",
         "scavenge/field-creature.gdshader", "scavenge/wild-skin.gdshader", "scavenge/field-metal.gdshader", "scavenge/field-fabric.gdshader", "scavenge/flight-cloth.gdshader", "scavenge/armor-wear-v1.png",
+        "scavenge/flight-finish.gdshader", "scavenge/arc-pistol-v3.png",
         "scavenge/mineral-drift.gdshader", "scavenge/habitat-growth.gdshader",
         "scavenge/growth-motion.gdshaderinc", "scavenge/habitat-veil.gdshader",
         "scavenge/mineral-growth-1-v1.png", "scavenge/mineral-growth-2-v1.png", "scavenge/survey-equipment-v1.png",

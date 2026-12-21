@@ -2397,6 +2397,7 @@ func _check_scavenge() -> void:
 	_check(not s.command_attack(), "the companion needs a moment between attacks")
 	_check_scavenge_aim(cfg)
 	_check_companion_attacks(cfg)
+	_check_arc_pistol(cfg)
 	_check_ember_bloom(cfg)
 	s.enemies.erase(far)
 	for i in 20:
@@ -3690,7 +3691,7 @@ func _check_field_duo(cfg: Dictionary) -> void:
 	var brute := run._spawn("brute", Vector2(15, 10), true)
 	brute.hp = 60.0
 	brute.shield = 20.0
-	run._damage(brute, 20.0, true, true)
+	run._damage(brute, 20.0, true, ScavengeSim.Strike.SUPPORT)
 	run._damage(brute, 300.0, true)
 	run._kill(brute)
 	_check(run.support_xp == int(Game.enemies.crawler.xp) - 1 + roundi(Game.enemies.brute.xp * 0.25),
@@ -3726,8 +3727,9 @@ func _check_companion_attacks(cfg: Dictionary) -> void:
 	s.enemies.clear()
 	var target := s._spawn("brute", s.pos + Vector2(6, 0), true)
 	s.step(0.05, Vector2.ZERO, 0, 0, true)
-	_check(not s.command_attack() and s.pending_cast.is_empty() and target.hp == target.max_hp,
-		"the pilot cannot attack without a companion")
+	_check(not s.command_attack() and s.pending_cast.is_empty() and target.hp < target.max_hp,
+		"the pilot can fire the Arc Pistol independently of a special")
+	target.hp = target.max_hp
 	for element in TYPE_CYCLE:
 		s.companion = {"type": element}
 		s.companion_at = s.pos + Vector2(1, -2)
@@ -3769,6 +3771,46 @@ func _check_companion_attacks(cfg: Dictionary) -> void:
 	_check(casts == 4, "holding the command repeats Star Pulse at its own cadence")
 	s.rule = cfg.region_rules.transition
 	_check(is_equal_approx(s.attack_interval(), s.attack.cooldown * 1.2), "magnetic fields slow the companion's cadence")
+
+
+func _check_arc_pistol(cfg: Dictionary) -> void:
+	var s := ScavengeSim.new(cfg, 144)
+	s.level.grid.fill(1)
+	s.level.grade_axis = Vector2.ZERO
+	s.level.lander_at = Vector2.INF
+	s.pos = Vector2(10, 10)
+	s.yaw = 0.0
+	s.pitch = 0.0
+	s.enemies.clear()
+	s.companion = {"type": "alkali"}
+	s.support = {"type": "noble"}
+	var target := s._spawn("brute", Vector2(16, 10), true)
+	var nearby := s._spawn("brute", Vector2(16, 11.5), true)
+	target.hp = 1.0
+	s.step(1.0 / 60.0, Vector2.ZERO, 0, 0, true)
+	_check(s.pending_cast.event.id == target.id and s.kills == 1 and not target.has("lead_damage")
+		and s.events.any(func(e): return e.type == "kill" and not e.companion and not e.automatic),
+		"the pistol can finish the marked enemy before its special lands")
+	s._land_cast()
+	_check(nearby.hp < nearby.max_hp and s.kills == 1 and s.companion_xp + s.support_xp == cfg.kinds.brute.xp
+		and absi(s.companion_xp - s.support_xp) <= 1, "a pistol-only kill splits one reward and preserves the incoming bloom")
+	s.enemies.clear()
+	var shots := 1
+	var casts_while_venting := 0
+	for i in 260:
+		s.step(1.0 / 60.0, Vector2.ZERO, 0, 0, true)
+		for event in s.events:
+			if event.type == "pistol_shot":
+				shots += 1
+			if event.type == "companion_attack" and s.overheated:
+				casts_while_venting += 1
+		if shots == 11:
+			break
+	_check(shots == 11 and casts_while_venting > 0 and not s.overheated and is_equal_approx(s.pistol_heat, cfg.pistol.heat_per_shot),
+		"holding fires ten pistol pulses, keeps casting through venting and resumes fire automatically")
+	for i in 60:
+		s.step(1.0 / 60.0, Vector2.ZERO)
+	_check(s.pistol_heat == 0.0, "the pistol cools while released")
 
 
 func _check_ember_bloom(cfg: Dictionary) -> void:

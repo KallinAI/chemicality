@@ -110,6 +110,9 @@ var operation_notice_until := 0.0
 var toast: Label
 var toast_time := 0.0
 var cells_label: Label
+var pistol_status: Label
+var heat_meter: ColorRect
+var pistol_target := Vector3.ZERO
 var hp_label: Label
 var displayed_hp := -1.0
 var objective_panel: Panel
@@ -877,13 +880,18 @@ func _burst(at: Vector3, col: Color, amount: int, size: float, speed: float, dir
 	effects.append({"node": particles, "life": 0.6, "total": 0.6})
 
 
-func _cast_impact(at: Vector3, rock: bool, crit: bool, floor_hit := false) -> void:
+func _cast_impact(ev: Dictionary) -> void:
+	var at: Vector3 = ev.at
+	var rock: bool = ev.type == "miss"
+	var floor_hit: bool = rock and ev.surface == "floor"
+	var crit: bool = ev.get("crit", false)
+	var tint := SHOT_COLOR if ev.get("pistol", false) else call_color
 	# Keep one light at the center when a bloom catches several creatures.
 	var primary := sim.time + 0.12 > impact_until or crit
 	if primary:
 		impact_until = sim.time + 0.12
 		impact_light.position = at + (Vector3.UP if floor_hit else at.direction_to(camera.position)) * 0.24
-		impact_light.light_color = call_color.lightened(0.28 if crit else 0.0)
+		impact_light.light_color = tint.lightened(0.28 if crit else 0.0)
 		impact_light.omni_range = 2.5 if crit else 1.65
 	if rock:
 		var spray := Vector3.UP if floor_hit else (at.direction_to(camera.position) + Vector3.UP * 0.8).normalized()
@@ -891,7 +899,7 @@ func _cast_impact(at: Vector3, rock: bool, crit: bool, floor_hit := false) -> vo
 		if primary:
 			sfx.play("step_right" if floor_hit else "step_left", 0.19 / (1.0 + at.distance_to(camera.position) * 0.18), 1.65)
 	else:
-		_burst(at, UI.WARN if crit else call_color, 11 if crit else 6, 0.041, 2.2)
+		_burst(at, UI.WARN if crit else tint, 11 if crit else 6, 0.041, 2.2)
 
 
 func _spark_burst(at: Vector3, col: Color, amount: int, size: float, speed: float) -> CPUParticles3D:
@@ -1036,6 +1044,15 @@ func _build_hud() -> void:
 		exposure_gauge.draw.connect(_draw_exposure)
 		hud.add_child(UI.place(exposure_gauge, 19, 144, 108, 7))
 
+	_hud_panel(Rect2(526, 279, 104, 32), SHOT_COLOR)
+	hud.add_child(UI.place(UI.label("ARC PISTOL", 8, UI.TEXT), 535, 282, 53, 13))
+	pistol_status = UI.label("", 7, UI.TEXT)
+	pistol_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	hud.add_child(UI.place(pistol_status, 585, 282, 36, 13))
+	hud.add_child(UI.place(UI.rect(UI.BORDER), 535, 298, 86, 5))
+	heat_meter = UI.rect(SHOT_COLOR)
+	hud.add_child(UI.place(heat_meter, 535, 298, 0, 5))
+
 	_hud_panel(Rect2(526, 314, 104, 36), UI.CHARGE)
 	hud.add_child(UI.place(UI.label("CELLS", 7, UI.DIM), 536, 319, 50, 12))
 	cells_label = UI.label("", 16, UI.CHARGE)
@@ -1130,6 +1147,8 @@ func _draw_cheer() -> void:
 ## Crosshair, hit markers, the health bar, extraction progress, and red edges when hurt (strongest
 ## on the side the hit came from).
 func _draw_effects() -> void:
+	if sim.time - sim.last_shot < 0.11:
+		_draw_pistol_shot()
 	_draw_cheer()
 	_draw_waypoint()
 	var c := reticle
@@ -1449,6 +1468,10 @@ func _update_hud() -> void:
 		displayed_hp = sim.hp
 		UI.set_text(hp_label, "%d HP" % ceili(sim.hp))
 		vitals_bar.queue_redraw()
+	UI.set_text(pistol_status, "VENTING" if sim.overheated else "HEAT")
+	heat_meter.color = UI.WARN if sim.overheated else SHOT_COLOR.lerp(UI.WARN, smoothstep(0.55, 0.95, sim.pistol_heat))
+	heat_meter.size.x = 86.0 * sim.pistol_heat
+	pistol_status.modulate = heat_meter.color
 	UI.set_text(cells_label, "%d" % sim.cells)
 	var pad := sim.active_relay()
 	pad_label.visible = pad >= 0
@@ -1544,7 +1567,7 @@ func _route_hint(target: Vector2) -> String:
 func _show_orders() -> void:
 	if touchdown:
 		if sim.mission_ready():
-			_set_objective("Power up the field radio", _route_hint(sim.exit_pos()) + "   ·   Left-click for " + sim.attack.name)
+			_set_objective("Power up the field radio", _route_hint(sim.exit_pos()) + "   ·   Left-click for pistol + " + sim.attack.name)
 		else:
 			_set_objective("Recover the power pack", "WASD to move   ·   " + _route_hint(power_pack))
 		return
@@ -1953,6 +1976,8 @@ func _react(ev: Dictionary) -> void:
 				sprites[ev.id].flash_shield(ev.at, sim.time)
 			_burst(ev.at, support_color, 8, 0.046, 1.85)
 			sfx.play("hit", 0.45, 1.41)
+		"pistol_shot":
+			pistol_target = ev.at
 		"command_blocked":
 			special.blocked(sim)
 			companion_report_until = sim.time
@@ -1981,7 +2006,7 @@ func _react(ev: Dictionary) -> void:
 			sfx.play("crit" if marker_crit else "hit", 0.8)
 			marker = 0.18 if marker_crit else 0.12
 			marker_kill = false
-			_cast_impact(ev["at"], false, marker_crit)
+			_cast_impact(ev)
 		"level_up":
 			var member := sim.support if ev.support else sim.companion
 			var power := sim.support_power if ev.support else sim.companion_power
@@ -2003,7 +2028,7 @@ func _react(ev: Dictionary) -> void:
 			_dying(ev)
 			_pickup_node(ev["drop"], ev)
 		"miss":
-			_cast_impact(ev["at"], true, false, ev.surface == "floor")
+			_cast_impact(ev)
 		"hurt":
 			sfx.play("hurt")
 			if not sim.wild.is_empty() and not sim.wild["calmed"]:
@@ -2249,6 +2274,31 @@ func _aim_camera() -> void:
 
 func _project(point: Vector3) -> Vector2:
 	return camera.unproject_position(point) * SCREEN_SIZE / world_view.get_visible_rect().size
+
+
+func _draw_pistol_shot() -> void:
+	if camera.is_position_behind(pistol_target):
+		return
+	var start := Vector2(465, 310)
+	if _showing_pilot():
+		var muzzle := pilot.port.global_position
+		if camera.is_position_behind(muzzle):
+			return
+		start = _project(muzzle)
+	var end := _project(pistol_target)
+	var fade := 1.0 - (sim.time - sim.last_shot) / 0.11
+	var tip := end.move_toward(start, 5.0)
+	var bolt := PackedVector2Array([start])
+	var side := start.direction_to(tip).orthogonal()
+	for i in range(1, 12):
+		var u := i / 12.0
+		var bend := sin(i * 17.2 + fade * 8.0) * 2.1 * sin(PI * u) * fade
+		bolt.append(start.lerp(tip, u) + side * bend)
+	bolt.append(tip)
+	effects_layer.draw_polyline(bolt, Color(SHOT_COLOR, 0.40 * fade), 3.5, true)
+	effects_layer.draw_polyline(bolt, Color(SHOT_COLOR.lightened(0.75), fade), 1.2, true)
+	effects_layer.draw_circle(start, 11.0 * fade, Color(SHOT_COLOR, 0.34 * fade), true, -1.0, true)
+	effects_layer.draw_circle(start, 4.0 * fade, Color(Color.WHITE, fade), true, -1.0, true)
 
 
 func _showing_pilot() -> bool:
@@ -2726,7 +2776,8 @@ class LeadSpecial:
 		meter.position = Vector2(19, 283)
 		meter.size.y = 2
 		hud.add_child(meter)
-		cue.text = "Aim and left-click for %s’s special   ·   Hold to repeat" % sim.companion.name
+		var lead := "%s’s" % sim.companion.name if sim.companion.name.length() <= 8 else "your lead’s"
+		cue.text = "One left-click fires your pistol + %s special  ·  Hold to repeat" % lead
 		cue.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		hud.add_child(UI.place(cue, 144, 285, 352, 18))
 
@@ -2878,7 +2929,7 @@ func _pause() -> void:
 	_view_button(box, 346, 94, 122)
 	box.add_child(UI.place(UI.wrap_label("Turn back with %d of %d cells and all companion XP." % [floori(sim.cells * float(Game.scavenge["death_keep"])), sim.cells], 296, 8, UI.DIM), 172, 134, 296, 30))
 	_look_control(box, 172)
-	box.add_child(UI.place(UI.label("Left-click for %s. Hold to repeat." % sim.attack.name, 9, call_color), 172, 149, 296, 17))
+	box.add_child(UI.place(UI.label("Left-click for Arc Pistol + %s. Hold to repeat." % sim.attack.name, 9, call_color), 172, 149, 296, 17))
 	if sim.attack_rank > 0:
 		var upgrade: Dictionary = sim.attack["upgrades"][sim.attack_rank - 1]
 		box.add_child(UI.place(UI.wrap_label("%s  ·  %s" % [upgrade["name"], upgrade["tip"]], 296, 8, UI.WARN), 172, 201, 296, 31))

@@ -4,7 +4,7 @@ shader_type spatial;
 // Keep a broad sky reflection even in the deep shadow of the pilot's mantle.
 uniform sampler2D painting : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D wear : filter_linear_mipmap, repeat_enable;
-uniform bool molten = false;
+uniform vec3 aim_ray = vec3(0.0);
 uniform bool luminous = false;
 uniform float energy = 0.85;
 uniform float heat = 0.0;
@@ -17,6 +17,12 @@ void vertex() {
 }
 
 void fragment() {
+	if (aim_ray.z < 0.0) {
+		float gap = distance(normalize(VERTEX), aim_ray);
+		float coverage = smoothstep(0.035, 0.13, gap);
+		float threshold = fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715))));
+		if (coverage <= threshold) { discard; }
+	}
 	vec3 dye = COLOR.rgb;
 	if (OUTPUT_IS_SRGB) {
 		dye = 1.055 * pow(max(dye, vec3(0.0005)), vec3(1.0 / 2.4)) - 0.055;
@@ -29,16 +35,7 @@ void fragment() {
 	float glint = pow(max(0.0, dot(reflection, normalize(vec3(-0.53, 0.74, 0.45)))), 10.0);
 	float rim = pow(1.0 - face, 3.0);
 	vec3 light;
-	if (molten) {
-		vec2 crust_uv = (local.xy + local.z * vec2(0.46, -0.72)) * 2.35;
-		float veins = texture(wear, crust_uv + 0.005 * sin(TIME * 2.7)).r;
-		float cracks = smoothstep(0.409, 0.484, veins);
-		float hot = smoothstep(0.1, 0.99, face) * 0.75 + 0.28 * cracks;
-		light = mix(vec3(0.94, 0.10, 0.02), vec3(1.4, 0.81, 0.10), hot);
-		light = mix(light, vec3(1.55, 1.35, 0.68), smoothstep(0.76, 0.96, hot)) * energy;
-		ALBEDO = vec3(0.0);
-		ROUGHNESS = 0.26;
-	} else if (luminous) {
+	if (luminous) {
 		float wave = 0.5 + 0.5 * sin(TIME * 5.4 + local.z * 48.0 - local.x * 21.0);
 		vec3 crystal = mix(dye * (0.36 + 0.65 * face), art * 1.04 + dye * 0.06, mapped);
 		crystal = mix(crystal, vec3(1.0, 0.31, 0.08), smoothstep(0.60, 1.0, heat) * 0.54);

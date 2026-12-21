@@ -947,7 +947,8 @@ func _scavenge_run() -> void:
 	var mark: Vector3 = sim.trace_shot().at
 	await _tap_mouse(center)
 	var cast: Dictionary = run.companion_cast.event
-	check(sim.attack_cooldown > 0.0 and cast.get("type") == "companion_attack", "a click directs the companion")
+	check(sim.attack_cooldown > 0.0 and cast.get("type") == "companion_attack" and sim.pistol_heat > 0.0,
+		"a click fires the pistol and directs the companion")
 	if not cast.is_empty():
 		check(cast.from.is_equal_approx(origin) and cast.to.is_equal_approx(mark),
 			"the companion casts at the crosshair from its own position")

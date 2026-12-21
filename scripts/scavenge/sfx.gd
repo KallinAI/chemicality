@@ -59,6 +59,11 @@ func end_field(extracted: bool) -> void:
 
 func react(ev: Dictionary) -> void:
 	match ev.type:
+		"pistol_shot":
+			score.hush()
+			play("shot", 0.75)
+		"overheat":
+			play("overheat", 0.6)
 		"companion_attack", "hurt", "windup", "ambush", "wave", "fuse":
 			score.hush()
 		"companion_call", "calmed":

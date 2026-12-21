@@ -71,7 +71,7 @@ var companion: Dictionary = {}:
 		companion_cooldown = 0.0
 		companion_at = pos
 
-enum Strike { DIRECTED, COVER, SUPPORT }
+enum Strike { DIRECTED, COVER, SUPPORT, PISTOL }
 const SUPPORT_INTERVAL := 0.64
 const SUPPORT_DAMAGE := 7.0
 var support: Dictionary = {}:
@@ -117,6 +117,9 @@ var velocity := Vector2.ZERO
 ## Intentional movement after collision, excluding knockback and beacon correction.
 var walk_delta := Vector2.ZERO
 var attack_cooldown := 0.0
+var last_shot := -10.0
+var pistol_heat := 0.0
+var overheated := false
 var pending_cast: Dictionary = {}
 var regroup_until := -1.0
 var hurt_time := 0.0
@@ -493,6 +496,12 @@ func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false, req
 	if request_dash:
 		dash(move)
 	attack_cooldown = maxf(0.0, attack_cooldown - dt)
+	if overheated:
+		pistol_heat = maxf(0.0, pistol_heat - float(cfg.pistol.vent_rate) * dt)
+		overheated = pistol_heat > 0.0
+	elif pistol_heat > 0.0:
+		var cooling := clampf(time - last_shot - float(cfg.pistol.cool_delay), 0.0, dt)
+		pistol_heat = maxf(0.0, pistol_heat - float(cfg.pistol.cool_rate) * cooling)
 	hurt_time = maxf(0.0, hurt_time - dt)
 	dash_ready = maxf(0.0, dash_ready - dt)
 	_untouchable = maxf(0.0, _untouchable - dt)
@@ -502,7 +511,12 @@ func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false, req
 	if not pending_support.is_empty() and time >= pending_support.lands:
 		_land_cast(true)
 	if fire:
-		command_attack()
+		var directed := command_attack()
+		if not overheated and time - last_shot >= cfg.pistol.cooldown:
+			# Share the mark before recoil or a lethal shot can change the target.
+			_fire_pistol(pending_cast.trace if directed else trace_shot())
+			if not directed:
+				_alert_nearby()
 	var hostile_dt := dt * 0.5 if active_skill == "Stillness" else dt
 	_update_enemies(hostile_dt)
 	_update_projectiles(hostile_dt)
@@ -933,10 +947,31 @@ func command_attack() -> bool:
 	companion_target = Vector2(at.x, at.z)
 	attack_cooldown = attack_interval()
 	companion_cooldown = attack_cooldown + 0.35
+	_alert_nearby()
+	return true
+
+
+func _fire_pistol(mark: Dictionary) -> void:
+	var pistol: Dictionary = cfg.pistol
+	last_shot = time
+	pistol_heat = minf(1.0, pistol_heat + float(pistol.heat_per_shot))
+	events.append({"type": "pistol_shot", "at": mark.at})
+	if is_equal_approx(pistol_heat, 1.0):
+		overheated = true
+		events.append({"type": "overheat"})
+	if not mark.target.is_empty():
+		var origin := eye_position()
+		var ray := sight_direction()
+		var shot := {"at": mark.at, "ray": ray, "target": mark.target, "crit": _weak_spot(mark.target, origin, ray, pistol)}
+		_hit(shot, origin, pistol, Strike.PISTOL)
+	elif mark.surface in ["wall", "floor"]:
+		events.append({"type": "miss", "surface": mark.surface, "at": mark.at - sight_direction() * 0.035, "pistol": true})
+
+
+func _alert_nearby() -> void:
 	for e in enemies:
 		if not e["awake"] and not e.get("mission_reserve", false) and pos.distance_to(e["pos"]) < float(cfg["sight"]) * 0.6 and level.line_of_sight(pos, e["pos"]):
 			e["awake"] = true
-	return true
 
 
 func _land_cast(from_support := false) -> void:
@@ -950,9 +985,13 @@ func _land_cast(from_support := false) -> void:
 	var origin: Vector3 = cast.event.from
 	if not target.is_empty():
 		if target not in enemies:
-			return
-		# Track a moving body, including a diving Shardwing, but stop at new cover.
-		trace.at = level.on_floor(target.pos, aim_height(target)) + trace.offset
+			# A pistol finisher still leaves a point for the incoming bloom to burst.
+			if from_support or not cast.profile.has("bloom_radius"):
+				return
+			trace.target = {}
+		else:
+			# Track a moving body, including a diving Shardwing, but stop at new cover.
+			trace.at = level.on_floor(target.pos, aim_height(target)) + trace.offset
 		trace.ray = origin.direction_to(trace.at)
 		var distance := origin.distance_to(trace.at)
 		var stop := _static_stop(origin, trace.ray, distance)
@@ -961,7 +1000,7 @@ func _land_cast(from_support := false) -> void:
 		cast.event.to = trace.at
 	if from_support:
 		if not trace.target.is_empty():
-			var shielded := _damage(target, _ranged_damage(origin, target, cast.damage), false, true)
+			var shielded := _damage(target, _ranged_damage(origin, target, cast.damage), false, Strike.SUPPORT)
 			target.flash = 0.1
 			events.append({"type": "support_hit", "id": target.id, "at": trace.at, "shielded": shielded})
 			if target.hp <= 0.0:
@@ -973,7 +1012,7 @@ func _land_cast(from_support := false) -> void:
 func _resolve_impact(trace: Dictionary, origin: Vector3, profile: Dictionary) -> void:
 	if trace.surface == "":
 		return
-	if trace.target.is_empty() and trace.surface != "equipment":
+	if trace.surface in ["wall", "floor"]:
 		events.append({"type": "miss", "surface": trace.surface, "at": trace.at - trace.ray * 0.035})
 	if not profile.has("bloom_radius"):
 		if not trace.target.is_empty():
@@ -1001,7 +1040,7 @@ func _resolve_impact(trace: Dictionary, origin: Vector3, profile: Dictionary) ->
 			continue
 		nearby[enemy.id] = {"target": enemy, "at": point, "ray": direction, "splash": true}
 	if not trace.target.is_empty():
-		_hit(trace, origin, profile, nearby)
+		_hit(trace, origin, profile, Strike.DIRECTED, nearby)
 	for secondary: Dictionary in nearby.values():
 		_hit(secondary, origin, profile)
 
@@ -1021,7 +1060,7 @@ func _ranged_damage(origin: Vector3, target: Dictionary, amount: float) -> float
 	return amount
 
 
-func _hit(trace: Dictionary, origin: Vector3, profile: Dictionary, nearby := {}) -> void:
+func _hit(trace: Dictionary, origin: Vector3, profile: Dictionary, source := Strike.DIRECTED, nearby := {}) -> void:
 	var target: Dictionary = trace.target
 	var crit := bool(trace.get("crit", false))
 	var base_damage := _ranged_damage(origin, target, float(profile.damage))
@@ -1029,7 +1068,7 @@ func _hit(trace: Dictionary, origin: Vector3, profile: Dictionary, nearby := {})
 	var dealt := base_damage * (float(profile.weak_mult) if crit else 1.0)
 	if splash:
 		dealt *= float(profile.bloom_share)
-	var shielded := _damage(target, dealt, crit)
+	var shielded := _damage(target, dealt, crit, source)
 	target["flash"] = 0.1
 	target["awake"] = true
 	target["hits"] += 1
@@ -1049,7 +1088,8 @@ func _hit(trace: Dictionary, origin: Vector3, profile: Dictionary, nearby := {})
 		target["rush_ready"] = float(rush["every"])
 		target["hits"] = 0
 		events.append({"type": "rush", "id": target["id"]})
-	events.append({"type": "hit", "id": target["id"], "at": trace["at"], "crit": crit, "shielded": shielded, "splash": splash})
+	events.append({"type": "hit", "id": target["id"], "at": trace["at"], "crit": crit, "shielded": shielded,
+		"splash": splash, "pistol": source == Strike.PISTOL})
 	if not splash and (rule_is("conductive") or profile.has("arc_share")):
 		# One jump per hit. A conductive province carries a spark a little farther.
 		var next = null
@@ -1064,19 +1104,19 @@ func _hit(trace: Dictionary, origin: Vector3, profile: Dictionary, nearby := {})
 				best = gap
 				next = e
 		if next != null:
-			_damage(next, dealt * share, false)
+			_damage(next, dealt * share, false, source)
 			next["flash"] = 0.1
 			next["awake"] = true
 			events.append({"type": "arc", "from": trace["at"], "to": level.on_floor(next["pos"], aim_height(next, 0.60)), "id": next["id"]})
 			if next["hp"] <= 0.0:
-				_kill(next)
+				_kill(next, source)
 	if target["hp"] <= 0.0:
-		_kill(target)
+		_kill(target, source)
 
 
 ## Takes `amount` off a creature, through its shield first if it has one: a shield shrugs off most of
 ## an ordinary hit, but a weak-spot hit lands in full. Returns whether a shield took the hit.
-func _damage(target: Dictionary, amount: float, crit: bool, from_support := false) -> bool:
+func _damage(target: Dictionary, amount: float, crit: bool, source := Strike.DIRECTED) -> bool:
 	var shielded: bool = target.shield > 0.0
 	var absorbed := 0.0
 	if shielded:
@@ -1087,9 +1127,9 @@ func _damage(target: Dictionary, amount: float, crit: bool, from_support := fals
 		amount = (amount * efficiency - absorbed) / efficiency
 		if target.shield <= 0.0:
 			events.append({"type": "shield_break", "id": target.id, "at": target.pos, "height": target.get("altitude", 0.7)})
-	if not support.is_empty():
+	if not support.is_empty() and source != Strike.PISTOL:
 		# Count only shield and health actually removed, excluding overkill.
-		var key := "support_damage" if from_support else "lead_damage"
+		var key := "support_damage" if source == Strike.SUPPORT else "lead_damage"
 		target[key] = float(target.get(key, 0.0)) + absorbed + minf(amount, target.hp)
 	target.hp -= amount
 	return shielded
@@ -1108,7 +1148,8 @@ func _award_xp(enemy: Dictionary) -> void:
 			var assist := float(enemy.get("support_damage", 0.0))
 			var damage := assist + float(enemy.get("lead_damage", 0.0))
 			# Even a one-shot trains both partners, without creating extra XP.
-			share = clampi(roundi(total * assist / maxf(damage, 0.001)), 1, total - 1)
+			var fraction := assist / damage if damage > 0.0 else 0.5
+			share = clampi(roundi(total * fraction), 1, total - 1)
 	if companion.level < cap:
 		companion_xp += total - share
 		if Evolution.add_xp(cfg.economy, companion, total - share) > 0:
@@ -1126,7 +1167,7 @@ func _kill(e: Dictionary, source := Strike.DIRECTED) -> void:
 	kills += 1
 	_award_xp(e)
 	var cell := _add_pickup("cell", _cell_landing(e), int(e["cells"]))
-	events.append({"type": "kill", "companion": true, "automatic": source != Strike.DIRECTED, "support": source == Strike.SUPPORT,
+	events.append({"type": "kill", "companion": source != Strike.PISTOL, "automatic": source in [Strike.COVER, Strike.SUPPORT], "support": source == Strike.SUPPORT,
 		"id": e.id, "pos": e.pos, "kind": e.kind, "altitude": aim_height(e), "drop": cell})
 	if rule_is("volatile"):
 		fuses.append({"id": e["id"], "pos": e["pos"], "fuse": float(rule["fuse"])})

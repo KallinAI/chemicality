@@ -41,12 +41,13 @@ func check_commands(first_person: bool) -> void:
 	check(sim.companion.model == "Ne" and sim.attack.name == "Star Pulse" and special.attack.text == sim.attack.name
 		and special.key.text == "LEFT CLICK" and field.lead_card.status.text.contains("Auto"),
 		"the lead card separates the left-click attack from automatic fire")
-	check(special.cue.visible and special.cue.text.contains(sim.companion.name) and special.cue.text.contains("Hold to repeat"),
-		"the opening hint teaches the selected lead's command")
+	check(special.cue.visible and special.cue.text.contains("pistol") and special.cue.text.contains(sim.companion.name)
+		and special.cue.text.contains("Hold to repeat"), "the opening hint teaches both actions on the same click")
 	check(field.lead_card.level.text == "LV %d" % sim.companion.level and field.lead_card.progress.text == game.xp_progress(sim.companion),
 		"the HUD shows the selected companion's level and XP")
 	check(field._showing_pilot() != first_person, "the camera choice survives partner selection")
-	var gestures := false
+	var aiming := false
+	var shots := 0
 	var launches := 0
 	var visible_cast := false
 	var click := InputEventMouseButton.new()
@@ -56,7 +57,8 @@ func check_commands(first_person: bool) -> void:
 	click.pressed = false
 	field._input(click)
 	field._process(STEP)
-	check(not sim.pending_cast.is_empty(), "a quick click between frames still commands one attack")
+	check(not sim.pending_cast.is_empty() and sim.last_shot == sim.time and field.pistol_target == sim.pending_cast.trace.at
+		and field.heat_meter.size.x > 0.0, "a quick click between frames fires both attacks at the same mark")
 	check(special.cue.text == "%s used Star Pulse" % sim.companion.name and special.cue.visible
 		and special.charge < 1.0 and field.lead_card.status.text.contains("Special"),
 		"a tap names the attack that actually launched and starts its recharge")
@@ -69,15 +71,17 @@ func check_commands(first_person: bool) -> void:
 	for frame in 30:
 		field._process(STEP)
 		if not first_person:
-			gestures = gestures or field.pilot.ready_pose > 0.9
+			aiming = aiming or field.pilot.ready_pose > 0.9
 		for event in sim.events:
+			if event.type == "pistol_shot":
+				shots += 1
 			if event.type == "companion_attack":
 				launches += 1
 				check(event.from.distance_to(sim.cast_origin()) < 0.4 and not event.from.is_equal_approx(sim.eye_position()),
 					"the cast originates at the companion")
 		visible_cast = visible_cast or (field.companion_cast.origin.is_finite() and field.companion_cast.multimesh.visible_instance_count > 0)
 	check(launches >= 3 and visible_cast, "holding the command produces repeated visible casts")
-	check(first_person or gestures, "the pilot raises an empty hand to signal")
+	check(shots >= 3 and (first_person or aiming), "the pilot raises the pistol and keeps firing")
 	click.pressed = false
 	field._input(click)
 	for frame in 20:
@@ -93,8 +97,8 @@ func check_commands(first_person: bool) -> void:
 	click.pressed = true
 	field._input(click)
 	field._process(STEP)
-	check(sim.pending_cast.is_empty() and special.cue.text.contains("clear shot") and special.charge == 1.0,
-		"a blocked command explains the obstruction without showing a spent special")
+	check(sim.pending_cast.is_empty() and special.cue.text.contains("clear shot") and special.charge == 1.0
+		and sim.last_shot == sim.time, "a blocked special explains the obstruction while the pilot still fires")
 	sim.static_impact = impact
 	for frame in 6:
 		field._process(STEP)
@@ -281,8 +285,8 @@ func run() -> void:
 	var to_pilot: Vector3 = sim.eye_position() - field.camera.position
 	var setback: float = to_pilot.dot(sim.sight_direction())
 	check(setback >= 1.9 and setback <= 2.4, "Expected a close shoulder view in the open")
-	check(field.pilot.glove.get_child_count() == 0 and field.pilot.hand.get_child_count() == 0,
-		"the pilot carries nothing in either glove")
+	check(field.pilot.pistol.get_parent() == field.pilot.glove and field.pilot.pistol.is_ancestor_of(field.pilot.port)
+		and field.pilot.hand.get_child_count() == 0, "the pilot carries the Arc Pistol and keeps a hand free to cheer")
 	var hit: Vector3 = sim.trace_shot().at
 	var screen: Vector2 = field.reticle * field.world_view.get_visible_rect().size / field.SCREEN_SIZE
 	var ray: Vector3 = field.camera.project_ray_normal(screen)
