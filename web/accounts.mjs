@@ -42,9 +42,10 @@ export function checkUsername(text) {
 
 const bearer = request => request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
 
-export async function sessionAccount(db, token, now) {
+export async function sessionAccount(db, token, now, column = "save_key") {
+  if (!["save_key", "expedition_save_key", "chain_save_key"].includes(column)) throw new Error("Unknown save slot");
   if (!isSessionToken(token)) return null;
-  return db.prepare(`SELECT a.id, a.email, a.save_key, a.username FROM sessions s JOIN accounts a ON a.id = s.account_id
+  return db.prepare(`SELECT a.id, a.email, a.${column} AS save_key, a.username FROM sessions s JOIN accounts a ON a.id = s.account_id
     WHERE s.key = ? AND s.expires_at > ?`).bind(await sha256Hex(token), now).first();
 }
 
@@ -83,11 +84,11 @@ export async function verifyGoogleToken(idToken, clientId, now, send = fetch) {
   return normalizeEmail(claims.email);
 }
 
-function linkEmail(link) {
-  const text = `Open this link to sign in to Chemicality and load your cloud save:\n\n${link}\n\nIt works once and expires in 15 minutes. If you didn't ask for it, ignore this email.`;
+function linkEmail(link, title) {
+  const text = `Open this link to sign in to ${title} and load your cloud save:\n\n${link}\n\nIt works once and expires in 15 minutes. If you didn't ask for it, ignore this email.`;
   const html = `<div style="font-family:Arial,sans-serif;font-size:16px;line-height:1.5;color:#1b2a30">
-<p>Open this link to sign in to <b>Chemicality</b> and load your cloud save:</p>
-<p><a href="${link}" style="display:inline-block;padding:12px 20px;background:#e2bf82;color:#0b141c;text-decoration:none;border-radius:4px;font-weight:bold">Sign in to Chemicality</a></p>
+<p>Open this link to sign in to <b>${title}</b> and load your cloud save:</p>
+<p><a href="${link}" style="display:inline-block;padding:12px 20px;background:#e2bf82;color:#0b141c;text-decoration:none;border-radius:4px;font-weight:bold">Sign in to ${title}</a></p>
 <p style="color:#5b6b70;font-size:14px">It works once and expires in 15 minutes. If you didn't ask for it, ignore this email.</p></div>`;
   return {text, html};
 }
@@ -106,6 +107,8 @@ export async function handleAuth(request, env, now = Date.now(), send = fetch) {
     const google = new URL("https://accounts.google.com/o/oauth2/v2/auth");
     google.search = new URLSearchParams({client_id: env.GOOGLE_CLIENT_ID, redirect_uri: SITE + "/auth/google.html",
       response_type: "id_token", scope: "openid email", nonce, prompt: "select_account"}).toString();
+    const game = url.searchParams.get("game");
+    if (["chemicality", "chain-reaction"].includes(game)) google.searchParams.set("state", game);
     return Response.redirect(google.href, 302);
   }
   if (url.pathname === "/api/auth/me" && request.method === "GET") {
@@ -140,10 +143,12 @@ export async function handleAuth(request, env, now = Date.now(), send = fetch) {
         const token = newToken("e_");
         await db.prepare("INSERT INTO email_links (key, email, created_at, expires_at) VALUES (?, ?, ?, ?)")
           .bind(await sha256Hex(token), email, now, now + LINK_MS).run();
-        const message = linkEmail(`${SITE}/auth/email.html?t=${token}`);
+        const game = ["chemicality", "chain-reaction"].includes(data.game) ? data.game : "";
+        const title = game === "chain-reaction" ? "Chain Reaction" : "Chemicality";
+        const message = linkEmail(`${SITE}/auth/email.html?t=${token}` + (game ? "&game=" + game : ""), title);
         const sent = await send("https://api.resend.com/emails", {method: "POST",
           headers: {Authorization: "Bearer " + env.RESEND_API_KEY, "Content-Type": "application/json"},
-          body: JSON.stringify({from: "Chemicality <login@vanillak.games>", to: [email], subject: "Your Chemicality sign-in link", ...message})});
+          body: JSON.stringify({from: `${title} <login@vanillak.games>`, to: [email], subject: `Your ${title} sign-in link`, ...message})});
         return sent.ok ? reply(202, {ok: true}) : reply(502, {error: "Couldn't send the email"});
       }
       case "/api/auth/email/verify": {

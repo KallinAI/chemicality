@@ -12,6 +12,8 @@
       "/api/*",
       "/towers",
       "/towers/",
+      "/chain-reaction",
+      "/chain-reaction/builds/*",
       "/chemicality",
       "/chemicality/builds/*",
       "/towers/builds/*"

@@ -31,12 +31,15 @@ a:focus-visible { outline: 3px solid #b75812; outline-offset: 6px; }
 .header nav { display: flex; align-items: center; gap: 32px; font-size: 15px; font-weight: 700; }
 .header nav a { padding-block: 12px; }
 .header nav a:hover { color: var(--amber); }
-.games { padding-block: 56px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.games { padding-block: 48px; display: grid; gap: 24px; }
+.game-copy .genre { font-weight: 700; color: #97520c; margin-bottom: 6px; font-size: .9rem; }
+.game-copy { padding-block: 18px; }
 .game { display: grid; grid-template-columns: 270px minmax(0, 1fr) auto; align-items: center; gap: 32px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); overflow: hidden; }
-.game-art { height: 178px; overflow: hidden; }
+.game-art { min-height: 188px; height: 100%; overflow: hidden; }
 .game-art img { width: 100%; height: 100%; object-fit: cover; transition: transform .2s; }
 .game-art:hover img { transform: scale(1.03); }
-.game-copy h1 { font-family: Georgia, "Times New Roman", serif; font-size: 2.125rem; font-weight: 400; line-height: 1.1; letter-spacing: -.035em; margin: 0 0 10px; }
+.game-copy h2 { font-family: Georgia, "Times New Roman", serif; font-size: 2.125rem; font-weight: 400; line-height: 1.1; letter-spacing: -.035em; margin: 0 0 10px; }
 .game-copy p { color: var(--muted); line-height: 1.5; margin: 0; }
 .play, .button { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 13px 25px; color: var(--cream); background: var(--cocoa); border-radius: 6px; font-size: 1rem; font-weight: 700; }
 .play { margin-right: 32px; padding-block: 16px; border-radius: 8px; white-space: nowrap; }
@@ -61,7 +64,7 @@ a:focus-visible { outline: 3px solid #b75812; outline-offset: 6px; }
   .header { grid-template-columns: 1fr auto; padding-block: 22px; gap: 20px; }
   .tagline { grid-column: 1 / -1; grid-row: 2; text-align: left; }
 }
-@media (max-width: 700px) {
+@media (max-width: 760px) {
   .wrap { width: calc(100% - 40px); }
   .header { padding-block: 22px 24px; gap: 22px 15px; }
   .brand { gap: 5px; }
@@ -72,9 +75,9 @@ a:focus-visible { outline: 3px solid #b75812; outline-offset: 6px; }
   .tagline { font-size: 23px; }
   .games { padding-block: 30px; }
   .game { grid-template-columns: 1fr; gap: 0; }
-  .game-art { height: 160px; }
+  .game-art { min-height: 0; height: auto; aspect-ratio: 16 / 9; }
   .game-copy { padding: 23px 24px 0; }
-  .game-copy h1 { font-size: 31px; margin-bottom: 8px; }
+  .game-copy h2 { font-size: 31px; margin-bottom: 8px; }
   .play { margin: 20px 24px 24px; width: max-content; padding: 14px 22px; }
   .footer { padding-block: 18px 24px; }
 }

@@ -4,16 +4,20 @@
 // A signed-in browser keeps its session token where a sync code would go; the sign-in pages
 // (web/auth/) write it with `fresh` set, and the first start() decides which save to keep.
 export const STATE_KEY = "vanillak.chemicality.cloud-save.v1";
-const ENDPOINT = "/api/chemicality/save";
+export function stateKeyFor(game) {
+  return game ? `vanillak.${game}.cloud-save.v2` : STATE_KEY;
+}
 
-export function createCloudSaveClient({storage = null, fetch: send = globalThis.fetch,
+export function createCloudSaveClient({game = "", storage = null, fetch: send = globalThis.fetch,
   setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now} = {}) {
+  const root = game ? "/api/v2/" + game : "/api/chemicality";
+  const stateKey = stateKeyFor(game);
   const blank = () => ({code: "", account: "", base: 0, dirty: false, synced: 0, fresh: false});
   let state = blank();
   function load() {
     state = blank();
     try {
-      const saved = JSON.parse(storage?.getItem(STATE_KEY) || "null");
+      const saved = JSON.parse(storage?.getItem(stateKey) || "null");
       if (saved && typeof saved.code === "string" && Number.isInteger(saved.base)) state = {...state, ...saved};
     } catch { /* Fall back to an unlinked browser. */ }
   }
@@ -28,8 +32,8 @@ export function createCloudSaveClient({storage = null, fetch: send = globalThis.
 
   function persist() {
     try {
-      if (state.code) storage?.setItem(STATE_KEY, JSON.stringify(state));
-      else storage?.removeItem(STATE_KEY);
+      if (state.code) storage?.setItem(stateKey, JSON.stringify(state));
+      else storage?.removeItem(stateKey);
     } catch { /* Without storage the link lasts for this session only. */ }
   }
 
@@ -37,7 +41,7 @@ export function createCloudSaveClient({storage = null, fetch: send = globalThis.
     const headers = {};
     if (code) headers.Authorization = "Bearer " + code;
     if (body) headers["Content-Type"] = "application/json";
-    const response = await send(ENDPOINT, {
+    const response = await send(root + "/save", {
       method, headers, mode: "same-origin", credentials: "omit",
       body: body ? JSON.stringify(body) : undefined,
       keepalive: Boolean(keepalive && body && JSON.stringify(body).length < 60000),
@@ -206,7 +210,7 @@ export function createCloudSaveClient({storage = null, fetch: send = globalThis.
     async requestEmail(email) {
       try {
         const response = await send("/api/auth/email", {method: "POST", headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({email}), credentials: "omit", signal: AbortSignal.timeout(10000)});
+          body: JSON.stringify(game ? {email, game} : {email}), credentials: "omit", signal: AbortSignal.timeout(10000)});
         return {202: "sent", 400: "invalid", 429: "busy"}[response.status] ?? "unavailable";
       } catch {
         return "offline";
@@ -243,7 +247,7 @@ export function createCloudSaveClient({storage = null, fetch: send = globalThis.
     async leaderboard() {
       try {
         const headers = state.account ? {Authorization: "Bearer " + state.code} : {};
-        const response = await send("/api/chemicality/leaderboard", {headers, credentials: "omit", signal: AbortSignal.timeout(10000)});
+        const response = await send(root + "/leaderboard", {headers, credentials: "omit", signal: AbortSignal.timeout(10000)});
         if (!response.ok) throw new Error("Unavailable");
         return {result: "ok", text: await response.text()};
       } catch {
@@ -255,7 +259,7 @@ export function createCloudSaveClient({storage = null, fetch: send = globalThis.
     async dailyBoard(day) {
       try {
         const headers = state.account ? {Authorization: "Bearer " + state.code} : {};
-        const response = await send("/api/chemicality/daily?day=" + encodeURIComponent(day), {headers, credentials: "omit", signal: AbortSignal.timeout(10000)});
+        const response = await send(root + "/daily?day=" + encodeURIComponent(day), {headers, credentials: "omit", signal: AbortSignal.timeout(10000)});
         if (!response.ok) throw new Error("Unavailable");
         return {result: "ok", text: await response.text()};
       } catch {
@@ -267,7 +271,7 @@ export function createCloudSaveClient({storage = null, fetch: send = globalThis.
     async submitDaily(run) {
       if (!state.account) return {result: "off", text: ""};
       try {
-        const response = await send("/api/chemicality/daily", {method: "POST", headers: {Authorization: "Bearer " + state.code, "Content-Type": "application/json"},
+        const response = await send(root + "/daily", {method: "POST", headers: {Authorization: "Bearer " + state.code, "Content-Type": "application/json"},
           body: JSON.stringify(run), credentials: "omit", signal: AbortSignal.timeout(10000)});
         if (response.status === 401) { forget("signed-out"); return {result: "signed-out", text: ""}; }
         if (!response.ok) throw new Error("Unavailable");

@@ -4,7 +4,7 @@
 // WebGL shader compiles and browser input stalls.
 //
 //   node tools/web/browser_bench.mjs scavenge [--chapters=1,2,14]  field preparation and frame pacing
-//   node tools/web/browser_bench.mjs nav                           every screen, with NAV_CHECKs
+//   node tools/web/browser_bench.mjs split                         start both games and verify their guest saves
 //   node tools/web/browser_bench.mjs input                         camp, Set Out, pointer lock, walk and turn
 //
 // Options: --site=https://vanillak.games tests the live site instead of serving export/site;
@@ -13,7 +13,7 @@
 // Exits 0 when the mode completes without script errors or failed checks; the input mode also
 // fails on any frame over 100 ms or long task once the survivor is walking.
 import {spawn} from 'node:child_process';
-import {createReadStream, existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -25,15 +25,15 @@ const args = Object.fromEntries(process.argv.slice(3).map((a) => {
   return [k, v ?? true];
 }));
 const mode = process.argv[2];
-if (!['scavenge', 'nav', 'input'].includes(mode)) {
-  console.error('usage: browser_bench.mjs scavenge|nav|input [--chapters=1,2,14] [--site=URL] [--cpu=N] [--size=W,H] [--trace-shaders]');
+if (!['scavenge', 'split', 'input'].includes(mode)) {
+  console.error('usage: browser_bench.mjs scavenge|split|input [--chapters=1,2,14] [--site=URL] [--cpu=N] [--size=W,H] [--trace-shaders]');
   process.exit(2);
 }
 const size = String(args.size || '1280,720');
 const [width, height] = size.split(',').map(Number);
 const gameArgs = {
   scavenge: ['--scavenge-performance', `--perf-chapters=${args.chapters || '2,14'}`],
-  nav: ['--navigation-performance'],
+  split: [],
   input: ['--screen=hub', '--squad=Li,Na,Ne', '--trace-performance'],
 }[mode];
 
@@ -62,8 +62,8 @@ function serveExport() {
       for (const part of entry.chunks) res.write(readFileSync(join(site, part)));
       return res.end();
     }
-    if (path === '/chemicality/') {
-      const html = readFileSync(join(site, 'chemicality/index.html'), 'utf8');
+    if (path === '/chemicality/' || path === '/chain-reaction/') {
+      const html = readFileSync(join(site, path, 'index.html'), 'utf8');
       res.writeHead(200, {'Content-Type': 'text/html'});
       return res.end(html);
     }
@@ -136,7 +136,7 @@ try {
     }
     if (msg.method === 'Runtime.exceptionThrown') {
       const text = msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text;
-      // The scavenge and nav modes quit the game once they finish, and Godot's audio shutdown nulls
+      // The scavenge mode quits the game once they finish, and Godot's audio shutdown nulls
       // its AudioContext while a sample can still be pausing. Players never quit the web build.
       if (finished) console.log('ignored after the game quit: ' + text.split('\n')[0]);
       // Headless Chrome refuses pointer lock outside a user gesture; the input mode checks it directly.
@@ -151,13 +151,12 @@ try {
       if (t.phase === 'scavenge.ready') fieldReady = true;
       if (t.phase === 'frame.long' && settled) worstSettled = Math.max(worstSettled, t.duration_ms);
       if (/frame.long|scavenge.ready|deploy_ready|navigation.interactive|sample|warm_/.test(t.phase)) console.log(line.slice(0, 300));
-    } else if (/^(PERF|COMBAT|HITCH|NAV_CHECK|NAVIGATION|SHADER)/.test(line)) {
+    } else if (/^(PERF|COMBAT|HITCH|SHADER)/.test(line)) {
       console.log(line.slice(0, 300));
-      if (line.startsWith('NAV_CHECK FAIL')) fail(line);
     } else if (/SCRIPT ERROR|^ERROR/.test(line)) {
       fail(line.slice(0, 300));
     }
-    if (/PERF complete|NAVIGATION complete/.test(line)) finished = true;
+    if (/PERF complete/.test(line)) finished = true;
   };
   await call('Runtime.enable');
   await call('Page.enable');
@@ -172,30 +171,97 @@ try {
 const cfg=JSON.parse(tag.textContent);cfg.args=${JSON.stringify(['--', ...gameArgs])};tag.textContent=JSON.stringify(cfg);
 Object.defineProperty(window,'VanillaKRunLogs',{configurable:true,set(v){v.record=()=>{};Object.defineProperty(window,'VanillaKRunLogs',{value:v,writable:true})}});
 }).observe(document,{subtree:true,childList:true});`;
-  await call('Page.addScriptToEvaluateOnNewDocument', {source: (args['trace-shaders'] ? SHADER_TRACE : '') + LONG_TASKS + config});
-  await call('Page.navigate', {url});
-
-  if (mode === 'input') {
-    await call('Page.bringToFront');
-    await call('Emulation.setFocusEmulationEnabled', {enabled: true});
-    const scale = width / 640;
-    const click = async (x, y) => {
-      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-        await call('Input.dispatchMouseEvent', {type, x: x * scale, y: y * scale, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1});
+  await call('Page.addScriptToEvaluateOnNewDocument', {source: (args['trace-shaders'] ? SHADER_TRACE : '') + LONG_TASKS + (mode === 'split' ? '' : config)});
+  const scale = width / 640;
+  const click = async (x, y) => {
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+      await call('Input.dispatchMouseEvent', {type, x: x * scale, y: y * scale, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1});
+      await wait(55);
+    }
+  };
+  const capture = async (name) => {
+    if (!args.captures) return;
+    const {data} = await call('Page.captureScreenshot', {format: 'png'});
+    writeFileSync(join(args.captures, name + '.png'), Buffer.from(data, 'base64'));
+  };
+  await call('Page.bringToFront');
+  await call('Emulation.setFocusEmulationEnabled', {enabled: true});
+  if (mode === 'split') {
+    // Load the real release pages in the same fresh profile without dev flags.
+    const origin = new URL(url).origin;
+    for (const game of ['chain-reaction', 'chemicality']) {
+      await call('Page.navigate', {url: origin + '/' + game + '/'});
+      let ready = false;
+      for (let i = 0; i < 600 && !ready; i++) {
+        await wait(200);
+        ready = await evaluate(`location.pathname === '/${game}/' && !!window.VanillaKCloudSave?.available &&
+          !!document.querySelector('canvas') && !document.getElementById('loading')`);
       }
-    };
+      if (!ready) throw new Error(game + ' startup failed ' + await evaluate('document.body.innerText'));
+      await wait(1600);
+      await capture(game + '-title');
+      await click(320, 219); // Play as guest
+      await wait(800);
+      await capture(game + '-names');
+      await click(499, 302); // BEGIN
+      await wait(5400);
+      await capture(game + '-start');
+      const readSave = async (id) => (await call('Runtime.evaluate', {returnByValue: true, awaitPromise: true, expression: `
+        (async () => {
+          const dbName = 'vanillak.${id}.v2:/userfs';
+          const dbs = await indexedDB.databases();
+          if (!dbs.some(db => db.name === dbName)) return {missing: dbs.map(db => db.name)};
+          return new Promise(resolve => {
+            const open = indexedDB.open(dbName);
+            open.onsuccess = () => {
+              const db = open.result;
+              const files = db.transaction("FILE_DATA").objectStore("FILE_DATA");
+              const keys = files.getAllKeys();
+              keys.onsuccess = () => {
+                const path = keys.result.find(k => k.endsWith('/${id}.json'));
+                if (!path) { db.close(); return resolve({keys: keys.result.slice(-8)}); }
+                const read = files.get(path);
+                read.onsuccess = () => {
+                  db.close();
+                  if (!read.result) return resolve({empty: true});
+                  const save = JSON.parse(new TextDecoder().decode(read.result.contents));
+                  resolve({path, game: save.game, squad: save.machines?.length, route: save.route?.length});
+                };
+              };
+            };
+          });
+        })()`})).result?.value;
+      for (const id of (game === 'chemicality' ? ['chain-reaction', 'chemicality'] : [game])) {
+        const save = await readSave(id);
+        console.log('After starting', game, 'checking', id, save);
+        if (save?.game !== id || save.squad !== 3 || save.route !== 0) fail('unexpected guest save in ' + id);
+      }
+    }
+    finished = true;
+  } else if (mode === 'input') {
+    await call('Page.navigate', {url});
     const key = (k, code, keyCode, down) => call('Input.dispatchKeyEvent', {type: down ? 'keyDown' : 'keyUp', key: k, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode});
     for (let i = 0; i < 400 && !hubReady; i++) await wait(150);
     if (!hubReady) throw new Error('camp never became interactive');
     await wait(450);
-    await click(300, 55); // Set Out
+    await capture('camp');
+    await click(325, 22); // Train
+    await wait(1200);
+    await capture('training');
+    await click(536, 45); // Camp
+    await wait(1200);
+    await click(544, 330); // Survey
+    await wait(500);
+    await capture('survey');
+    await click(499, 280); // Choose the highlighted region
     for (let i = 0; i < 400 && !fieldReady; i++) await wait(150);
     if (!fieldReady) throw new Error('the field never finished preparing');
     await wait(1500);
     await evaluate('window.clickTime=performance.now();document.addEventListener("pointerlockchange",()=>console.log("LOCK after "+Math.round(performance.now()-clickTime)+" ms"));window.pre=[];window.prev=null;requestAnimationFrame(function f(t){if(prev!==null)pre.push(t-prev);prev=t;if(pre.length<100)requestAnimationFrame(f);else console.log("ENTRY worst frame "+Math.round(Math.max(...pre))+" ms over the first 100 frames")})');
+    await capture("mission");
     await click(502, 313); // the armory's deploy button
     await wait(500);
-    console.log('pointer lock', await evaluate('document.pointerLockElement?.id || "none"'));
+    if (await evaluate('document.pointerLockElement?.id') !== 'canvas') fail('deploy did not capture the pointer');
     settled = true;
     await evaluate('window.beginMove=performance.now();window.intervals=[];window.old=null;requestAnimationFrame(function f(t){if(old!==null)intervals.push(t-old);old=t;requestAnimationFrame(f)})');
     await key('w', 'KeyW', 87, true);
@@ -213,6 +279,7 @@ Object.defineProperty(window,'VanillaKRunLogs',{configurable:true,set(v){v.recor
     if (turning.long_tasks.length) fail(`${turning.long_tasks.length} long tasks while walking and turning`);
     finished = true;
   } else {
+    await call('Page.navigate', {url});
     for (let i = 0; i < 560 && !finished; i++) await wait(500);
   }
   console.log('long tasks (start ms, duration ms), last 18:', await evaluate('JSON.stringify(busy.slice(-18))'));

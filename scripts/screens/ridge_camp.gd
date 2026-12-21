@@ -8,7 +8,7 @@ const SignalLight = preload("res://scripts/presentation/ridge_signal.gd")
 
 signal set_out
 signal survey_requested
-signal squad_requested
+signal train_requested
 signal journal_requested
 signal guide_requested
 signal scavenge_requested
@@ -22,7 +22,7 @@ var settled := false
 var first_turn := false
 var observed := false
 var mission_button: Button
-var defense_button: Button
+var route_button: Button
 var map_button: Button
 var mission_id := ""
 var record_button: Button
@@ -46,7 +46,11 @@ func _ready() -> void:
 	add_child(UI.place(UI.label("WRECK CAMP", 17, UI.TEXT), 17, 8, 210, 23))
 	status = UI.label("", 8, Color("#a6dfde"))
 	add_child(UI.place(status, 18, 31, 315, 13))
-	_shortcut("Scavenge  ·  %d cells" % Game.cells(), scavenge_requested.emit, 379, 12, 117)
+	_shortcut("Train  ·  %d cells" % Game.cells(), train_requested.emit, 266, 12, 117)
+	var supply := _shortcut("Supply trip", scavenge_requested.emit, 390, 12, 106)
+	supply.disabled = Game.scavenge_regions().is_empty()
+	supply.tooltip_text = "Choose a region on the survey map first." if supply.disabled else "Search for wild companions and training cells."
+
 	_shortcut("Guide", guide_requested.emit, 503, 12, 57)
 	_shortcut("Menu", menu_requested.emit, 567, 12, 55)
 	map_button = _shortcut("Survey map", survey_requested.emit, 54, 76, 82, Vector2(95, 135))
@@ -67,8 +71,8 @@ func _ready() -> void:
 	add_child(UI.place(heading, 18, 309, 434, 17))
 	objective = UI.outlined(UI.wrap_label("", 438, 9, UI.TEXT))
 	add_child(UI.place(objective, 18, 328, 438, 24))
-	defense_button = UI.primary(UI.button("Assemble squad", squad_requested.emit, 10), UI.WARN)
-	add_child(UI.place(defense_button, 466, 314, 156, 32))
+	route_button = UI.primary(UI.button("Choose region", survey_requested.emit, 10), UI.WARN)
+	add_child(UI.place(route_button, 466, 314, 156, 32))
 	mission_button = UI.primary(UI.button("Rescue surveyor", set_out.emit, 10), UI.WARN)
 	add_child(UI.place(mission_button, 466, 314, 156, 32))
 	hide()
@@ -103,8 +107,8 @@ func open(returned := 0) -> void:
 	status.text = "%d / %d cores   ·   %s" % [Game.cores(), Game.type_order.size(), _ship_status()]
 	mission_id = Game.pending_field_id()
 	var mission := Game.field_mission(mission_id)
-	mission_button.visible = not mission.is_empty() or signal_received
-	defense_button.visible = not mission_button.visible
+	mission_button.visible = not mission.is_empty()
+	route_button.visible = not mission_button.visible
 	if mission_button.visible:
 		mission_button.text = "Rescue surveyor" if mission.get("goal", "surveyor") == "surveyor" else String(mission.name)
 		mission_button.tooltip_text = "%s.\n%s" % [mission.order, mission.brief] if not mission.is_empty() else "Escort the surveyor back to the landing zone."
@@ -112,7 +116,10 @@ func open(returned := 0) -> void:
 		heading.text = "FIELD MISSION %02d   /   %s" % [mission.get("chapter", 1), String(region.get("name", "The ridge")).to_upper()]
 		objective.text = String(mission.get("purpose", "Find the survivor on the ridge and get back to camp together."))
 	else:
-		_defense_prompt(Game.recommended_stage())
+		var complete := Game.cores() == Game.regions.size()
+		heading.text = "ALL EIGHT CORES RECOVERED" if complete else ("FOLLOW MARA’S SIGNAL" if not settled else "CHOOSE THE NEXT REGION")
+		objective.text = "Revisit a mission or set out on a supply trip." if complete else "Pick a region on the survey map. Finish both missions there to recover its core."
+		route_button.text = "Revisit missions" if complete else "Choose region"
 	vista.arrange(settled, mission_button.visible, first_turn, exhibits, recovered_kit, returned)
 	if score == null:
 		score = Score.new()
@@ -124,10 +131,8 @@ func open(returned := 0) -> void:
 
 
 func _ship_status() -> String:
-	if Game.save.get("cleared", {}).has("beacon"):
+	if Game.cores() == Game.regions.size():
 		return "Beacon restored"
-	if Game.cores() == Game.type_order.size():
-		return "Beacon powered"
 	if Game.cores() >= 4:
 		return "Camp grid online"
 	if powered:
@@ -135,29 +140,6 @@ func _ship_status() -> String:
 	if settled:
 		return "Mara is home"
 	return "Emergency power"
-
-
-func _defense_prompt(stage: Dictionary) -> void:
-	if stage.is_empty():
-		heading.text = "CHOOSE A ROUTE"
-		objective.text = "Open the survey map to choose a region."
-		defense_button.hide()
-		return
-	var opening: bool = Game.save.cleared.is_empty()
-	var finale: bool = stage.get("finale", false)
-	var title := "Defend the wreck" if opening else ("Return to the beacon" if finale else "Defense")
-	heading.text = "%s   /   %s" % [title.to_upper(), String(stage.name).to_upper()]
-	defense_button.text = "Replay finale" if Game.save.cleared.has(stage.id) else "Assemble squad"
-	if not Game.can_afford(stage):
-		objective.text = "Scavenge for %d more cells to launch this defense." % (Game.stage_cost(stage) - Game.cells())
-	elif opening:
-		objective.text = "Hold the wreck with your creatures while the radio searches for Mara’s escape pod."
-	elif finale:
-		objective.text = "Bring your squad to the beacon and hold it through the final transmission."
-	else:
-		var story := Game.defense_story(stage)
-		objective.text = "%s   ·   %s" % [Game.price_text(Game.stage_price(stage)), story if not story.is_empty() else stage.blurb]
-	defense_button.tooltip_text = String(stage.blurb)
 
 
 func close() -> void:
@@ -246,8 +228,8 @@ func _target(at: Vector2) -> Dictionary:
 		return {"tip":"Field journal", "action":journal_requested.emit}
 	if Vista.WRECK.has_point(at) and at.y > 112:
 		return {"tip":"Survey map", "action":survey_requested.emit}
-	if at.distance_to(Vista.FIRE) < 25 and defense_button.visible:
-		return {"tip":"Assemble squad", "action":squad_requested.emit}
+	if at.distance_to(Vista.FIRE) < 25 and route_button.visible:
+		return {"tip":"Choose region", "action":survey_requested.emit}
 	return {}
 
 
@@ -298,34 +280,20 @@ func _get_tooltip(at: Vector2) -> String:
 func _read_exhibits() -> void:
 	exhibits.clear()
 	recovered_kit.clear()
-	var ordered: Array = Game.save.get("route", []).duplicate()
-	for region: Dictionary in Game.regions:
-		if not ordered.has(region.id) and (Game.has_core(region.type) or Game.region_cleared(region.id) > 0):
-			ordered.append(region.id)
-	for rid: String in ordered:
+	for rid: String in Game.save.route:
 		var region := Game.region(rid)
-		var defenses := PackedStringArray()
 		var chapters: Array[Dictionary] = []
-		for stage: Dictionary in Game.region_stages(rid):
-			if Game.save.cleared.has(stage.id):
-				defenses.append(stage.name)
-			if Game.save.get("field_missions", {}).has(stage.id):
-				var mission := Game.field_mission(stage.id)
-				if not mission.is_empty():
-					chapters.append(mission)
-					recovered_kit.append(mission)
-		exhibits.append({"name":region.name, "type":region.type, "defenses":defenses,
-			"chapters":chapters, "core":Game.has_core(region.type)})
-	if Game.save.get("cleared", {}).has("beacon"):
-		exhibits.append({"name":"Crash Site", "type":"", "defenses":[Game.stage_by_id("beacon").name], "chapters":[], "core":false})
+		for id: String in Game.mission_ids(rid):
+			if Game.save.field_missions.has(id):
+				var mission := Game.field_mission(id)
+				chapters.append(mission)
+				recovered_kit.append(mission)
+		exhibits.append({"name":region.name, "type":region.type, "chapters":chapters, "core":Game.has_core(region.type)})
 	record_page = maxi(0, exhibits.size() - 1)
 
 
 func progress_text() -> String:
-	var defenses: int = Game.save.get("cleared", {}).size()
-	var chapters: int = Game.save.get("field_missions", {}).size()
-	return "%d defense%s   ·   %d field mission%s   ·   %d core%s" % [defenses, "" if defenses == 1 else "s",
-		chapters, "" if chapters == 1 else "s", Game.cores(), "" if Game.cores() == 1 else "s"]
+	return "%d / 16 missions   ·   %d / 8 cores" % [Game.save.field_missions.size(), Game.cores()]
 
 
 func _toggle_record() -> void:
@@ -356,7 +324,7 @@ func _show_record(page: int) -> void:
 	record_panel.add_child(UI.place(UI.label(supplies, 8, UI.CHARGE), 12, 164, 310, 16))
 	record_panel.add_child(UI.place(UI.label(progress_text(), 8, UI.DIM), 12, 180, 310, 16))
 	if exhibits.is_empty():
-		record_panel.add_child(UI.place(UI.wrap_label("Protect the wreck to start your record. Field missions bring equipment home. Defeat each Warden to recover a core for the ship.", 294, 9), 12, 14, 294, 64))
+		record_panel.add_child(UI.place(UI.wrap_label("Choose your first region on the survey map. Each mission brings equipment home. Complete two missions here to power the ship with a core.", 294, 9), 12, 14, 294, 64))
 		return
 	var exhibit := exhibits[page]
 	var color := Game.type_color(exhibit.type) if exhibit.type != "" else UI.WARN
@@ -365,9 +333,10 @@ func _show_record(page: int) -> void:
 		var button := UI.button("Prev" if side < 0 else "Next", _show_record.bind(page + side), 7)
 		button.disabled = page + side < 0 or page + side >= exhibits.size()
 		record_panel.add_child(UI.place(button, 244 if side < 0 else 284, 9, 36, 16))
-	record_panel.add_child(UI.place(UI.label("Defenses won", 8, UI.DIM), 12, 32, 170, 13))
-	for i in exhibit.defenses.size():
-		record_panel.add_child(UI.place(UI.label(exhibit.defenses[i], 8), 12 + 157 * (i % 2), 48 + 13 * floori(i / 2.0), 155, 13))
+	record_panel.add_child(UI.place(UI.label("Field missions   /   %d of 2" % exhibit.chapters.size(), 8, UI.DIM), 12, 32, 270, 13))
+	for i in exhibit.chapters.size():
+		var m: Dictionary = exhibit.chapters[i]
+		record_panel.add_child(UI.place(UI.label("%02d   %s" % [m.chapter, m.name], 9), 12, 49 + i * 15, 299, 14))
 	record_panel.add_child(UI.place(UI.label("Field equipment", 8, UI.DIM), 12, 91, 175, 13))
 	for i in exhibit.chapters.size():
 		var mission: Dictionary = exhibit.chapters[i]

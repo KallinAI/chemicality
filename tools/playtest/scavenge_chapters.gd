@@ -1,7 +1,6 @@
 extends SceneTree
 ## godot --headless --fixed-fps 60 --script tools/playtest/scavenge_chapters.gd
-## Optional user arguments after -- are chapter numbers. Only defense victories are
-## fixtures in a full run. Use --alternate to reverse the region order and change seeds.
+## Optional user arguments after -- are chapter numbers. Use --alternate to reverse the region order and change seeds.
 ## --trail follows marked bends on the minimap and skips optional bond pads.
 ## --duo brings Moss as automatic support and checks both partners' saved XP.
 ## The default exercises the shoulder camera every frame. Use --first-person for the eye view.
@@ -65,33 +64,14 @@ func campaign() -> void:
 		base_seed = 7301
 	print("Region order: ", ", ".join(route))
 	for rid: String in route:
-		for suffix: String in ["1","1b","2","2b","3","3b"]:
-			var id := rid + suffix
-			var stage: Dictionary = game.stage_by_id(id)
-			if not game.stage_unlocked(stage):
-				push_error("Campaign progression stopped before " + id)
-				quit(1)
-				return
-			var transmission: String = game.defense_contact(stage)
-			if game.defense_story(stage).is_empty():
-				push_error("Missing defense briefing at " + id)
-				failures += 1
-			game.apply_results({"stage":stage,"victory":true,"rows":[],"leftover":0,"points":{},"core_hp":20,"core_max":20,"waves_cleared":10,"waves_total":10})
-			if not game.defense_story(stage).is_empty():
-				push_error("Stale briefing after clearing " + id)
-				failures += 1
-			while not game.pending_find().is_empty():
-				game.let_go()
-			id = game.pending_field_id()
-			if (id.is_empty() and not transmission.is_empty()) or (not id.is_empty() and transmission != game.field_mission(id).contact):
-				push_error("Wrong transmission before chapter %d" % (chapters_seen + 1))
-				failures += 1
-			if id == "":
-				continue
-			stage = game.stage_by_id(id)
+		if not game.choose_region(rid):
+			push_error("Could not select " + rid)
+			quit(1)
+			return
+		for id: String in game.mission_ids(rid):
 			chapters_seen += 1
 			var chapter := int(game.field_mission(id)["chapter"])
-			if not game.field_mission_available(stage) or chapter != chapters_seen:
+			if id != game.pending_field_id() or chapter != chapters_seen:
 				push_error("Missing chronological mission at " + id)
 				quit(1)
 				return
@@ -109,8 +89,8 @@ func campaign() -> void:
 				await process_frame
 				quit(1)
 				return
-	if chapters_seen != 16 or not game.stage_unlocked(game.stage_by_id("beacon")):
-		push_error("Campaign failed to unlock the Beacon finale")
+	if chapters_seen != 16 or game.cores() != 8:
+		push_error("Campaign failed to recover all eight cores")
 		failures += 1
 	if requested.is_empty():
 		await check_beacon()
@@ -124,7 +104,7 @@ func campaign() -> void:
 	if follow_trail and requested.is_empty() and guided_turns == 0:
 		push_error("No chapter followed a marked bend")
 		failures += 1
-	print("Campaign route complete. ", chapters_seen, " chapters, Beacon unlocked: ", game.stage_unlocked(game.stage_by_id("beacon")))
+	print("Campaign route complete. ", chapters_seen, " chapters, cores: ", game.cores())
 	main.queue_free()
 	await process_frame
 	OS.delay_msec(650) # Let the audio mixer retire the final field voices.
@@ -181,10 +161,7 @@ func check_camera(field, suit: Array[Node], meshes: Dictionary) -> void:
 
 
 func play(id: String, rid: String, chapter: int, seed_value: int) -> bool:
-	# On the reverse route, encounter the first surveyor through ordinary Scavenge.
-	var params := {"region": rid, "seed": seed_value}
-	if chapter != 1 or not alternate:
-		params["field_mission"] = id
+	var params := {"region": rid, "seed": seed_value, "field_mission": id}
 	await main.goto("scavenge", params)
 	await process_frame
 	var field = main.current
@@ -291,33 +268,24 @@ func check_return(field, chapter: int) -> void:
 
 
 func check_beacon() -> void:
-	var stage: Dictionary = game.stage_by_id("beacon")
-	await main.goto("stage", {"stage":stage})
-	var screen = main.current
-	for wave in [4, 12, 22]:
-		screen.map.advance(8.0)
-		screen.battle.wave_started.emit(wave)
-		screen._process(0.0)
-		if screen.battle.total_waves() < wave or screen.radio == null or screen.radio.until <= screen.map.reactor.age:
-			push_error("Missing Beacon approach on wave %d" % wave)
-			failures += 1
-	var waves: int = screen.battle.total_waves()
-	for first_clear in [true, false]:
-		var result: Dictionary = game.apply_results({"stage":stage, "victory":true, "rows":[], "leftover":0, "points":{}, "core_hp":20, "core_max":20, "waves_cleared":waves, "waves_total":waves})
-		await main.goto("results", {"results":result})
-		var departure = main.current.finale
-		if first_clear != is_instance_valid(departure):
-			push_error("Departure should play on the first Beacon victory only")
-			failures += 1
-		elif first_clear:
-			if departure.crew.is_empty() or departure.crew.front().id != game.save.field_companion:
-				push_error("Field companion missing from the ramp")
-				failures += 1
-			departure.skip.pressed.emit()
+	main.current._leave()
+	while main.navigating:
+		await process_frame
+	while not game.pending_find().is_empty():
+		main.current._release_find()
+		while main.navigating:
 			await process_frame
-			if is_instance_valid(departure):
-				push_error("Could not skip departure")
-				failures += 1
+	var departure = main.current.finale
+	if not is_instance_valid(departure) or departure.crew.is_empty() or departure.crew.front().id != game.save.field_companion:
+		push_error("The squad did not board after Final Handshake")
+		failures += 1
+		return
+	departure.skip.pressed.emit()
+	await process_frame
+	await main.goto("hub")
+	if main.current.finale != null or game.save.has("departure_pending"):
+		push_error("The departure must play only once")
+		failures += 1
 
 
 func check_order(field) -> void:

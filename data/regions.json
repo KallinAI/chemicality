@@ -1,0 +1,50 @@
+[
+  {
+    "id": "n",
+    "dir": "N",
+    "type": "alkali",
+    "name": "The Salt Flats"
+  },
+  {
+    "id": "ne",
+    "dir": "NE",
+    "type": "alkaline",
+    "name": "Chalk Cliffs"
+  },
+  {
+    "id": "e",
+    "dir": "E",
+    "type": "metalloid",
+    "name": "Silicon Barrens"
+  },
+  {
+    "id": "se",
+    "dir": "SE",
+    "type": "carbon",
+    "name": "Graphite Wastes"
+  },
+  {
+    "id": "s",
+    "dir": "S",
+    "type": "halogen",
+    "name": "Brine Marsh"
+  },
+  {
+    "id": "sw",
+    "dir": "SW",
+    "type": "radioactive",
+    "name": "Glowfall Basin"
+  },
+  {
+    "id": "w",
+    "dir": "W",
+    "type": "noble",
+    "name": "Neon Fields"
+  },
+  {
+    "id": "nw",
+    "dir": "NW",
+    "type": "transition",
+    "name": "Rust Hollow"
+  }
+]

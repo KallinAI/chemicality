@@ -1,8 +1,8 @@
 # Online playtest logs
 
-Chemicality browser runs upload to `POST https://vanillak.games/api/chemicality/runs`, which writes
+Chain Reaction browser runs upload to `POST https://vanillak.games/api/chain-reaction/runs`, which writes
 to the private `towers-playtests` Cloudflare D1 database in the personal VanillaK
-account. The previous `/api/towers/runs` endpoint remains an alias for open tabs.
+account. The previous `/api/towers/runs` and `/api/chemicality/runs` endpoints remain aliases for open tabs. The standalone shooter sends no defense logs.
 There is no public read endpoint. The Cloudflare API token never reaches
 the browser, the exported game, or Git.
 
@@ -73,7 +73,7 @@ Download a run using its UUID from the listing:
 ```sh
 python3 tools/web/logs.py --token-file /absolute/path/to/private-token \
   --run RUN-UUID --output /tmp/towers-run.jsonl
-godot --headless --path . -- --replay=/tmp/towers-run.jsonl
+godot --headless --path ../chain-reaction -- --replay=/tmp/towers-run.jsonl
 ```
 
 Summarise every stored run: win rate by stage, the wave where lost runs end, and how often each creature and
@@ -82,7 +82,7 @@ field-draft card was picked, with the win rate of the runs that used it.
 ```sh
 python3 tools/web/logs.py --token-file /absolute/path/to/private-token --report
 python3 tools/web/logs.py --token-file /absolute/path/to/private-token --report --stage nw1 --days 7 --json /tmp/report.json
-python3 tools/web/report.py "$HOME/Library/Application Support/Godot/app_userdata/Towers/runs"   # the same report from local run logs
+python3 tools/web/report.py "$HOME/Library/Application Support/Godot/app_userdata/ChainReaction/runs"   # the same report from local run logs
 ```
 
 Uploaded logs are deleted after 30 days, so save the JSON summary when you want to compare builds over time.

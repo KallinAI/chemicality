@@ -1,6 +1,6 @@
 extends RefCounted
 ## Optional phase records share a monotonic clock with frame and input timings.
-static var enabled := "--trace-performance" in OS.get_cmdline_user_args() or "--navigation-performance" in OS.get_cmdline_user_args() or "--scavenge-performance" in OS.get_cmdline_user_args()
+static var enabled := "--trace-performance" in OS.get_cmdline_user_args() or "--scavenge-performance" in OS.get_cmdline_user_args()
 static var phase := "boot"
 static var events: Array[Dictionary] = []
 

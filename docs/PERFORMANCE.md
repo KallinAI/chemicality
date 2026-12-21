@@ -1,17 +1,14 @@
 # Browser performance
 
-The release build loads screens and their dependencies in slices. Portrait framing is generated offline; the guide constructs only nearby rows. Tower-defense trails use textured geometry, and TD enemies share one mineral sprite atlas. Scavenge rehearses its first draws before enabling Set Out. Navigating away suspends preparation; cancelling navigation restores it without spending cells or changing the saved squad.
+The release build loads screens and their dependencies in slices. Portrait framing is generated offline; the guide constructs only nearby rows. Scavenge rehearses its first draws before enabling Set Out. Navigating away suspends preparation; cancelling navigation restores it without spending cells or changing the saved squad.
 
 ## Reproducible checks
 
 Pass development flags after `--`:
 
 - `--trace-performance`: record phase timings during manual play.
-- `--navigation-performance`: exercise cancellation, guide scrolling, stage payment, settings pause, 100 mixed TD enemies with friendly attacks, the same crowd carrying native traits over 30 fallout patches (`td.crowd_traits`), background loading of the defense sound, and Scavenge entry/combat. Uses an in-memory save.
-- `--navigation-performance --navigation-menu-only`: stop before combat and field preparation.
 - `--scavenge-performance --perf-chapters=2,14`: measure preparation, first playable frames, and combat for the two chapters.
 - `--perf-web-warmup`: additionally exercise browser preparation on the native renderer. This validates control flow, not browser performance.
-- `--presentation-test=/tmp/towers-preparation-check --preparation-only`: verify pause, resume and cancellation of preparation callbacks.
 
 Before export, build.py verifies `tools/art/portrait_bounds.py --check` and `tools/performance_resources.py --check`. Regenerate the corresponding data whenever source art framing or preload dependencies change.
 
@@ -22,15 +19,15 @@ run the exported build in headless Chrome on the media server's GPU, each mode i
 
 ```sh
 node tools/web/browser_bench.mjs scavenge --chapters=1,2,14  # field preparation, first frames and combat
-node tools/web/browser_bench.mjs nav                         # every screen, with the navigation checks
+node tools/web/browser_bench.mjs split                       # both games and their independent guest saves
 node tools/web/browser_bench.mjs input                       # camp, Set Out, pointer lock, walking and turning
 ```
 
 It serves `export/site` the way the Worker does (`--site=https://vanillak.games` tests the live site
 instead; requests to `/api/` are refused, so nothing is uploaded). `--cpu=4` throttles the CPU, and
 `--trace-shaders` logs each WebGL program link over 6 ms with its defines. A mode fails on a script
-error, a failed navigation check or not finishing; `input` also fails on a long task or a frame over
-100 ms while walking and turning. `scavenge` and `nav` quit the game when they finish, and Godot's
+error, a failed save check or not finishing; `input` also fails on a long task or a frame over
+100 ms while walking and turning. `scavenge` exits after the benchmark, and Godot's
 audio shutdown can then throw a `currentTime` TypeError; errors after completion are printed and
 ignored.
 

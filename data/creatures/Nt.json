@@ -3,7 +3,7 @@
   "class": "carbon",
   "name": "Needletail",
   "rarity": "uncommon",
-  "desc": "A long-tailed porcupine. Three silver quills fan across the lane, each piercing one foe.",
+  "desc": "A heavy crystal strike pushes enemies back. Aim for glowing weak spots.",
   "look": {
     "body": "crawler",
     "size": 1.05,
@@ -19,135 +19,6 @@
     "windup": 0.26,
     "attack_reach": 3.5
   },
-  "stats": {
-    "damage": 9,
-    "rate": 0.75,
-    "range": 100
-  },
-  "attack": {
-    "delivery": "line",
-    "effects": [],
-    "speed": 380,
-    "pierce": 1,
-    "targets": 3,
-    "spread": 9,
-    "reach": 1.4
-  },
-  "active": {
-    "name": "Pincushion",
-    "target": "self",
-    "effects": [
-      {
-        "type": "shards",
-        "count": 14,
-        "mult": 0.9,
-        "pierce": 3
-      }
-    ],
-    "cost": 14,
-    "cooldown": 22,
-    "desc": "Fan 14 quills around itself, each dealing 0.9x damage and piercing 3 foes."
-  },
-  "passives": [],
-  "upgrades": [
-    {
-      "name": "Silver Quills",
-      "costs": [
-        20,
-        45,
-        90,
-        165
-      ],
-      "tiers": [
-        {
-          "name": "Barbed Ends",
-          "desc": "Quills pierce 1 more foe and slow 15% for 1s.",
-          "mods": {
-            "attack.pierce": 1
-          },
-          "add_effects": [
-            {
-              "type": "slow",
-              "amount": 0.15,
-              "time": 1
-            }
-          ]
-        },
-        {
-          "name": "Thread the Eye",
-          "desc": "+10% critical hit chance.",
-          "mods": {
-            "crit": 0.1
-          }
-        },
-        {
-          "name": "Needle Points",
-          "desc": "+20% damage; critical hits deal +0.5x.",
-          "mods": {
-            "damage": 0.2,
-            "crit_mult": 0.5
-          }
-        },
-        {
-          "name": "Silver Rain",
-          "desc": "Capstone: quills pierce 3 more foes; +25% damage.",
-          "mods": {
-            "attack.pierce": 3,
-            "damage": 0.25
-          }
-        }
-      ]
-    },
-    {
-      "name": "Tailwind",
-      "costs": [
-        15,
-        40,
-        85,
-        160
-      ],
-      "tiers": [
-        {
-          "name": "Wide Fan",
-          "desc": "Fans 1 more quill, a little wider.",
-          "mods": {
-            "targets": 1,
-            "attack.spread": 2
-          }
-        },
-        {
-          "name": "Long Tail",
-          "desc": "+15% range; quills fly 30% faster.",
-          "mods": {
-            "range": 0.15,
-            "speed": 0.3
-          }
-        },
-        {
-          "name": "Quick Rattle",
-          "desc": "Pincushion recharges 5s faster.",
-          "mods": {
-            "active.cooldown": -5
-          }
-        },
-        {
-          "name": "Thousand Needles",
-          "desc": "Capstone: +20% attack rate; quills poison for 3 damage/s over 3s.",
-          "mods": {
-            "rate": 0.2
-          },
-          "add_effects": [
-            {
-              "type": "dot",
-              "dps": 3,
-              "time": 3,
-              "kind": "acid"
-            }
-          ]
-        }
-      ]
-    }
-  ],
   "evolutions": [
     {
       "level": 1,

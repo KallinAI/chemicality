@@ -1,5 +1,5 @@
 extends RefCounted
-## Shared companion progression and form selection for defense and field runs.
+## Companion progression and form selection for field runs.
 
 const LEVELS := [1, 25, 50, 75]
 

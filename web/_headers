@@ -6,6 +6,9 @@
 /towers/builds/*
   Cache-Control: public, max-age=31536000, immutable
 
+/chain-reaction/builds/*
+  Cache-Control: public, max-age=31536000, immutable
+
 /chemicality/builds/*
   Cache-Control: public, max-age=31536000, immutable
 

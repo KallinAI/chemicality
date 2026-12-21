@@ -2959,7 +2959,7 @@ func _xp_report(for_support := false) -> String:
 	var xp := sim.support_xp if for_support else sim.companion_xp
 	var change := "Lv %d" % start
 	if member.level > start:
-		change += " → %d" % member.level
+		change += " to %d" % member.level
 	var earned := "+%d XP" % xp if start < int(Game.econ.level_cap) else "MAX"
 	return "%s  ·  %s  ·  %s" % [member.name, earned, change]
 
@@ -2999,15 +2999,15 @@ func _chapter_report(res: Dictionary) -> void:
 		box.add_child(UI.place(UI.label("Mara is safe at Wreck Camp.", 9, UI.GOOD), 128, 201, 384, 15))
 	UI.rule(box, 128, 225, 384, UI.BORDER)
 	var stats := "%d:%02d   /   +%d cells   /   %d defeated" % [int(res.time) / 60, int(res.time) % 60, res.kept, res.kills]
-	if int(res.get("reserve", 0)) > 0:
-		stats = "+%d cells   /   %d from the signal" % [res.kept, res.reserve]
+	if camp_chapter > 0 and camp_chapter % 2 == 0:
+		stats = "+%d cells   /   Core recovered   %d of 8" % [res.kept, Game.cores()]
 	box.add_child(UI.place(UI.label(stats, 9, UI.TEXT), 128, 230, 212, 14))
 	if not sim.companion.is_empty():
 		var skill := UI.label("%s  ×%d" % [Sim.field_skill(sim.companion.type), sim.calls_used], 8, call_color)
 		skill.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		box.add_child(UI.place(skill, 404, 201, 108, 15))
 		_xp_rows(box, 128, 245, 212)
-	box.add_child(UI.place(UI.primary(UI.button("MEET CREATURE" if found != "" else "BACK TO CAMP", _leave, 10)), 348, 240, 164, 24))
+	box.add_child(UI.place(UI.primary(UI.button("MEET CREATURE" if found != "" else ("LIFT OFF" if camp_chapter == 16 else "BACK TO CAMP"), _leave, 10)), 348, 240, 164, 24))
 
 
 func _finish() -> void:
@@ -3018,13 +3018,12 @@ func _finish() -> void:
 	var first: bool = res.field_mission != "" and not Game.save.field_missions.has(res.field_mission)
 	var chart: bool = first and sim.mission.get("chapter") in [6, 14]
 	sfx.end_field(sim.state == "extracted" and not chart)
-	var found_cells := int(res.kept)
 	if touchdown:
 		if flight != null:
 			landing_hull.show()
 			flight.queue_free()
 			flight = null
-		var reception := "The radio is live. Something heard us. Protect the wreck while we trace Mara’s pod." if sim.state == "extracted" else "The creatures carried me back to the wreck. We need to hold it until the receiver comes online."
+		var reception := "The radio is live. Three taps from a pod on the ridge. Choose a region on the survey map and find Mara." if sim.state == "extracted" else "The creatures carried me back to the wreck. Choose a region and follow the signal to Mara’s pod."
 		Game.add_log(reception)
 		Game.bank_scavenge(res, region, true)
 		var report := _panel("Signal acquired" if sim.state == "extracted" else "Back at the wreck", UI.WARN)
@@ -3036,7 +3035,6 @@ func _finish() -> void:
 	res.kept = Game.bank_scavenge(res, region)
 	if first and Game.save.field_missions.has(res.field_mission):
 		camp_chapter = int(sim.mission.chapter)
-	res["reserve"] = res.kept - found_cells
 	if res["field_mission"] != "":
 		_chapter_report(res)
 		return
@@ -3063,4 +3061,4 @@ func _finish() -> void:
 
 func _leave() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	main.goto("hub", {"show_camp": touchdown or sim.state == "extracted", "camp_chapter": camp_chapter})
+	main.goto("hub", {"show_camp": true, "camp_chapter": camp_chapter})

@@ -1,5 +1,5 @@
 extends Control
-## Optional story and activity notes, kept away from the command center's mission controls.
+## Optional story and activity notes, kept away from the Wreck Camp.
 
 const UI = preload("res://scripts/ui.gd")
 

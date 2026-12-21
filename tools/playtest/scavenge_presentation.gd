@@ -200,9 +200,9 @@ func check_field_directions() -> void:
 	await process_frame
 	game.new_game(["Pip", "Rivet", "Moss"], ["Li", "Na", "Ne"])
 	game.save.route = ["nw", "n"]
-	game.save.field_missions["n3b"] = true
+	game.save.field_missions["n-2"] = true
 	game.save.survivor_home = true
-	await main.goto("scavenge", {"seed":2064, "region":"n", "field_mission":"n3b", "wild":""})
+	await main.goto("scavenge", {"seed":2064, "region":"n", "field_mission":"n-2", "wild":""})
 	var field = main.current
 	while field.overlay.deploy.disabled:
 		await process_frame

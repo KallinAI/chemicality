@@ -68,13 +68,8 @@ func run() -> void:
 	await process_frame
 	game.new_game(["Pip", "Rivet", "Moss"], ["Li", "Na", "Ne"])
 	for rid: String in Regions:
-		for suffix: String in ["1", "1b", "2", "2b", "3", "3b"]:
-			var id: String = rid + suffix
-			var stage: Dictionary = game.stage_by_id(id)
-			game.apply_results({"stage": stage, "victory": true, "rows": [], "leftover": 0,
-				"points": {}, "core_hp": 20, "core_max": 20, "waves_cleared": 10, "waves_total": 10})
-			if not game.field_slot(stage):
-				continue
+		game.choose_region(rid)
+		for id: String in game.mission_ids(rid):
 			var chapter := int(game.field_mission(id)["chapter"])
 			if chapters.is_empty() or chapters.has(chapter):
 				var passed: bool = await measure(id, rid, chapter, 2012 + chapter * 13)

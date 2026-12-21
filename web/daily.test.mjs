@@ -5,15 +5,13 @@ import {readFileSync} from "node:fs";
 import {handleDaily, purgeDaily, dayOf, MAX_SCORE} from "./daily.mjs";
 import {sha256Hex} from "./accounts.mjs";
 import {isDaily} from "./game-routing.mjs";
-import economy from "../data/economy.json" with {type: "json"};
-import waves from "../data/waves.json" with {type: "json"};
 
 const NOW = Date.parse("2026-12-16T12:00:00Z");
 const token = name => "s_" + name.padEnd(43, "x");
 
 async function environment(t) {
   const db = new DatabaseSync(":memory:");
-  for (const file of ["0002_cloud_saves.sql", "0003_accounts.sql", "0004_leaderboard.sql", "0005_daily.sql"]) db.exec(readFileSync(new URL("./migrations/" + file, import.meta.url), "utf8"));
+  for (const file of ["0002_cloud_saves.sql", "0003_accounts.sql", "0004_leaderboard.sql", "0005_daily.sql", "0006_split_games.sql"]) db.exec(readFileSync(new URL("./migrations/" + file, import.meta.url), "utf8"));
   t.after(() => db.close());
   for (const [id, username] of [["a", "Alpha"], ["b", "Bravo"], ["c", null]]) {
     db.prepare("INSERT INTO accounts (id, email, created_at, username) VALUES (?, ?, 0, ?)").run(id, id + "@example.com", username);
@@ -79,8 +77,15 @@ test("old days are purged and the route is recognised", async t => {
   assert.equal(isDaily("/api/chemicality/daily/x"), false);
 });
 
-test("the server's score ceiling covers the best possible run under the game's scoring rules", () => {
-  const s = economy.daily.score;
-  const longest = Math.max(...Object.values(waves).filter(set => set.ring > 0).map(set => set.count));
-  assert.ok(longest * s.wave + s.win + s.core + s.charge_cap + s.pace <= MAX_SCORE);
+test("the new Daily Defense starts empty even if the same account has an old score", async t => {
+  const {env, submit, read} = await environment(t);
+  const day = dayOf(NOW);
+  await submit("a", {day, score: 2300, waves: 10});
+  const url = "https://vanillak.games/api/v2/chain-reaction/daily";
+  const headers = {Origin: "https://vanillak.games", "Content-Type": "application/json", Authorization: "Bearer " + token("a")};
+  const empty = await handleDaily(new Request(url, {headers}), env, NOW);
+  assert.deepEqual(await empty.json(), {day, top: [], me: null});
+  const fresh = await handleDaily(new Request(url, {headers, method: "POST", body: JSON.stringify({day, score: 50, waves: 1})}), env, NOW);
+  assert.equal((await fresh.json()).me.score, 50);
+  assert.equal((await read("a")).me.score, 2300);
 });

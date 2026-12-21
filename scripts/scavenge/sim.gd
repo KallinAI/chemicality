@@ -81,7 +81,7 @@ var support: Dictionary = {}:
 			support.merge({"level": 1, "xp": 0.0})
 		support_xp = 0
 		support_starting_level = int(member.get("level", 1))
-		support_power = Evolution.damage_multiplier(cfg.economy, support_starting_level)
+		support_power = _power(support)
 		support_at = pos
 		support_ready = time + SUPPORT_INTERVAL
 		pending_support = {}
@@ -573,18 +573,25 @@ func _update_relays(dt: float) -> void:
 	_on_first_relay = on_first
 
 
+func _power(member: Dictionary) -> float:
+	if member.is_empty():
+		return 1.0
+	return Evolution.damage_multiplier(cfg.economy, int(member.level)) * (1.0 + float(cfg.training.power) * int(member.get("power", 0)))
+
+
 func _refresh_attack() -> void:
 	if companion.is_empty():
 		attack = {}
 		companion_power = 1.0
 		return
 	# Build a fresh profile so an in-flight cast keeps its original stats.
-	companion_power = Evolution.damage_multiplier(cfg.economy, int(companion.level))
+	companion_power = _power(companion)
 	attack = field_attack(cfg, companion.type).duplicate()
 	for rank in attack_rank:
 		attack.merge(attack.upgrades[rank].stats, true)
 	if not attack.is_empty():
 		attack.damage = float(attack.damage) * companion_power
+		attack.cooldown = float(attack.cooldown) * (1.0 - float(cfg.training.haste) * int(companion.get("haste", 0)))
 
 
 func _upgrade_attack() -> void:
@@ -1158,7 +1165,7 @@ func _award_xp(enemy: Dictionary) -> void:
 	if share > 0:
 		support_xp += share
 		if Evolution.add_xp(cfg.economy, support, share) > 0:
-			support_power = Evolution.damage_multiplier(cfg.economy, int(support.level))
+			support_power = _power(support)
 			events.append({"type": "level_up", "level": support.level, "support": true})
 
 

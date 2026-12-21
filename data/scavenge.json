@@ -19,72 +19,6 @@
       ]
     }
   },
-  "campaign_defenses": [
-    [
-      "Keep the wreck powered while the radio searches for Mara’s pod.",
-      "Hold the ridge while Mara checks the broken radio she heard a voice through.",
-      "Take the first core. We need eight to light a rescue Beacon.",
-      "Guard the camp while Mara listens for the voice beneath the rock.",
-      "Keep both paths clear while Mara traces the ringing to a colony.",
-      "Hold the pass so we can follow that voice into the colony."
-    ],
-    [
-      "Cover the search for our flight recorder. The rock forgot the date.",
-      "Hold the wreck while Mara fits the echo shard to the reader.",
-      "Get a core for the Beacon and secure the route to the flight log.",
-      "Protect the chart. Kestrel’s pilot is making another pass.",
-      "Hold the two ridges where Mara wants to set up direction finders.",
-      "Clear the ridge so we can plot Kestrel’s return orbit."
-    ],
-    [
-      "Protect the wreck. Kestrel’s next orbit passes right over us.",
-      "Hold the line while we run a cable to the dead transmitter.",
-      "Get the core and secure a path to the starter cell.",
-      "Protect the camp. Our distress call keeps playing without power.",
-      "Hold both paths while Mara tracks the returning signal.",
-      "Secure the mast so we can recover our last moments in the air."
-    ],
-    [
-      "Protect the colony. The echo that drew us here is hurting the creatures.",
-      "Keep the path to the return circuit open. We have to silence our own call.",
-      "Take the core and give us a way to cut the feedback.",
-      "Guard the receiver. Something in orbit just tapped three times.",
-      "Hold both paths while Mara pieces together the old rescue code.",
-      "Secure the codebook site. We need to prove someone is listening."
-    ],
-    [
-      "Protect the wreck. Kestrel needs a location before she can come down.",
-      "Hold the line while Mara checks the clock we broke on impact.",
-      "Take the core and clear the approach to the timing circuit.",
-      "Kestrel sees empty sky at our coordinates. Guard the survey equipment.",
-      "Protect the trail the creatures follow home. We need to measure it.",
-      "Secure the dock so we can send a survey sled along their trail."
-    ],
-    [
-      "Guard the camp while Mara opens a voice link to Kestrel.",
-      "Keep the amplifier safe. It has to reach all the way to orbit.",
-      "Take the core and open a path to the amplifier valve.",
-      "Keep the homing tone off. The creatures can guide Kestrel down.",
-      "Hold both paths while Mara listens to the pauses in the colony’s song.",
-      "Secure the generator so we can send a rhythm the valley can bear."
-    ],
-    [
-      "Guard the first mast. The ridge cuts off our song halfway down.",
-      "Protect the second mast so it can take over beyond the ridge.",
-      "Take the core and secure the crossing between the two masts.",
-      "Guard the landing site. Kestrel has fuel for a single approach.",
-      "Hold both valleys while we check the crosswind at the crash site.",
-      "Clear a path for the survey sled. Mara wants to try the eastern valley."
-    ],
-    [
-      "Keep the landing lights on. The first test drained the camp grid.",
-      "Cover the repair crew while we connect the reserve bank.",
-      "Take the last core. Eight together can power the Beacon.",
-      "Protect the landing lights. We need them on until Kestrel touches down.",
-      "Hold both sides of the dish while Mara tunes it to the creatures’ song.",
-      "Keep the uplink safe. Kestrel is about to cross the ridge."
-    ]
-  ],
   "campaign_missions": [
     {
       "name": "Ridge Rescue",
@@ -585,7 +519,7 @@
       "target": 2,
       "order": "Track Kestrel, seize the key, send the guidance code and keep the damaged uplink alive",
       "brief": "Track Kestrel, secure the key, dash through the gate and enter the code. Stay within 6 m of the damaged uplink. Your companion repairs it, then the creatures at camp answer with six seconds of shielding. Keep the core clear until Kestrel locks on.",
-      "report": "Three taps on the hull. {partner} waits. Kestrel answers. All eight cores are ready. Defend the Beacon until her ramp touches down.",
+      "report": "Three taps on the hull. {partner} waits. Kestrel answers. All eight cores are ready. The ramp comes down. It’s time to go home.",
       "fieldwork": [
         {
           "action": "track",
@@ -703,7 +637,7 @@
     }
   ],
   "kinds": {
-    "crawler": {
+    "crawler": {"xp": 3,
       "hp": 30,
       "speed": 2.7,
       "damage": 8,
@@ -722,7 +656,7 @@
         "damage": 7
       }
     },
-    "skitter": {
+    "skitter": {"xp": 3,
       "hp": 16,
       "speed": 4.9,
       "damage": 5,
@@ -734,7 +668,7 @@
       "flank": 0.9,
       "windup": 0.25
     },
-    "shardwing": {
+    "shardwing": {"xp": 3,
       "hp": 46,
       "speed": 3.25,
       "windup": 0.72,
@@ -746,7 +680,7 @@
       "radius": 0.41,
       "flight": {"cruise": 2.5, "dive_speed": 8.0, "range": 5.8, "recovery": 0.9}
     },
-    "brute": {
+    "brute": {"xp": 8,
       "hp": 110,
       "speed": 2.6,
       "windup": 0.38,
@@ -765,7 +699,7 @@
         "every": 4.0
       }
     },
-    "titan": {
+    "titan": {"xp": 80,
       "hp": 420,
       "speed": 2.4,
       "damage": 26,
@@ -853,31 +787,15 @@
     "alert_steps": 6
   },
   "death_keep": 0.25,
-  "stage_cost": {
-    "ring": [
-      90,
-      110,
-      130
-    ],
-    "boss_mult": 1.25,
-    "finale": 220,
-    "start_cells": 180,
-    "refund_min": 0.60,
-    "refund_max": 0.95,
-    "salvage": {
-      "_doc": "A stage the squad has already cleared can be replayed for its region's salvage instead of cells (ring 1, 2, 3; core stages cost boss_mult more). The finale takes finale_each of every element.",
-      "ring": [120, 280, 400],
-      "finale_each": 90
-    }
-  },
+  "training": {"costs": [20, 45, 75, 110, 150], "power": 0.08, "haste": 0.05},
   "discovery": {
     "open_after": {
       "common": 0,
-      "uncommon": 2
+      "uncommon": 1
     },
     "weights": {
       "common": 60,
-      "uncommon": 28,
+      "uncommon": 18,
       "rare": 10,
       "legendary": 2
     },

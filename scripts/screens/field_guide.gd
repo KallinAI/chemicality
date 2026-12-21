@@ -36,7 +36,7 @@ func _rebuild() -> void:
 	# Top bar
 	add_child(UI.place(UI.rect(UI.PANEL_DARK), 0, 0, 640, 20))
 	add_child(UI.place(UI.label("FIELD GUIDE / RESIDENTS", 9, UI.TEXT), 8, 3, 240, 14))
-	var hint := UI.label("Clear stages to meet creatures.", 7, UI.DIM)
+	var hint := UI.label("Befriend wild creatures and bring them home.", 7, UI.DIM)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(UI.place(hint, 230, 5, 352, 12))
 	add_child(UI.place(UI.button("Back", func(): main.goto("hub"), 8), 590, 2, 44, 16))
@@ -69,9 +69,10 @@ func _rebuild() -> void:
 	var ids := Game.guide_species(cls)
 	var have := UI.rich("{book} %d of %d met" % [Game.guide_met_count(ids), ids.size()], 8, col.lightened(0.2), HORIZONTAL_ALIGNMENT_RIGHT)
 	add_child(UI.place(have, 460, 27, 170, 12))
-	var t_def: Dictionary = Game.types[cls]
-	add_child(UI.place(UI.wrap_label("%s class / %s Strong vs %s." % [t_def["name"], t_def["blurb"], ", ".join((t_def["strong"] as Array).map(func(x): return Game.type_name(x)))], 418, 7, UI.DIM), 212, 41, 418, 20))
-
+	var profile := Game.Sim.field_attack(Game.scavenge, cls)
+	var skill := Game.Sim.field_skill(cls)
+	var info := "%s  /  %s    ·    %s  /  %s" % [profile.name, profile.tip, skill, Game.Sim.FIELD_SKILLS[skill]]
+	add_child(UI.place(UI.wrap_label(info, 418, 7, UI.DIM), 212, 41, 418, 20))
 	if ids.is_empty():
 		var msg := UI.wrap_label("No %s creatures have turned up on the planet yet." % Game.type_name(cls), 380, 9, UI.TEXT)
 		add_child(UI.place(msg, 230, 120, 380, 80))
@@ -152,7 +153,7 @@ func _species(parent: Control, primary: String, x: float, y: float) -> void:
 	if met:
 		var evolves := Evolution.forms(md).size() > 1
 		var forms := UI.button("EVOLUTIONS" if evolves else "PROFILE", _view_forms.bind(id), 6)
-		forms.tooltip_text = "View forms and attack movements." if evolves else "View this creature's attack and active ability."
+		forms.tooltip_text = "View forms and attack movements." if evolves else "View this creature's special and field skill."
 		parent.add_child(UI.place(forms, x + 140, y + 22, 60, 14))
 		var owned := Game.owned_count(id)
 		var ol := UI.label("with you: %d" % owned if owned > 0 else "met, not kept", 6, UI.DIM)
@@ -160,7 +161,7 @@ func _species(parent: Control, primary: String, x: float, y: float) -> void:
 		parent.add_child(UI.place(ol, x + 120, y + 7, 80, 9))
 		parent.add_child(UI.place(UI.wrap_label(String(md["desc"]), 192, 7, UI.DIM), x + 8, y + 44, 192, 30))
 		parent.add_child(UI.place(UI.rich(Game.creature_summary(md), 7, UI.TEXT), x + 8, y + 78, 192, 10))
-		parent.add_child(UI.place(UI.label(Game.creature_traits(md), 6, UI.DIM), x + 8, y + 89, 192, 9))
+		parent.add_child(UI.place(UI.label("Special available as lead", 6, UI.DIM), x + 8, y + 89, 192, 9))
 	else:
 		parent.add_child(UI.place(UI.wrap_label("Not met yet.", 192, 7, UI.FAINT), x + 8, y + 44, 192, 30))
 	var rarity := String(md["rarity"])
@@ -170,7 +171,7 @@ func _species(parent: Control, primary: String, x: float, y: float) -> void:
 			var rid := String(homes[0])
 			var text := "{leaf} Lives in %s" % Game.region(rid)["name"]
 			if Game.region_cleared(rid) < Game.rarity_gate(rarity):
-				text += " / shows up once %d of its stages are clear" % Game.rarity_gate(rarity)
+				text += " / after your first mission here"
 			var where := UI.rich(text, 7, col.lightened(0.2) if met else UI.DIM)
 			where.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			where.tooltip_text = "Scavenge in %s to come across it." % Game.region(rid)["name"]
@@ -225,6 +226,7 @@ func _field_guide() -> void:
 		add_child(UI.place(name_label, x + 4, 214, 118, 24))
 		if evolves:
 			add_child(UI.place(UI.label("FORM %d / %d" % [i + 1, forms.size()], 6, UI.FAINT), x + 39, 238, 76, 10))
-	var active: Dictionary = cd["active"]
-	add_child(UI.place(UI.label("SIGNATURE ABILITY / %s" % String(active["name"]).to_upper(), 8, UI.ACCENT), 54, 262, 530, 12))
-	add_child(UI.place(UI.wrap_label(String(active["desc"]), 530, 7, UI.DIM), 54, 281, 530, 27))
+	var skill := Game.Sim.field_skill(cd["class"])
+	var attack := Game.Sim.field_attack(Game.scavenge, cd["class"])
+	add_child(UI.place(UI.label("SPECIAL   /   %s          AUTO   /   %s" % [attack.name, skill], 9, UI.ACCENT), 54, 262, 530, 12))
+	add_child(UI.place(UI.wrap_label(attack.tip + "  " + Game.Sim.FIELD_SKILLS[skill], 530, 8, UI.DIM), 54, 281, 530, 27))

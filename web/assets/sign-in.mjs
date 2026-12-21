@@ -1,9 +1,14 @@
 // Shared by the sign-in landing pages. Exchanges proof of the player's email for a session,
 // stores it where the game's cloud save client looks (assets/cloud-save.mjs), and returns to
 // the game. An open game tab notices the change through the storage event.
-import {STATE_KEY} from "/assets/cloud-save.mjs";
-export const POPUP_KEY = "vanillak.chemicality.signin-popup";
-export const NONCE_KEY = "vanillak.chemicality.google-nonce";
+import {stateKeyFor} from "/assets/cloud-save.mjs?v=2";
+const params = new URLSearchParams(location.hash.slice(1) || location.search);
+const requested = params.get("state") || params.get("game");
+const game = ["chemicality", "chain-reaction"].includes(requested) ? requested : "";
+const home = "/" + (game || "chemicality") + "/";
+document.getElementById("back").href = home;
+export const POPUP_KEY = game ? `vanillak.${game}.signin-popup.v2` : "vanillak.chemicality.signin-popup";
+export const NONCE_KEY = game ? `vanillak.${game}.google-nonce.v2` : "vanillak.chemicality.google-nonce";
 
 const message = document.getElementById("message");
 const title = document.getElementById("title");
@@ -23,7 +28,7 @@ export async function finish(path, body) {
   } catch {
     return fail("Couldn't reach the server. Check your connection and try again.");
   }
-  localStorage.setItem(STATE_KEY, JSON.stringify({code: reply.token, account: reply.email, base: 0, dirty: false, synced: 0, fresh: true}));
+  localStorage.setItem(stateKeyFor(game), JSON.stringify({code: reply.token, account: reply.email, base: 0, dirty: false, synced: 0, fresh: true}));
   title.textContent = "Signed in";
   message.textContent = `Signed in as ${reply.email}. Returning to the game…`;
   // A popup opened by the game closes itself; the game tab picks up the sign-in.
@@ -34,5 +39,5 @@ export async function finish(path, body) {
     message.textContent = `Signed in as ${reply.email}. You can close this window and return to the game.`;
     return;
   }
-  location.replace("/chemicality/");
+  location.replace(home);
 }

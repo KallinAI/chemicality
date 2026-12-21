@@ -1,13 +1,14 @@
 // Best-effort playtest uploads. Failures must never interrupt the game.
-const QUEUE_KEY = "vanillak.towers.pending-runs.v1";
 const PREFERENCE_KEY = "vanillak.towers.share-runs.v1";
 const MAX_LOG_BYTES = 512 * 1024;
 const MAX_QUEUE_BYTES = 1024 * 1024;
 const encoder = new TextEncoder();
 
-export function createRunLogClient({build, storage = null, enabled = true,
+export function createRunLogClient({game = "", build, storage = null, enabled = true,
   fetch: send = globalThis.fetch, uuid = () => crypto.randomUUID(),
   setTimer = setTimeout, clearTimer = clearTimeout} = {}) {
+  const QUEUE_KEY = game === "chain-reaction" ? "vanillak.chain-reaction.pending-runs.v1" : "vanillak.towers.pending-runs.v1";
+  const endpoint = game === "chain-reaction" ? "/api/chain-reaction/runs" : "/api/chemicality/runs";
   let queue = [];
   let current = null;
   let pending = null;
@@ -96,7 +97,7 @@ export function createRunLogClient({build, storage = null, enabled = true,
       const revision = entry.revision;
       const body = JSON.stringify({schema: 1, id: entry.id, build: entry.build, log: entry.log, truncated: entry.truncated});
       try {
-        const response = await send("/api/chemicality/runs", {
+        const response = await send(endpoint, {
           method: "POST", mode: "same-origin", credentials: "omit",
           headers: {"Content-Type": "application/json"}, body,
           keepalive: Boolean(keepalive && encoder.encode(body).byteLength < 60000),

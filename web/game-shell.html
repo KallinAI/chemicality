@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#0c191f">
   <title>Chemicality — VanillaK Games</title>
-  <meta name="description" content="Build a squad of elemental creatures and defend your way across a strange world. Play Chemicality by VanillaK Games.">
+  <meta name="description" content="Lead two elemental companions on a rescue mission across an alien planet. Play Chemicality by VanillaK Games.">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="canonical" href="https://vanillak.games/chemicality/">
   <style>
@@ -33,10 +33,9 @@
     <p class="game-tagline">Strange creatures. Eight cores. One way home.</p>
     <p id="message" role="status">Preparing your world…</p>
     <progress id="progress" aria-label="Game download progress"></progress>
-    <p id="detail">The first visit downloads the game and its creature artwork.<br>Your progress will be saved in this browser.</p>
+    <p id="detail">The first visit downloads the game and its creature artwork.<br>Your progress saves separately from the original combined game.</p>
     <p id="error" role="alert"></p>
-    <details><summary>How to play</summary><p>Drag a squad creature onto open ground. Paths and other creatures block placement.<br>Space: next wave · Q: selected creature’s ability<br>F: game speed · P: pause · Esc: cancel selection<br>A keyboard and mouse give you the best experience.</p></details>
-    <label style="display:block;margin-top:20px;font-size:.875rem;color:#acbfb9;line-height:1.6"><input id="share-runs" type="checkbox"> Share gameplay logs to help improve Chemicality.<br>You can change this anytime in the game’s Settings.</label>
+    <details><summary>How to play</summary><p>Move with WASD and dash with Space. Hold right-click to focus.<br>Left-click to fire your Arc Pistol and direct your lead’s special. Esc pauses.<br>Choose a region at Wreck Camp and complete both missions to recover its core.</p></details>
     <div id="links"><a href="/">Back to VanillaK</a><button id="retry" type="button">Try again</button></div>
   </div></section>
   <noscript>Enable JavaScript to play Chemicality. <a href="/">Back to VanillaK</a></noscript>
@@ -47,30 +46,10 @@
     const config = JSON.parse(document.getElementById('godot-config').textContent);
     let logStorage = null;
     try { logStorage = localStorage; } catch { /* Storage may be blocked. */ }
-    let logs = {enabled: false, record() {}, flush() {}, setEnabled() {}};
-    let logsAvailable = false;
-    try {
-      const {createRunLogClient} = await import('/assets/run-logs.mjs');
-      logs = createRunLogClient({
-        build: config.executable.match(/builds\/([0-9a-f]{16})\//)?.[1] || '',
-        storage: logStorage,
-        enabled: navigator.globalPrivacyControl !== true && navigator.doNotTrack !== '1',
-      });
-      logsAvailable = true;
-    } catch { /* The game can still start if the logging asset is unavailable. */ }
-    window.VanillaKRunLogs = {
-      available: logsAvailable,
-      get enabled() { return logs.enabled; },
-      record: line => logs.record(line),
-      setEnabled(value) {
-        logs.setEnabled(value);
-        shareRuns.checked = logs.enabled;
-      },
-    };
     let cloud = null;
     try {
-      const {createCloudSaveClient} = await import('/assets/cloud-save.mjs');
-      cloud = createCloudSaveClient({storage: logStorage});
+      const {createCloudSaveClient} = await import('/assets/cloud-save.mjs?v=2');
+      cloud = createCloudSaveClient({game: 'chemicality', storage: logStorage});
     } catch { /* Saves stay in this browser if the cloud save asset is unavailable. */ }
     // Godot passes callbacks; results go back as plain strings and numbers.
     window.VanillaKCloudSave = {
@@ -90,11 +69,11 @@
       // Google sign-in runs in a popup; if the browser blocks it, the whole tab goes instead.
       signInGoogle() {
         const nonce = crypto.randomUUID().replace(/-/g, '');
-        localStorage.setItem('vanillak.chemicality.google-nonce', nonce);
-        const url = '/api/auth/google/start?nonce=' + nonce;
-        localStorage.setItem('vanillak.chemicality.signin-popup', String(Date.now()));
+        localStorage.setItem('vanillak.chemicality.google-nonce.v2', nonce);
+        const url = '/api/auth/google/start?game=chemicality&nonce=' + nonce;
+        localStorage.setItem('vanillak.chemicality.signin-popup.v2', String(Date.now()));
         if (!window.open(url, 'chemicality-signin', 'popup,width=480,height=640')) {
-          localStorage.removeItem('vanillak.chemicality.signin-popup');
+          localStorage.removeItem('vanillak.chemicality.signin-popup.v2');
           location.href = url;
         }
       },
@@ -102,13 +81,11 @@
       profile: done => cloud.profile().then(r => done(r.result, r.username ?? '')),
       setUsername: (name, done) => cloud.setUsername(name).then(r => done(r.result, r.username ?? '')),
       leaderboard: done => cloud.leaderboard().then(r => done(r.result, r.text)),
-      dailyBoard: (day, done) => cloud.dailyBoard(day).then(r => done(r.result, r.text)),
-      submitDaily: (run, done) => cloud.submitDaily(JSON.parse(run)).then(r => done(r.result, r.text)),
     };
     // A sign-in page in another window or tab stored a new session.
     let signedIn = () => {};
     addEventListener('storage', e => {
-      if (!cloud || e.key !== 'vanillak.chemicality.cloud-save.v1') return;
+      if (!cloud || e.key !== 'vanillak.chemicality.cloud-save.v2') return;
       const before = cloud.account;
       cloud.reload();
       if (cloud.account && cloud.account !== before) signedIn();
@@ -126,14 +103,10 @@
       pasteTo(e.clipboardData?.getData('text') ?? '');
     }, true);
     window.VanillaKPaste = {listen(callback) { pasteTo = callback; }, stop() { pasteTo = null; }};
-    const shareRuns = document.getElementById('share-runs');
-    shareRuns.checked = logs.enabled;
-    shareRuns.disabled = !logsAvailable;
-    shareRuns.addEventListener('change', () => logs.setEnabled(shareRuns.checked));
-    addEventListener('online', () => { logs.flush(); cloud?.flush(); });
-    addEventListener('pagehide', () => { logs.flush({keepalive: true}); cloud?.flush({keepalive: true}); });
+    addEventListener('online', () => { cloud?.flush(); });
+    addEventListener('pagehide', () => { cloud?.flush({keepalive: true}); });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') { logs.flush({keepalive: true}); cloud?.flush({keepalive: true}); }
+      if (document.visibilityState === 'hidden') { cloud?.flush({keepalive: true}); }
     });
     const engine = new Engine(config);
     const progress = document.getElementById('progress');

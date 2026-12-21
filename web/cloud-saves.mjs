@@ -1,3 +1,4 @@
+import {gameScope} from "./game-routing.mjs";
 // Cloud saves keyed by a sync code. Anyone holding the code can read and replace that save,
 // so codes are long random secrets and only their hashes are stored.
 import {isSessionToken, sessionAccount, sha256Hex} from "./accounts.mjs";
@@ -29,12 +30,12 @@ export function normalizeCode(text) {
   return code.length === CODE_LENGTH && [...code].every(c => ALPHABET.includes(c)) ? code : null;
 }
 
-async function keyFor(code) {
-  const digest = await crypto.subtle.digest("SHA-256", encoder.encode("chemicality-save:" + code));
+async function keyFor(code, game) {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(game.prefix + "-save:" + code));
   return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function readSave(request) {
+async function readSave(request, game) {
   if (Number(request.headers.get("Content-Length")) > MAX_SAVE_BYTES + 1024) throw 413;
   const text = await request.text();
   if (encoder.encode(text).byteLength > MAX_SAVE_BYTES + 1024) throw 413;
@@ -43,10 +44,12 @@ async function readSave(request) {
   if (typeof save !== "string" || encoder.encode(save).byteLength > MAX_SAVE_BYTES) throw 413;
   const data = JSON.parse(save);
   if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.machines) || !data.machines.length) throw 400;
-  return {save, base: body.base, ...scoreSave(data)};
+  if ((data.game ?? "") !== game.id) throw 400;
+  return {save, base: body.base, ...scoreSave(data, game.id)};
 }
 
 export async function handleSave(request, env, now = Date.now()) {
+  const game = gameScope(request);
   const allow = {Allow: "GET, POST, PUT"};
   if (!["GET", "POST", "PUT"].includes(request.method)) return reply(405, {error: "Unsupported"}, allow);
   // Browsers omit Origin on same-origin GETs; a GET still needs the code, so only writes check it.
@@ -70,7 +73,7 @@ export async function handleSave(request, env, now = Date.now()) {
   if (request.method !== "POST") {
     if (isSessionToken(auth)) {
       try {
-        account = await sessionAccount(db, auth, now);
+        account = await sessionAccount(db, auth, now, game.column);
       } catch {
         return reply(503, {error: "Cloud saves unavailable"}, {"Retry-After": "60"});
       }
@@ -79,13 +82,13 @@ export async function handleSave(request, env, now = Date.now()) {
     } else {
       const code = normalizeCode(auth);
       if (!code) return reply(404, {error: "Unknown sync code"});
-      key = await keyFor(code);
+      key = await keyFor(code, game);
     }
   }
   let body = null;
   if (request.method !== "GET") {
     try {
-      body = await readSave(request);
+      body = await readSave(request, game);
     } catch (error) {
       return reply(error === 413 ? 413 : 400, {error: "Invalid save"});
     }
@@ -94,18 +97,18 @@ export async function handleSave(request, env, now = Date.now()) {
     if (request.method === "POST") {
       const code = newCode();
       await db.prepare("INSERT INTO saves (key, version, created_at, updated_at, save, score, stages, creatures, score_at, score_version) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(await keyFor(code), now, now, body.save, body.score, body.stages, body.creatures, now, SCORE_VERSION).run();
+        .bind(await keyFor(code, game), now, now, body.save, body.score, body.stages, body.creatures, now, SCORE_VERSION).run();
       return reply(201, {code, version: 1});
     }
     if (request.method === "PUT") {
       if (!Number.isInteger(body.base) || body.base < 0) return reply(400, {error: "Invalid save"});
       // An account's first upload creates its save.
       if (account && !key && body.base === 0) {
-        key = await sha256Hex("chemicality-account-save:" + account.id);
-        await db.prepare("INSERT INTO saves (key, version, created_at, updated_at, save, score, stages, creatures, score_at, score_version) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO NOTHING")
+        key = await sha256Hex(game.prefix + "-account-save:" + account.id);
+        const created = await db.prepare("INSERT INTO saves (key, version, created_at, updated_at, save, score, stages, creatures, score_at, score_version) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO NOTHING")
           .bind(key, now, now, body.save, body.score, body.stages, body.creatures, now, SCORE_VERSION).run();
-        await db.prepare("UPDATE accounts SET save_key = ? WHERE id = ?").bind(key, account.id).run();
-        return reply(200, {version: 1});
+        await db.prepare(`UPDATE accounts SET ${game.column} = ? WHERE id = ?`).bind(key, account.id).run();
+        if (created.meta.changes === 1) return reply(200, {version: 1});
       }
       // score_at only moves when the score changes, so the first to reach a score keeps the higher rank.
       const result = key ? await db.prepare(`UPDATE saves SET save = ?, version = version + 1, updated_at = ?,

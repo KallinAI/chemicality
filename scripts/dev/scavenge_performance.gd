@@ -18,19 +18,15 @@ func campaign() -> void:
 		if argument.begins_with("--perf-chapters="):
 			chapters = argument.trim_prefix("--perf-chapters=").split(",", false)
 	for rid: String in ["nw", "n", "ne", "e", "se", "s", "sw", "w"]:
-		for suffix: String in ["1", "1b", "2", "2b", "3", "3b"]:
-			var id := rid + suffix
-			var stage := Game.stage_by_id(id)
-			Game.apply_results({"stage":stage, "victory":true, "rows":[], "leftover":0,
-				"points":{}, "core_hp":20, "core_max":20, "waves_cleared":10, "waves_total":10})
-			if Game.field_slot(stage):
-				var chapter := int(Game.field_mission(id).chapter)
-				if not chapters.is_empty() and not chapters.has(str(chapter)):
-					Game.bank_scavenge({"state":"extracted","field_mission":id,"survivor":chapter==1},rid)
-					continue
-				if not await play(id, rid, chapter, 2012 + chapter * 13):
-					get_tree().quit(1)
-					return
+		Game.choose_region(rid)
+		for id: String in Game.mission_ids(rid):
+			var chapter := int(Game.field_mission(id).chapter)
+			if not chapters.is_empty() and not chapters.has(str(chapter)):
+				Game.bank_scavenge({"state":"extracted","field_mission":id,"survivor":chapter==1},rid)
+				continue
+			if not await play(id, rid, chapter, 2012 + chapter * 13):
+				get_tree().quit(1)
+				return
 	print("PERF complete")
 	main.current.queue_free()
 	main.current = null

@@ -3,7 +3,7 @@
   "class": "halogen",
   "name": "Sporefin",
   "rarity": "common",
-  "desc": "A teal newt with mushroom gills. Spore arcs poison a group; dying hosts pass the infection onward.",
+  "desc": "Rapid pulses pick off fast enemies. Hold your aim to keep up the attack.",
   "look": {
     "body": "serpent",
     "size": 0.95,
@@ -20,140 +20,6 @@
     "windup": 0.28,
     "attack_reach": 4.5
   },
-  "stats": {
-    "damage": 4,
-    "rate": 0.75,
-    "range": 78
-  },
-  "attack": {
-    "delivery": "chain",
-    "effects": [
-      {
-        "type": "dot",
-        "dps": 3,
-        "time": 4,
-        "kind": "acid"
-      },
-      {
-        "type": "contagion",
-        "range": 48
-      }
-    ],
-    "jumps": 2,
-    "jump_range": 42,
-    "falloff": 0.8
-  },
-  "active": {
-    "name": "Fever Bloom",
-    "target": "all_in_range",
-    "effects": [
-      {
-        "type": "dot",
-        "dps": 6,
-        "time": 5,
-        "kind": "acid"
-      },
-      {
-        "type": "mark",
-        "amount": 0.15,
-        "time": 4
-      }
-    ],
-    "cost": 16,
-    "cooldown": 24,
-    "desc": "Infect every foe in range: 6 damage/s for 5s and 15% more damage taken for 4s."
-  },
-  "passives": [],
-  "upgrades": [
-    {
-      "name": "Sporewake",
-      "costs": [
-        15,
-        40,
-        85,
-        160
-      ],
-      "tiers": [
-        {
-          "name": "Bitter Spores",
-          "desc": "Spores deal 2 more damage/s.",
-          "mods": {
-            "dot.dps": 2
-          }
-        },
-        {
-          "name": "Crowded Gills",
-          "desc": "Spores stack once more.",
-          "mods": {
-            "dot.stacks": 1
-          }
-        },
-        {
-          "name": "Long Fever",
-          "desc": "Spores last 2s longer.",
-          "mods": {
-            "dot.time": 2
-          }
-        },
-        {
-          "name": "Bloom Without End",
-          "desc": "Capstone: infection jumps 20 farther; spores deal 2 more damage/s.",
-          "mods": {
-            "contagion.range": 20,
-            "dot.dps": 2
-          }
-        }
-      ]
-    },
-    {
-      "name": "Fins and Fronds",
-      "costs": [
-        20,
-        45,
-        90,
-        160
-      ],
-      "tiers": [
-        {
-          "name": "Forked Fronds",
-          "desc": "Spore arcs jump to 1 more foe.",
-          "mods": {
-            "attack.jumps": 1
-          }
-        },
-        {
-          "name": "Quick Swim",
-          "desc": "+20% attack rate; arcs leap 10 farther.",
-          "mods": {
-            "rate": 0.2,
-            "attack.jump_range": 10
-          }
-        },
-        {
-          "name": "Fever Pitch",
-          "desc": "Fever Bloom's mark is 10% stronger, and it costs 4 less.",
-          "mods": {
-            "mark.amount": 0.1,
-            "active.cost": -4
-          }
-        },
-        {
-          "name": "Spore Chorus",
-          "desc": "Capstone: Fever Bloom recharges 8s faster; kills explode for 40% damage within 22.",
-          "mods": {
-            "active.cooldown": -8
-          },
-          "add_effects": [
-            {
-              "type": "burst_on_kill",
-              "mult": 0.4,
-              "radius": 22
-            }
-          ]
-        }
-      ]
-    }
-  ],
   "evolutions": [
     {
       "level": 1,

@@ -60,7 +60,7 @@ func _menu() -> void:
 		add_child(UI.place(UI.primary(UI.button("SIGN IN", func(): main.open_cloud(), 10)), 260, y, 120, 24))
 		y += 30
 		if Game.has_save():
-			add_child(UI.place(UI.button("Continue as guest", func(): main.goto("hub"), 8), 270, y, 100, 18))
+			add_child(UI.place(UI.button("Continue as guest", func(): main.goto("hub", {"show_camp": true}), 8), 270, y, 100, 18))
 			y += 22
 			add_child(UI.place(UI.button("New game", _confirm_new_game, 8), 270, y, 100, 18))
 		else:
@@ -68,11 +68,9 @@ func _menu() -> void:
 		y += 22
 		add_child(UI.place(UI.button("Settings", func(): main.open_settings(), 8), 270, y, 100, 18))
 		add_child(UI.place(UI.button("Leaderboard", func(): main.open_leaderboard(), 8), 270, y + 22, 100, 18))
-		if Game.has_save() and Game.pressures_open():
-			add_child(UI.place(UI.button("Daily defense", func(): main.open_daily(), 8), 270, y + 44, 100, 18))
 		y = -1
 	elif Game.has_save():
-		add_child(UI.place(UI.primary(UI.button("CONTINUE", func(): main.goto("hub"), 10)), 260, y, 120, 24))
+		add_child(UI.place(UI.primary(UI.button("CONTINUE", func(): main.goto("hub", {"show_camp": true}), 10)), 260, y, 120, 24))
 		y += 30
 		add_child(UI.place(UI.button("New game", _confirm_new_game, 9), 260, y, 120, 20))
 	else:
@@ -84,8 +82,6 @@ func _menu() -> void:
 		if cloud != null and cloud.available():
 			add_child(UI.place(UI.button("Leaderboard", func(): main.open_leaderboard(), 9), 260, row, 120, 20))
 			row += 24
-		if Game.has_save() and Game.pressures_open():
-			add_child(UI.place(UI.button("Daily defense", func(): main.open_daily(), 9), 260, row, 120, 20))
 	if cloud != null and cloud.account() != "" and not cloud.checking:
 		var who := UI.outlined(UI.label("Signed in as " + cloud.who(), 8, UI.TEXT), 2)
 		who.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -137,7 +133,7 @@ func _intro(picks: Array) -> void:
 		var y := 142 + i * 47
 		add_child(UI.place(UI.rect(UI.PANEL_DARK), 80, y - 2, 480, 43))
 		add_child(UI.place(UI.portrait(mid, 34), 84, y + 2, 34, 34))
-		add_child(UI.place(UI.label("%s (%s)  -  %s %s" % [Game.model_name(mid), mid, t["name"], t["role"]], 10, col.lightened(0.2)), 124, y - 1, 246, 14))
+		add_child(UI.place(UI.label("%s (%s)  -  %s %s" % [Game.model_name(mid), mid, t["name"], Game.Sim.field_attack(Game.scavenge, tid).name], 10, col.lightened(0.2)), 124, y - 1, 246, 14))
 		add_child(UI.place(UI.wrap_label(String(Game.model(mid)["desc"]), 246, 7, UI.DIM), 124, y + 13, 246, 27))
 		var e := LineEdit.new()
 		e.text = names[i]

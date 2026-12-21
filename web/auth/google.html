@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>Signing in — Chemicality</title><link rel="icon" href="/assets/brand/vanillak-mark.png" type="image/png"><link rel="stylesheet" href="/style.css"></head>
-<body><main class="wrap error-page"><p class="eyebrow">CHEMICALITY</p><h1 id="title">Signing in…</h1><p id="message">One moment.</p><a id="back" class="button button-primary" href="/chemicality/" hidden>Back to the game</a></main>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><title>Signing in — VanillaK Games</title><link rel="icon" href="/assets/brand/vanillak-mark.png" type="image/png"><link rel="stylesheet" href="/style.css"></head>
+<body><main class="wrap error-page"><p class="eyebrow">VANILLAK GAMES</p><h1 id="title">Signing in…</h1><p id="message">One moment.</p><a id="back" class="button button-primary" href="/chemicality/" hidden>Back to the game</a></main>
 <script type="module">
-import {finish, fail, NONCE_KEY} from '/assets/sign-in.mjs';
+import {finish, fail, NONCE_KEY} from '/assets/sign-in.mjs?v=2';
 // Google returns here with the ID token in the fragment, which never reaches a server log.
 const params = new URLSearchParams(location.hash.slice(1));
 history.replaceState(null, '', location.pathname);
