@@ -1,7 +1,7 @@
 extends RefCounted
 ## Companion progression and form selection for field runs.
 
-const LEVELS := [1, 25, 50, 75]
+const LEVELS := [1, 5, 12, 20]
 
 
 static func xp_to_next(econ: Dictionary, level: int) -> float:

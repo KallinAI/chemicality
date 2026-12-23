@@ -31,7 +31,7 @@ func _ready() -> void:
 	add_child(UI.place(picker, 60, 81, 520, 26))
 	add_child(UI.place(detail, 60, 118, 520, 161))
 	UI.rule(self, 60, 286, 520, UI.BORDER)
-	var note := "Training stays with this companion. Earn cells on missions and supply trips. Bond pads still boost your lead for one outing."
+	var note := "Training stays with this companion. Earn cells on expeditions and supply trips. Bond upgrades last until you return to camp."
 	add_child(UI.place(UI.wrap_label(note, 515, 9, UI.DIM), 60, 298, 515, 34))
 	_refresh()
 

@@ -1,0 +1,118 @@
+{
+  "roster": {
+    "Li": {
+      "hint": "Aim at the ground between enemies.",
+      "lead": "Firebreak",
+      "support": "Backdraft"
+    },
+    "Ca": {
+      "hint": "Box enemies in against the canyon walls.",
+      "lead": "Shell Shock",
+      "support": "Dig In"
+    },
+    "Ne": {
+      "hint": "Hold your aim on a single moving target.",
+      "lead": "Steady Light",
+      "support": "Cool Light"
+    },
+    "Cu": {
+      "hint": "Pick the enemy at the edge of a crowd.",
+      "lead": "Long Circuit",
+      "support": "Live Wire"
+    },
+    "Cl": {
+      "hint": "Sweep your aim across a pack.",
+      "lead": "Fresh Targets",
+      "support": "Forager"
+    },
+    "Nt": {
+      "hint": "Dash sideways to line enemies up.",
+      "lead": "Skewer",
+      "support": "Slipstream"
+    },
+    "Ge": {
+      "hint": "Separate the biggest threat from its guards.",
+      "lead": "Return Signal",
+      "support": "Echo"
+    },
+    "Pu": {
+      "hint": "Ride the heat meter right up to the limit.",
+      "lead": "Meltdown",
+      "support": "Redline"
+    }
+  },
+  "perks": {
+    "Firebreak": "Ground hits create a much wider blast. Direct hits lose some damage.",
+    "Backdraft": "The first pistol hit after a dash splashes nearby enemies.",
+    "Shell Shock": "Crystal hits push twice as far. Enemies that hit a wall take a second hit.",
+    "Dig In": "Focusing while standing still reduces incoming damage.",
+    "Steady Light": "Pulses fire faster with each hit on the same enemy. Changing targets resets the bonus.",
+    "Cool Light": "Repeated pistol hits on the same enemy build half as much heat.",
+    "Long Circuit": "Lightning can jump to two extra enemies. Each jump needs a fresh target.",
+    "Live Wire": "Pistol weak-point hits arc to a nearby enemy.",
+    "Fresh Targets": "Hit three different enemies in one burst to restore a little health.",
+    "Forager": "Collecting cells from defeated enemies restores a little health.",
+    "Skewer": "Crystal strikes pierce the first enemy and hit harder on the second.",
+    "Slipstream": "The first pistol shot after a dash pierces every enemy in its path.",
+    "Return Signal": "When there is no second target, the arc hits the first enemy again.",
+    "Echo": "The last pistol hit before a vent repeats when the pistol cools.",
+    "Meltdown": "Blooms grow as the pistol heats up. They reach full size during a vent.",
+    "Redline": "While the pistol vents, your lead fires twice as often.",
+    "Crossfire": "Your lead deals 45% more damage to targets struck by support in the last three seconds.",
+    "Aftershock": "A finishing blow with your lead sends a short shock through nearby enemies.",
+    "Quick Draw": "Dashing readies the next companion strike immediately.",
+    "Fracture": "Lead attacks against staggered or stunned enemies hit 60% harder.",
+    "Hot Start": "The first strike against a healthy enemy deals 50% more damage.",
+    "Overdrive": "While your automatic skill is active, your lead attacks 35% faster.",
+    "True Aim": "Companion weak-point hits deal 40% more damage.",
+    "Instinct": "Your automatic skill recharges six seconds sooner.",
+    "Cold Snap": "A dash clears a third of the pistol’s heat.",
+    "Cut Through": "Pistol shots ignore half of an enemy’s shield resistance and deal double shield damage.",
+    "Rapid Cycle": "The pistol fires 25% faster, with normal heat per shot.",
+    "Deadeye": "Weak-point pistol hits refund the heat of one shot.",
+    "Flashover": "Venting damages nearby enemies and staggers the survivors.",
+    "Tandem": "Your support fires twice as often during an automatic skill.",
+    "Marking Shot": "Pistol hits make support deal triple damage to that target for three seconds.",
+    "Finisher": "Pistol hits deal double damage to enemies below 35% health.",
+    "Second Wind": "Survive one lethal hit per expedition with 35 HP and a moment of safety.",
+    "Deep Pockets": "Each cache contains 12 extra cells and a 20 HP field dressing.",
+    "Long Stride": "Dash recovers 30% faster.",
+    "Magnet": "Collect dropped cells from up to four metres away through open ground.",
+    "Field Kit": "Raise maximum health by 30 and recover 30 HP.",
+    "Reprieve": "Finishing an objective restores an extra 10 HP.",
+    "Slip Guard": "Stay protected for an extra third of a second after a dash.",
+    "Hot Swap": "Each kill cuts a second off the automatic skill cooldown."
+  },
+  "lanes": {
+    "lead": [
+      "Crossfire",
+      "Aftershock",
+      "Quick Draw",
+      "Fracture",
+      "Hot Start",
+      "Overdrive",
+      "True Aim",
+      "Instinct"
+    ],
+    "support": [
+      "Cold Snap",
+      "Cut Through",
+      "Rapid Cycle",
+      "Deadeye",
+      "Flashover",
+      "Tandem",
+      "Marking Shot",
+      "Finisher"
+    ],
+    "utility": [
+      "Second Wind",
+      "Deep Pockets",
+      "Long Stride",
+      "Magnet",
+      "Field Kit",
+      "Reprieve",
+      "Slip Guard",
+      "Hot Swap"
+    ]
+  }
+}

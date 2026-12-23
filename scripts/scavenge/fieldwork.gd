@@ -40,6 +40,25 @@ const EscapeOperation = preload("res://scripts/scavenge/escape_operation.gd")
 var operations := {}
 const ListeningOperation = preload("res://scripts/scavenge/listening_operation.gd")
 var authored := {}
+const EchoChoice = preload("res://scripts/scavenge/echo_choice.gd")
+var echo: EchoChoice
+const Crossing = preload("res://scripts/scavenge/crossing.gd")
+const CROSSINGS := {
+	"choir":preload("res://scripts/scavenge/singing_hollow.gd"),
+	"nursery":preload("res://scripts/scavenge/egg_thieves.gd"),
+	"winding":preload("res://scripts/scavenge/induction_wheel.gd"),
+	"fault":preload("res://scripts/scavenge/glass_fault.gd"),
+	"herd":preload("res://scripts/scavenge/herd_return.gd"),
+	"flock":preload("res://scripts/scavenge/tidal_crossing.gd"),
+	"runway":preload("res://scripts/scavenge/slipstream.gd"),
+	"boarding":preload("res://scripts/scavenge/last_lift.gd"),
+}
+var passage: Crossing
+
+
+func in_passage() -> bool:
+	return passage != null and active() and steps[index].action == "passage"
+
 
 func _init(level, orders: Array, upgrade_pads := PackedVector2Array(), occupied := PackedVector2Array()) -> void:
 	steps = orders
@@ -70,6 +89,12 @@ func _init(level, orders: Array, upgrade_pads := PackedVector2Array(), occupied 
 			unused.append(slot)
 	var candidates := unused.duplicate()
 	for order in steps:
+		if order.action == "passage":
+			passage = CROSSINGS[order.kind].new(order.kind, int(level.cliff_phase*1000))
+			sites.append(Crossing.ENTRY)
+			readers.append(PackedVector2Array())
+			link_windows.append(0.0)
+			continue
 		if order.action == "listening":
 			sites.append(ListeningOperation.FEED)
 			readers.append(PackedVector2Array())
@@ -210,8 +235,12 @@ func searching() -> bool:
 	return active() and steps[index].action == "recover"
 
 func station() -> Vector2:
+	if in_passage():
+		return passage.goal
 	if not active():
 		return Vector2.INF
+	if echo != null and index == 0:
+		return echo.stance
 	if authored.has(index):
 		return authored[index].station()
 	if needs_restart:
@@ -236,6 +265,8 @@ func panel_position(level, step_index: int, panel: int) -> Vector3:
 
 ## The target used by the rendered instrument and the player's sight ray.
 func aim_point(level) -> Vector3:
+	if in_passage():
+		return passage.aim(level)
 	if authored.has(index):
 		return authored[index].target(level)
 	if operations.has(index):
@@ -276,6 +307,8 @@ func strike_equipment(sim, origin: Vector3, ray: Vector3) -> Vector3:
 	if sim.attack.is_empty() or not active() or needs_restart or link_left > 0.0:
 		return Vector3.INF
 	var action: String = steps[index].action
+	if echo != null and index == 0:
+		return echo.strike(self, sim, origin, ray)
 	if authored.has(index):
 		return authored[index].strike_equipment(self, sim, origin, ray)
 	if operations.has(index):
@@ -313,6 +346,8 @@ func strike_equipment(sim, origin: Vector3, ray: Vector3) -> Vector3:
 		sim.events.append({"type":"courier_drop", "at":target})
 	else:
 		sim.events.append({"type":"fuse_trip", "at":target})
+		if steps[index].get("chime", false) and sim.dynamics != null:
+			sim.dynamics.lure(sim, Vector2(target.x, target.z))
 		fuse_hits += 1
 		if fuse_hits == 3:
 			complete(sim)
@@ -331,6 +366,8 @@ func duration() -> float:
 	return 0.8
 
 func instruction(partnered := false) -> String:
+	if in_passage():
+		return passage.order
 	if authored.has(index):
 		return authored[index].instruction()
 	if needs_restart:
@@ -361,7 +398,13 @@ func instruction(partnered := false) -> String:
 	return "Clear hostiles near " + name if jammed else "Cover " + name
 
 func advance(sim, dt: float) -> void:
+	if in_passage():
+		passage.advance(self,sim,dt)
+		return
 	if not active():
+		return
+	if echo != null and index == 0:
+		echo.advance(self, sim)
 		return
 	if authored.has(index):
 		authored[index].advance(self, sim, dt)
@@ -492,13 +535,19 @@ func complete(sim) -> void:
 		cargo = steps[index]["site"]
 	elif action == "install":
 		cargo = ""
-	sim.events.append({"type":"station_done", "site":station(), "signal":steps[index]["signal"]})
+	sim.events.append({"type":"station_done", "site":station(), "signal":steps[index]["signal"], "step":index})
 	# The return circuit still has a deadline. Pursuers can be outrun, unlike site defenders.
 	if steps[index].has("pursuit"):
 		sim.send_field_wave(steps[index].pursuit, sim.pos, index, waves_sent)
 	# Working field equipment includes emergency medical supplies for the next leg.
-	sim.hp = minf(sim.max_hp, sim.hp + float(sim.cfg["station_heal"]))
+	var repair := float(sim.cfg["station_heal"]) + float(steps[index].get("medkit", 0.0))
+	sim.hp = minf(sim.max_hp, sim.hp + repair + (10.0 if "Reprieve" in sim.bond.picks else 0.0))
+	# The rear guard keeps the decoy running while the pilot moves to the transmitter.
+	if steps[index].has("decoy_seconds"):
+		sim.dynamics.pulse_at = maxf(sim.dynamics.pulse_at, sim.time + steps[index].decoy_seconds)
 	index += 1
+	while active() and steps[index].get("skip", false):
+		index += 1
 	if not active() and sim.mission.get("goal") == "guardian":
 		for enemy: Dictionary in sim.enemies:
 			if enemy.guardian:

@@ -65,7 +65,7 @@ func _show_camp(on: bool) -> void:
 func _survey_map() -> void:
 	survey.add_child(UI.place(UI.rect(UI.PANEL_DARK), 0, 0, 640, 34))
 	survey.add_child(UI.place(UI.label("PLANETARY SURVEY", 13, UI.TEXT), 14, 6, 184, 22))
-	var status := "%d/16 MISSIONS      %d/8 CORES" % [Game.save.field_missions.size(), Game.cores()]
+	var status := "%d / 8 EXPEDITIONS COMPLETE" % Game.cores()
 	survey.add_child(UI.place(UI.label(status, 9, UI.ACCENT), 207, 7, 218, 20))
 	survey.add_child(UI.place(UI.button("Train", func(): main.goto("training"), 8), 436, 7, 76, 20))
 	survey.add_child(UI.place(UI.button("Wreck Camp", _show_camp.bind(true), 9), 520, 7, 107, 20))
@@ -88,7 +88,7 @@ func _survey_map() -> void:
 		var locked: bool = active != "" and active != reg.id and not Game.region_complete(reg.id)
 		var pos := Vector2(185, 196) + Vector2.from_angle(-PI / 2 + TAU * i / 8.0) * Vector2(112, 118)
 		var b := UI.button(reg.name, _select_region.bind(reg.id), 8)
-		b.tooltip_text = "Complete both missions in your active region first." if locked else Game.type_name(reg.type)
+		b.tooltip_text = "Extract from your active region first." if locked else Game.type_name(reg.type)
 		b.disabled = locked
 		b.toggle_mode = true
 		var color := Game.type_color(reg.type)
@@ -118,32 +118,36 @@ func _select_region(rid: String) -> void:
 	var reg := Game.region(rid)
 	var col := Game.type_color(reg.type).lightened(0.25)
 	var visited: bool = Game.save.route.has(rid)
-	var chapter := Game.region_tier(rid) * 2
+	var tier := Game.region_tier(rid)
+	var trip: Dictionary = Game.expeditions[tier]
 	var state := "CORE INSTALLED" if Game.has_core(reg.type) else ("IN PROGRESS" if visited else "CHOOSE A REGION")
 	details.add_child(UI.place(UI.label(state, 8, UI.ACCENT), 0, 0, 235, 12))
 	details.add_child(UI.place(UI.label(reg.name, 16, col), 0, 16, 235, 22))
-	details.add_child(UI.place(UI.label("%s  /  %d of 2 missions" % [Game.type_name(reg.type), Game.region_cleared(rid)], 9, UI.DIM), 0, 43, 235, 14))
-	UI.rule(details, 0, 65, 235, col)
-	var brief := "Finish both missions here to recover the core and open the next region."
+	details.add_child(UI.place(UI.label("EXPEDITION %02d   /   %s" % [tier + 1, Game.type_name(reg.type)], 8, UI.DIM), 0, 43, 235, 14))
+	UI.rule(details, 0, 62, 235, col)
+	details.add_child(UI.place(UI.label(trip.name, 14, UI.TEXT), 0, 69, 235, 21))
+	details.add_child(UI.place(UI.wrap_label(trip.goal, 232, 9, UI.TEXT), 0, 94, 232, 40))
+	var reward := "Core  +  " + Game.model_name(trip.recruit) if trip.recruit != "" and Game.owned_count(trip.recruit) == 0 else "5 sectors   /   4 bond pads"
+	var sheltered := Game.route_record(rid, "shelter")
+	var risk := Game.route_record(rid, "risk")
+	if not sheltered.is_empty() or not risk.is_empty():
+		reward = "Best    Shelter  %s    /    Risk  %s" % [
+			Game.Expedition.clock(sheltered.seconds) if not sheltered.is_empty() else "—",
+			Game.Expedition.clock(risk.seconds) if not risk.is_empty() else "—"]
+	var earned: bool = sheltered.get("challenge", false) or risk.get("challenge", false)
+	var challenge := "%s   %s" % [trip.challenge.label, "DONE" if earned else "+60"]
+	details.add_child(UI.place(UI.label(reward, 9, UI.GOOD), 0, 132, 235, 15))
+	details.add_child(UI.place(UI.label(challenge, 8, UI.GOOD if earned else UI.ACCENT), 0, 148, 235, 15))
 	if visited:
-		brief = "Return to either mission or explore for companions and cells." if Game.region_complete(rid) else Game.field_mission(Game.pending_field_id()).purpose
-	details.add_child(UI.place(UI.wrap_label(brief, 232, 9, UI.TEXT), 0, 77, 232, 54))
-	for slot in 2:
-		var id: String = Game.mission_ids(rid)[slot]
-		var mission: Dictionary = Game.scavenge.campaign_missions[chapter + slot]
-		var done: bool = Game.save.field_missions.has(id)
-		var text := "%02d   %s" % [chapter + slot + 1, mission.name]
-		var b := UI.button(("Replay  ·  " if done else "") + text, _launch.bind(id), 9)
-		b.disabled = not visited or (not done and id != Game.pending_field_id())
-		if not b.disabled and not done:
-			UI.primary(b, col)
-		details.add_child(UI.place(b, 0, 133 + slot * 33, 235, 27))
+		var button := UI.button("REPLAY EXPEDITION" if Game.region_complete(rid) else "SET OUT", _launch.bind(Game.mission_ids(rid)[0]), 10)
+		details.add_child(UI.place(UI.primary(button, col), 0, 174, 235, 28))
+	else:
+		details.add_child(UI.place(UI.wrap_label(trip.rule, 232, 8, UI.DIM), 0, 173, 232, 34))
 	if not visited:
 		details.add_child(UI.place(UI.primary(UI.button("CHOOSE " + reg.name.to_upper(), _choose.bind(rid), 9), col), 0, 211, 235, 28))
 	else:
 		details.add_child(UI.place(UI.button("Supply trip  ·  " + reg.name, _supply.bind(rid), 9), 0, 211, 235, 28))
-	var locals := Game.region_residents(rid)
-	var guide := UI.button("Field guide   /   %d of %d locals met" % [Game.guide_met_count(locals), locals.size()], func(): main.goto("guide", {"class":reg.type}), 8)
+	var guide := UI.button("Companions   /   %d of 8 met" % Game.guide_met_count(Game.bonds.roster.keys()), func(): main.goto("guide", {"class":reg.type}), 8)
 	details.add_child(UI.place(guide, 0, 250, 235, 24))
 
 
@@ -155,7 +159,7 @@ func _choose(rid: String) -> void:
 func _launch(id: String) -> void:
 	var chapter := Game.field_mission(id)
 	if not chapter.is_empty():
-		main.goto("scavenge", {"field_mission": id, "region": chapter.region})
+		main.goto("scavenge", {"field_mission": id, "region": chapter.region, "expedition": true})
 
 
 func _supply(rid: String) -> void:
@@ -202,7 +206,7 @@ func _find_dialog() -> void:
 	find_name.text_submitted.connect(func(_t): _keep_find())
 	find_name.call_deferred("grab_focus")
 	find_release = UI.button("Let it go", _release_find, 8)
-	find_release.tooltip_text = "Scavenge in %s to meet this creature again." % home
+	find_release.tooltip_text = "Meet this companion again on a supply trip."
 	layer.add_child(UI.place(find_release, 96, 275, 100, 22))
 	find_keep = UI.primary(UI.button("BRING ALONG", _keep_find, 9), col)
 	layer.add_child(UI.place(find_keep, 410, 274, 134, 24))

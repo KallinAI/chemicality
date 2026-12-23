@@ -34,7 +34,7 @@
       }
     },
     {
-      "level": 25,
+      "level": 5,
       "name": "Sparkcoil",
       "look": {
         "atlas": "evolution-transition-v2.png",
@@ -46,7 +46,7 @@
       }
     },
     {
-      "level": 50,
+      "level": 12,
       "name": "Voltwhisker",
       "look": {
         "atlas": "evolution-transition-v2.png",
@@ -58,7 +58,7 @@
       }
     },
     {
-      "level": 75,
+      "level": 20,
       "name": "Stormweasel",
       "look": {
         "atlas": "evolution-transition-v2.png",

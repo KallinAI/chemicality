@@ -307,7 +307,7 @@ func chapter_controls() -> Dictionary:
 			goal = sim.relays[1]
 		elif detour_to_pads and sim.attack_rank == 0 and sim.time < 30 and not sim.rescue_mission and sim.optional_rescue.is_empty() and not sim.relays.is_empty():
 			goal = sim.relays[0]
-		if sim.hp < sim.max_hp * 0.50:
+		if sim.hp < sim.max_hp * 0.50 and not (sim.working_route() and sim.fieldwork.in_passage()):
 			var closest := 14.0
 			var kit := {}
 			for item in sim.pickups:
@@ -317,6 +317,9 @@ func chapter_controls() -> Dictionary:
 					kit = item
 			if not kit.is_empty() and _still_trying(kit, closest):
 				goal = kit.pos
+	var interlude = sim.encounter()
+	if interlude != null and interlude.started:
+		goal = interlude.goal
 	destination = goal
 	var waypoint := _chapter_waypoint(goal)
 	var move: Vector2 = sim.pos.direction_to(waypoint)
@@ -332,7 +335,7 @@ func chapter_controls() -> Dictionary:
 		if d >= closest or d < 0.01 or not sim.level.line_of_sight(sim.pos,e.pos):
 			continue
 		# The beacon's guardian sleeps until someone comes close: leave it be while there is work elsewhere.
-		if e.guardian and not e.awake and not beacon_next:
+		if e.get("wait_for_echo", false) or e.get("channeling",false) or (e.guardian and not e.awake and not beacon_next):
 			continue
 		var aim: Vector3 = sim.level.on_floor(e.pos,Sim.aim_height(e, 0.65)) - sim.eye_position()
 		if not _clear_aim(aim):
@@ -355,12 +358,75 @@ func chapter_controls() -> Dictionary:
 		direction = sim.pos.angle_to_point(sim.fieldwork.station())
 		fire = false
 	var dash_gate := false
-	if sim.working_route() and not sim.fieldwork.needs_restart:
+	if sim.returning != null:
+		if interlude.dash and sim.pos.distance_to(goal)<2.45:
+			move = sim.pos.direction_to(goal) if sim.pos.distance_to(goal)>0.2 else sim.forward()
+			direction = move.angle()
+			dash_gate = true
+		if interlude.tier in [4,5,7] and interlude.target>=0 and closest>3.0:
+			var shard: Vector3 = interlude.aim(sim.level) - sim.eye_position()
+			var flat := Vector2(shard.x,shard.z)
+			if absf(atan2(shard.y,flat.length()))<sim.MAX_PITCH and _clear_aim(shard):
+				direction = flat.angle()
+				pitch = atan2(shard.y,flat.length())
+				fire = true
+	elif sim.dynamics != null and sim.dynamics.counter != null:
+		var point: Vector3 = interlude.aim(sim.level)
+		if point.is_finite() and closest>4.0:
+			var aim: Vector3 = point - sim.eye_position()
+			var flat := Vector2(aim.x,aim.z)
+			var tilt := atan2(aim.y,flat.length())
+			if aim.length()<22.0 and _clear_aim(aim) and absf(tilt)<sim.MAX_PITCH:
+				direction = flat.angle()
+				pitch = tilt
+				move = Vector2.ZERO
+				fire = true
+				# Strafe when the guardian itself is shielding a note.
+				var block: Dictionary = sim._enemy_trace(sim.eye_position(),aim.normalized(),aim.length())
+				if block.target.get("channeling",false):
+					move = flat.normalized().orthogonal()
+					fire = false
+			elif flat.length()<3.5:
+				move = -flat.normalized()
+		if interlude.kind=="The Conductor":
+			var gap: float = sim.pos.distance_to(interlude.parts[-1].at) - interlude.arc
+			if interlude.parts[-1].show and gap>0.25 and gap<1.6:
+				move = sim.pos.direction_to(interlude.parts[-1].at)
+				dash_gate = true
+	elif sim.working_route() and not sim.fieldwork.needs_restart:
 		var route = sim.fieldwork
 		var action: String = route.steps[route.index].action
 		var operation = route.operation()
 		var authored = route.authored_operation()
-		if authored != null and closest > 4.0:
+		if route.in_passage() and route.passage.started:
+			# Follow the current waypoint and aim at the indicated world object.
+			var basin = route.passage
+			var point: Vector3 = basin.aim(sim.level)
+			var gap: float = goal.distance_to(sim.pos)
+			if basin.quiet:
+				fire = false
+			if point.is_finite() and (closest>3.0 or basin.kind in ["boarding","fault"]):
+				var aim: Vector3 = point - sim.eye_position()
+				var flat := Vector2(aim.x,aim.z)
+				var tilt := atan2(aim.y,flat.length())
+				if aim.length() < 26.8 and _clear_aim(aim) and absf(tilt)<sim.MAX_PITCH:
+					direction = flat.angle()
+					pitch = tilt
+					fire = true
+					if basin.kind in ["choir","winding","runway","fault"] or (basin.kind=="nursery" and aim.length()<11):
+						move = Vector2.ZERO
+					if basin.kind=="fault":
+						var block: Dictionary = sim._enemy_trace(sim.eye_position(),aim.normalized(),aim.length())
+						if block.target.get("channeling",false):
+							move = flat.normalized().orthogonal()
+							fire = false
+				elif flat.length() < 3.5:
+					move = -flat.normalized()
+			if basin.dash and gap<2.55:
+				move = sim.pos.direction_to(goal) if gap>0.2 else sim.forward()
+				direction = move.angle()
+				dash_gate = true
+		elif authored != null and closest > 4.0:
 			var point := Vector3.INF
 			if authored.beat == 0:
 				point = authored.target(sim.level)
@@ -413,6 +479,18 @@ func chapter_controls() -> Dictionary:
 					move = Vector2.ZERO
 	if sim.radiation() > 0.35 or _hazard_escape() != Vector2.ZERO:
 		move = Vector2.from_angle(direction + PI*0.5)
+	if sim.dynamics != null:
+		for area in sim.dynamics.hazards:
+			if area.left < 0.95 and area.at.distance_to(sim.pos) < area.radius + 0.25:
+				var away: Vector2 = area.at.direction_to(sim.pos)
+				if away.is_zero_approx():
+					away = sim.forward()
+				for option in [away, away.orthogonal(), -away.orthogonal(), -away]:
+					if sim._clear_path(sim.pos, sim.pos + option * 1.5, sim.cfg.player.radius):
+						move = option
+						dash_gate = area.left < 0.36
+						break
+				break
 	var clear := _keep_clear()
 	if clear != Vector2.ZERO:
 		move = clear
@@ -451,7 +529,7 @@ func _burst_escape() -> Vector2:
 func _keep_clear() -> Vector2:
 	var away := Vector2.ZERO
 	for e in sim.enemies:
-		if not e["awake"] or not e["poise"]:
+		if not e["awake"] or not e["poise"] or e.get("channeling",false):
 			continue
 		var off: Vector2 = sim.pos - e["pos"]
 		var keep: float = (float(e["slam"]["radius"]) if not e["slam"].is_empty() else float(e["reach"])) + 1.3

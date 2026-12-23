@@ -3,6 +3,7 @@ extends Control
 
 const Perf = preload("res://scripts/performance.gd")
 const UI = preload("res://scripts/ui.gd")
+const FieldCues = preload("res://scripts/scavenge/field_cues.gd")
 const Visuals = preload("res://scripts/visuals.gd")
 const Sim = preload("res://scripts/scavenge/sim.gd")
 const Sfx = preload("res://scripts/scavenge/sfx.gd")
@@ -46,6 +47,13 @@ const KEY_MOUSE_FIRE := -1
 
 var main
 var params := {}
+const Expedition = preload("res://scripts/scavenge/expedition.gd")
+const BondStop = preload("res://scripts/scavenge/bond_stop.gd")
+var trip: Expedition
+var bonus_label: Label
+var boss_label: Label
+var boss_meter: ColorRect
+var boss_track: ColorRect
 ## Settings sets this while it's open (main.open_settings).
 var paused := false
 
@@ -61,7 +69,6 @@ var shoulder := ShoulderCamera.new()
 var pilot: PilotView
 var cheer_box := UI.sb(Color("#fff6dc"), Color("#13222c"))
 var reticle := CROSSHAIR
-var view_button: Button
 var frame_window := 0.0
 var sampled_frames := 0
 var slow_frames := 0
@@ -207,6 +214,7 @@ static var _warmed_surfaces := {}
 
 
 func _ready() -> void:
+	trip = params.get("run")
 	region = params.region
 	var reg := Game.region(region)
 	var tid := String(reg.get("type", ""))
@@ -231,6 +239,8 @@ func _ready() -> void:
 	var briefing := _intro()
 	briefing_at = Time.get_ticks_usec()
 	briefing.ready_to_launch.connect(_record_load, CONNECT_ONE_SHOT)
+	if trip != null and trip.sector > 0 and not OS.has_feature("web"):
+		briefing.ready_to_launch.connect(_begin, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
 	sfx = Sfx.new()
 	add_child(sfx)
 	preparation = FieldPreparation.new()
@@ -276,7 +286,7 @@ func _prepare_field(tid: String, briefing: Briefing) -> void:
 	if sim.working_route():
 		_map_route(sim.level.cell_at(sim.pos))
 		sim.yaw = sim.pos.angle_to_point(route_turn if route_turn.is_finite() else sim.fieldwork.station())
-		_aim_camera()
+		shoulder.frame(camera, sim, 0.0)
 	# The field builder can work on the next terrain slice between shader draws.
 	if prepare_web_draws:
 		_warm_web_combat()
@@ -349,15 +359,11 @@ func _prepare_field(tid: String, briefing: Briefing) -> void:
 	world_view.size = play_size
 	world_view.get_parent().show()
 	_set_world_rendering(false)
-	# Draw the actual shoulder view at play resolution behind the briefing.
-	# A first-person preview leaves the pilot and nearby surfaces cold.
-	if prepare_web_draws:
-		_present_camera(0.0, true)
+	# Render the same shoulder view behind the briefing and on the first live frame.
+	shoulder.reset()
+	_present_camera(0.0)
 	if not await preparation.draw_view():
 		return
-	if prepare_web_draws:
-		shoulder.reset()
-		_present_camera(0.0)
 	Perf.mark("scavenge.deploy_ready")
 	field_ready_at = Time.get_ticks_usec()
 	briefing.finish_preparation()
@@ -415,7 +421,7 @@ func _build_world_view(tid: String) -> Vector2i:
 	impact_light.light_energy = 0.0
 	impact_light.shadow_enabled = false
 	world.add_child(impact_light)
-	_aim_camera()
+	shoulder.frame(camera, sim, 0.0)
 	return render_size
 
 
@@ -533,7 +539,7 @@ func _warm_web_combat() -> void:
 	_web_combat_warmed = true
 	impact_light.light_energy = 0.0
 	samples.queue_free()
-	_aim_camera()
+	shoulder.frame(camera, sim, 0.0)
 	preparing_optics = false
 
 
@@ -553,7 +559,7 @@ func _warm_web_field() -> void:
 	if not await preparation.draw_view():
 		return
 	camera.far = far_plane
-	_aim_camera()
+	shoulder.frame(camera, sim, 0.0)
 	# The overhead pass covers distant surfaces and the material samples
 	# cover local lights. Only the spawn and its equipment need a close pass.
 	await preparation.draw_view()
@@ -674,7 +680,7 @@ func _warm_field_materials() -> void:
 		sample.hide()
 	samples.queue_free()
 	impact_light.light_energy = 0.0
-	_aim_camera()
+	shoulder.frame(camera, sim, 0.0)
 
 
 func _material_variant(material: Material) -> String:
@@ -836,6 +842,7 @@ func _wild_node() -> void:
 		return
 	var at: Vector2 = sim.wild["pos"]
 	wild_actor = WildView.new(model, at, sim.level)
+	wild_actor.skin.set_shader_parameter("shoulder_view", true)
 	world.add_child(wild_actor)
 	wild_glow = Game.rarity_color(String(model["rarity"]))
 	wild_ring = Terrain.ground_light(at, float(Game.scavenge["discovery"]["calm_radius"]), Color(wild_glow, 0.40), true,sim.level)
@@ -985,7 +992,18 @@ func _build_hud() -> void:
 	effects_layer.draw.connect(_draw_effects)
 	hud.add_child(UI.place(effects_layer, 0, 0, 640, 360))
 	var location := String(Game.region(region).get("name", "Wilds")).to_upper()
-	if sim.mission.has("chapter"):
+	if trip != null:
+		location = "%02d    /    %s      ·      %d / 5    %s" % [trip.tier+1, String(trip.info.name).to_upper(), trip.sector+1, "Extraction" if trip.final_field() else sim.mission.name]
+		bonus_label = UI.outlined(UI.label("", 8, UI.ACCENT), 2)
+		hud.add_child(UI.place(bonus_label, 14, 23, 320, 14))
+		boss_label = UI.outlined(UI.label("", 10, UI.TEXT), 2)
+		boss_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		hud.add_child(UI.place(boss_label, 189, 39, 262, 16))
+		boss_track = UI.rect(UI.PANEL_DARK)
+		hud.add_child(UI.place(boss_track, 207, 57, 226, 5))
+		boss_meter = UI.rect(UI.BAD)
+		boss_track.add_child(UI.place(boss_meter, 1, 1, 224, 3))
+	elif sim.mission.has("chapter"):
 		location = "%02d  /  %s  ·  %s" % [sim.mission.chapter, String(sim.mission.name).to_upper(), location]
 	hud.add_child(UI.place(UI.outlined(UI.label(location, 8, region_col.lightened(0.48)), 3), 14, 8, 376, 14))
 	objective_panel = Panel.new()
@@ -1150,6 +1168,8 @@ func _draw_effects() -> void:
 	if sim.time - sim.last_shot < 0.11:
 		_draw_pistol_shot()
 	_draw_cheer()
+	if sim.dynamics != null:
+		FieldCues.draw(self)
 	_draw_waypoint()
 	var c := reticle
 	var cross_col := Color(UI.TEXT, 0.92)
@@ -1286,6 +1306,10 @@ func _draw_minimap() -> void:
 
 
 func _mission_target() -> Vector2:
+	if sim.returning != null:
+		return sim.returning.goal
+	if sim.dynamics != null and sim.dynamics.counter != null:
+		return sim.dynamics.counter.goal
 	if touchdown:
 		return sim.exit_pos() if sim.mission_ready() else power_pack
 	if sim.working_route():
@@ -1350,6 +1374,8 @@ func _map_route(here: Vector2i) -> void:
 
 func _draw_waypoint() -> void:
 	var at := Vector2.INF if sim.relay_left > 0.0 and sim.fieldwork == null else _mission_target()
+	if sim.returning != null or (sim.dynamics != null and sim.dynamics.counter != null):
+		return
 	var col := RESCUE_COLOR
 	var nameplate := ""
 	var height := 2.4
@@ -1383,6 +1409,8 @@ func _draw_waypoint() -> void:
 		col = UI.WARN
 	var point := sim.level.on_floor(at, height)
 	if sim.working_route() and not sim.fieldwork.needs_restart:
+		if sim.fieldwork.in_passage() and sim.fieldwork.passage.started:
+			return
 		if sim.pos.distance_to(at) < 7.5 and (sim.fieldwork.operation() != null or sim.fieldwork.steps[sim.fieldwork.index].action == "sequence"):
 			return
 		match sim.fieldwork.steps[sim.fieldwork.index].action:
@@ -1440,6 +1468,16 @@ func _bearing(at: Vector2) -> String:
 
 
 func _update_hud() -> void:
+	if support_card != null and sim.dynamics != null:
+		var team := sim.dynamics.teamwork
+		var caption := "Support  ·  Auto"
+		if team.guard_until > sim.time:
+			caption = "Shell guard"
+		elif team.active(sim):
+			caption = "Hit the diamond"
+		elif team.ready_at > sim.time:
+			caption = "Link  ·  %ds" % ceili(team.ready_at - sim.time)
+		UI.set_text(support_card.status, caption)
 	if call_label != null:
 		var skill := Sim.field_skill(sim.companion.type)
 		var ready := sim.call_cooldown <= 0.0
@@ -1472,7 +1510,7 @@ func _update_hud() -> void:
 	heat_meter.color = UI.WARN if sim.overheated else SHOT_COLOR.lerp(UI.WARN, smoothstep(0.55, 0.95, sim.pistol_heat))
 	heat_meter.size.x = 86.0 * sim.pistol_heat
 	pistol_status.modulate = heat_meter.color
-	UI.set_text(cells_label, "%d" % sim.cells)
+	UI.set_text(cells_label, "%d" % _haul())
 	var pad := sim.active_relay()
 	pad_label.visible = pad >= 0
 	if pad >= 0:
@@ -1480,11 +1518,37 @@ func _update_hud() -> void:
 		if sim.relay_left > 0.0:
 			legend = "PAD II  ·  %ds" % ceili(sim.relay_left)
 		UI.set_text(pad_label, "%s  ·  %dm" % [legend, roundi(sim.pos.distance_to(sim.relays[pad]))])
+	if trip != null:
+		var challenge: Dictionary = trip.info.challenge
+		var count := trip.score(sim)
+		UI.set_text(bonus_label, "%s    ·    %d / %d    +60 cells" % [challenge.label, mini(count, challenge.target), challenge.target])
+		bonus_label.modulate = UI.GOOD if count >= challenge.target else Color.WHITE
+		pad_label.visible = true
+		if trip.tier == 6:
+			pad_label.modulate = UI.BAD if sim.dynamics.remaining <= 10.0 else Color.WHITE
+			UI.set_text(pad_label, "STORM   %ds" % ceili(sim.dynamics.remaining) if sim.dynamics.remaining > 0.0 else "STORM   -2 HP/s")
+		else:
+			UI.set_text(pad_label, "%d / 4  BONDS" % trip.picks.size())
+		var boss := sim.dynamics.leader
+		boss_track.visible = not boss.is_empty() and boss.hp > 0 and sim.dynamics.phase > 0
+		boss_label.visible = boss_track.visible
+		if boss_track.visible:
+			UI.set_text(boss_label, "%s    /    PHASE %d" % [String(boss.role).to_upper(), sim.dynamics.phase])
+			boss_meter.size.x = 224.0 * clampf(boss.hp / boss.max_hp, 0.0, 1.0)
+			boss_meter.color = UI.CHARGE if boss.shield > 0 or sim.dynamics.counter!=null else UI.BAD
+			if sim.dynamics.counter != null:
+				UI.set_text(boss_label, "%s   /   GUARDED" % String(boss.role).to_upper())
 	upgrade_panel.visible = sim.time < upgrade_until
-	if sim.working_route():
+	if sim.returning != null:
+		UI.set_text(beacon_label, "CORE ON BOARD" if sim.returning.done else "CORE IN HAND")
+	elif sim.dynamics!=null and sim.dynamics.counter!=null:
+		UI.set_text(beacon_label,"BREAK GUARD")
+	elif sim.working_route():
 		var work := sim.fieldwork
 		var colony = work.authored_operation()
-		if colony != null:
+		if work.in_passage() and work.passage.started:
+			UI.set_text(beacon_label, "%d / %d  CLEARED" % [work.passage.count,work.passage.total])
+		elif colony != null:
 			UI.set_text(beacon_label, "STEP  %d / %d" % [colony.beat + 1, colony.TITLES.size()])
 		else:
 			UI.set_text(beacon_label, "STEP  %d / %d" % [work.index + 1, work.steps.size()])
@@ -1571,14 +1635,26 @@ func _show_orders() -> void:
 		else:
 			_set_objective("Recover the power pack", "WASD to move   ·   " + _route_hint(power_pack))
 		return
+	if sim.returning != null:
+		var run = sim.returning
+		_set_objective(run.order,run.detail if sim.pos.distance_to(run.goal)<23.0 else _route_hint(run.goal))
+		return
+	if sim.dynamics != null and sim.dynamics.counter != null:
+		var interlude = sim.dynamics.counter
+		_set_objective(interlude.order, interlude.detail)
+		return
 	if sim.working_route():
 		_show_fieldwork()
 		return
 	var target := _mission_target()
 	if sim.fieldwork != null and not sim.rescue_mission:
 		var order := "Meet the pickup" if sim.mission.get("pickup_exit", false) else "Return to extraction"
+		if trip != null:
+			order = "Collect the core at the beacon" if trip.final_field() else "Reach the next bond pad"
 		if not sim.mission_ready():
 			order = "Defeat the beacon guardian"
+			if trip != null and sim.dynamics.boss != "":
+				order = "Defeat " + sim.dynamics.boss
 		_set_objective(order, _route_hint(target))
 	elif target.is_finite():
 		var route := _route_hint(target)
@@ -1627,6 +1703,10 @@ func _show_fieldwork() -> void:
 		goal = "Keep the line open for the whole camp"
 	var at: Vector2 = work.station()
 	var route := _route_hint(at)
+	if work.in_passage():
+		var crossing = work.passage
+		_set_objective(goal, crossing.detail if crossing.started and sim.pos.distance_to(at)<21 else route)
+		return
 	if work.needs_restart:
 		_set_objective(goal, "Approach within %.1fm   ·   %s" % [work.RESTART_RADIUS, route])
 		return
@@ -1651,6 +1731,16 @@ func _show_fieldwork() -> void:
 				detail = route + "   ·   Or target the front seam"
 		elif colony.beat == 3:
 			detail = ("North passage open" if colony.service_used or colony.choice == "caller" else "Watch the east approach") + "   ·   " + route
+	elif step.get("choice", false):
+		var echo = work.echo
+		goal = "Shoot a vein  /  Den, nest or signal root"
+		detail = "One Titan charge   ·   " + route
+		if echo.selected >= 0:
+			goal = "%s   /   %d of 3 taps" % [echo.NAMES[echo.selected], echo.taps]
+			detail = "Shoot another vein to redirect" if not echo.locked else "Clear the charge lane"
+	elif step.get("chime", false):
+		goal = "Shoot a resonator to draw a charge   ·   %d/3" % [work.fuse_hits + 1]
+		detail = "Step out of the charge lane   ·   " + route
 	elif step.action == "isolate" and sim.mission.get("chapter") == 7:
 		goal = "Silence the echo   ·   target lit fuse %d/3" % (work.fuse_hits + 1)
 	elif step.action == "sequence":
@@ -1741,14 +1831,13 @@ func _process(dt: float) -> void:
 		return
 	_track_frame_pacing(dt)
 	if flight != null:
-		_aim_camera()
 		if flight.advance(camera, minf(dt, MAX_FRAME_TIME)):
-			landing_hull.show()
 			sfx.impact()
-			_burst(camera.position + camera.global_basis * Vector3(0, -0.8, -2.1), Color("#e6ae79"), 42, 0.17, 4.5)
+			_burst(landing_hull.global_position + Vector3.UP * 0.45, Color("#e6ae79"), 42, 0.17, 4.5)
 		if flight.elapsed >= CrashFlight.DURATION:
 			flight.queue_free()
 			flight = null
+			companion_actor.show()
 			hud.show()
 			_present_camera(0.0)
 			_taps()
@@ -1832,6 +1921,7 @@ func _play(dt: float) -> void:
 	var move := Vector2(float(_down(KEY_D)) - float(_down(KEY_A)), float(_down(KEY_W)) - float(_down(KEY_S)))
 	var turn := (float(_down(KEY_RIGHT)) - float(_down(KEY_LEFT)) + float(_down(KEY_E)) - float(_down(KEY_Q))) * float(Game.scavenge["player"]["turn_speed"]) * dt
 	var lift := (float(_down(KEY_UP)) - float(_down(KEY_DOWN))) * dt * 1.65
+	sim.bond.focus = _down(MOUSE_BUTTON_RIGHT)
 	var recharging := sim.dash_ready > 0.0
 	sim.step(dt, move, turn, lift, attack_queued or _down(KEY_MOUSE_FIRE), dash_queued)
 	attack_queued = false
@@ -1851,14 +1941,16 @@ func _play(dt: float) -> void:
 		_react(ev)
 	if not guardian_seen:
 		for e in sim.enemies:
-			if e["guardian"] and e["awake"]:
+			if e["guardian"] and e["awake"] and not e.has("role"):
 				guardian_seen = true
 				_say("The beacon's guardian stirs!", UI.BAD)
 				sfx.play("spawn")
 				break
 	var here: Vector2i = sim.level.cell_at(sim.pos)
 	var moved_target: bool = sim.working_route() and route_end != sim.level.cell_at(sim.fieldwork.station())
-	if not sim.working_route() and sim.fieldwork != null and sim.mission.get("goal") == "guardian" and not sim.extracting:
+	if sim.returning != null:
+		moved_target = route_end != sim.level.cell_at(sim.returning.goal)
+	elif not sim.working_route() and sim.fieldwork != null and sim.mission.get("goal") == "guardian" and not sim.extracting:
 		moved_target = route_end != sim.level.cell_at(_mission_target())
 	if here != minimap_cell or moved_target or route_revision != sim.level.mission_revision:
 		minimap_cell = here
@@ -1893,6 +1985,39 @@ func _react(ev: Dictionary) -> void:
 	if _showing_pilot():
 		pilot.react(ev, sim)
 	match ev["type"]:
+		"boss_phase", "field_tip":
+			_say(ev.text, UI.BAD if ev.type == "boss_phase" else UI.WARN)
+			sfx.play("spawn", 0.65)
+		"return_call":
+			_radio(ev.text,true)
+			_say("Core recovered   /   "+sim.returning.caption,UI.GOOD)
+			sfx.reply()
+		"field_note":
+			if ev.tone<0:
+				sfx.play("spawn",0.62)
+			else:
+				sfx.tap(ev.tone)
+			_burst(ev.at, UI.BAD if ev.tone<0 else ev.color, 17, 0.07, 3.8)
+		"passage_clear":
+			sfx.reply()
+		"echo_tap":
+			sfx.tap(ev.beat)
+			_burst(sim.level.on_floor(ev.at,1.45), UI.WARN, 9, 0.09, 2.0)
+		"resonate":
+			_taps()
+			_burst(sim.level.on_floor(ev.at,1.25), UI.CHARGE, 16, 0.09, 3.5)
+		"warning_area":
+			var area: Dictionary = ev.area
+			var color := UI.WARN if area.kind in ["slip","rock"] else DANGER
+			var mark := Terrain.ground_light(area.at, area.radius, Color(color, 0.95), true, sim.level)
+			world.add_child(mark)
+			hazard_marks["area%d" % area.id] = mark
+			sfx.play("windup_crawler", 0.6)
+		"impact_area":
+			var area: Dictionary = ev.area
+			_drop_mark("area%d" % area.id)
+			_burst(sim.level.on_floor(area.at, 0.25), UI.WARN if area.kind != "bolt" else UI.CHARGE, 23, 0.12, 4.5)
+			sfx.play("slam", 0.7)
 		"mission_beat", "mission_choice":
 			_radio(ev.text)
 			minimap_cell = Vector2i(-1, -1)
@@ -2088,6 +2213,20 @@ func _react(ev: Dictionary) -> void:
 			_say("Something heard you...", UI.WARN)
 		"dash":
 			sfx.play("dash", 0.65)
+		"airburst":
+			_burst(ev.at, SHOT_COLOR, 13, 0.065, 2.55)
+			sfx.play("shield_break", 0.60, 1.36)
+			_once("airburst", "Intercepted  /  Shoot incoming spit to burst it near the pack", UI.CHARGE)
+		"counter_ready":
+			sfx.play("armory_latch", 0.7, 1.3)
+			_once("counter", "Perfect dodge  /  Pistol cooled. Land a hit for chain damage.", UI.GOOD)
+		"counter_hit":
+			_burst(ev.at, UI.GOOD, 18, 0.09, 3.2)
+			sfx.play("shield_break", 0.65, 1.25)
+		"link":
+			_burst(ev.at, support_color, 14, 0.068, 2.45)
+			_say("%s  /  %s" % [sim.support.name, ev.effect], UI.GOOD)
+			sfx.play("armory_latch", 0.46, 1.18)
 		"dodged":
 			sfx.play("empty", 0.7)
 		"fuse":
@@ -2267,11 +2406,6 @@ func _down(code: int) -> bool:
 	return bool(keys.get(code, false))
 
 
-func _aim_camera() -> void:
-	camera.position = sim.eye_position()
-	camera.look_at(camera.position + sim.sight_direction())
-
-
 func _project(point: Vector3) -> Vector2:
 	return camera.unproject_position(point) * SCREEN_SIZE / world_view.get_visible_rect().size
 
@@ -2279,12 +2413,10 @@ func _project(point: Vector3) -> Vector2:
 func _draw_pistol_shot() -> void:
 	if camera.is_position_behind(pistol_target):
 		return
-	var start := Vector2(465, 310)
-	if _showing_pilot():
-		var muzzle := pilot.port.global_position
-		if camera.is_position_behind(muzzle):
-			return
-		start = _project(muzzle)
+	var muzzle := pilot.port.global_position
+	if camera.is_position_behind(muzzle):
+		return
+	var start := _project(muzzle)
 	var end := _project(pistol_target)
 	var fade := 1.0 - (sim.time - sim.last_shot) / 0.11
 	var tip := end.move_toward(start, 5.0)
@@ -2305,45 +2437,11 @@ func _showing_pilot() -> bool:
 	return pilot != null and pilot.visible
 
 
-func _present_camera(dt: float, preview := false) -> void:
-	var third := (started or preview) and flight == null and (not Game.field_first_person_enabled or Game.field_third_person)
-	if third:
-		shoulder.frame(camera, sim, dt, aim_zoom)
-	if third != _showing_pilot():
-		pilot.visible = third
-		for actor: WildView in [companion_actor, support_actor, wild_actor]:
-			if actor != null:
-				actor.skin.set_shader_parameter("shoulder_view", third)
-	if third:
-		pilot.pose(sim, dt, step_phase, sway, sim.time - companion_shot_at, shoulder.focus, shoulder.reach, camera)
-		reticle = _project(shoulder.focus)
-	else:
-		_aim_camera()
-		reticle = CROSSHAIR
-
-
-func _view_name() -> String:
-	return "Third person" if Game.field_third_person else "First person"
-
-
-func _view_button(box: Control, x: int, y: int, width: int) -> void:
-	if not Game.field_first_person_enabled:
-		return
-	view_button = UI.button(_view_name() + "   [V]", _switch_view, 8)
-	view_button.tooltip_text = "Switch between first and third person for this session."
-	box.add_child(UI.place(view_button, x, y, width, 20))
-
-
-func _switch_view() -> void:
-	if not Game.field_first_person_enabled:
-		return
-	Game.field_third_person = not Game.field_third_person
-	shoulder.reset()
-	if overlay != null:
-		view_button.text = _view_name() + "   [V]"
-	elif flight == null:
-		_present_camera(0.0)
-		effects_layer.queue_redraw()
+func _present_camera(dt: float) -> void:
+	shoulder.frame(camera, sim, dt, aim_zoom)
+	pilot.show()
+	pilot.pose(sim, dt, step_phase, sway, sim.time - companion_shot_at, shoulder.focus, shoulder.reach, camera)
+	reticle = _project(shoulder.focus)
 
 
 func _partner_contact() -> void:
@@ -2377,7 +2475,6 @@ func _sync_support(dt: float) -> void:
 			var target: Dictionary = sim.pending_support.trace.target
 			support_cast.target = sim.level.on_floor(target.pos, Sim.aim_height(target))
 		focus = Vector2(support_cast.target.x, support_cast.target.z)
-	support_actor.visible = _showing_pilot() or at.distance_squared_to(sim.pos) > 1.0
 	support_cast.pose_actor(support_actor, age)
 	support_actor.pose(at, focus, sim.time, dt, 0.0, 0.0, true, casting)
 	support_cast.sync(camera, support_actor, age, Vector3.INF, sim.time)
@@ -2427,7 +2524,6 @@ func _sync_partner(dt: float) -> void:
 			focus = sim.pos if checking else at + sim.forward()
 	var greeting := companion_actor.greeting_phase(sim.time - companion_greet_at)
 	companion_cast.pose_actor(companion_actor, since)
-	companion_actor.visible = _showing_pilot() or at.distance_squared_to(sim.pos) > 1.0
 	companion_actor.pose(at, focus, sim.time, dt, 0.0, greeting, true, busy or checking or companion_idle > 0.6)
 	var core := Vector3.INF
 	if not casting and work.is_finite() and at.distance_squared_to(work) < 36.0 and sim.level.line_of_sight(at, work):
@@ -2462,6 +2558,11 @@ func _sync_world(dt: float) -> void:
 		ridge.sync(sim, dt)
 	if arc_bolt != null and arc_bolt.visible and sim.time >= arc_until:
 		arc_bolt.visible = false
+	if sim.dynamics != null:
+		for area: Dictionary in sim.dynamics.hazards:
+			var ring: MeshInstance3D = hazard_marks.get("area%d" % area.id)
+			if ring != null:
+				ring.mesh.material.set_shader_parameter("fuse_remaining", clampf(area.left / area.time, 0.0, 1.0))
 	for fuse: Dictionary in sim.fuses:
 		var mark: MeshInstance3D = hazard_marks.get("fuse%d" % fuse["id"])
 		if mark != null:
@@ -2487,6 +2588,10 @@ func _sync_world(dt: float) -> void:
 		if actor == null:
 			_enemy_sprite(e)
 			actor = sprites[id]
+		if e.has("dormant"):
+			actor.visible = not e.dormant
+			if e.dormant:
+				continue
 		var awake: bool = e["awake"]
 		# A sleeping flier still beats its wings.
 		if not awake and actor.wing == null and actor.last_time >= 0.0 and actor.shield_until < 0.0:
@@ -2575,13 +2680,6 @@ func _sync_world(dt: float) -> void:
 ## All run input is read before the GUI: the game's root control would otherwise swallow mouse
 ## motion and clicks, and a focused button would take Space.
 func _input(event: InputEvent) -> void:
-	if Game.field_first_person_enabled and event is InputEventKey and not paused and sim.state == "playing":
-		var key: int = event.physical_keycode if event.physical_keycode != 0 else event.keycode
-		if key == KEY_V and (started or (overlay is Briefing and overlay.mission_brief == null)):
-			if event.pressed and not event.echo:
-				_switch_view()
-			get_viewport().set_input_as_handled()
-			return
 	if not started or sim.state != "playing":
 		return
 	if event is InputEventKey:
@@ -2654,15 +2752,17 @@ func _intro() -> Briefing:
 	briefing.rescue_mission = sim.rescue_mission
 	briefing.mission = sim.mission
 	briefing.launch.connect(_begin)
-	briefing.back.connect(_leave)
+	if trip != null and trip.sector > 0:
+		briefing.back.connect(_retreat_between_fields)
+	else:
+		briefing.back.connect(_leave)
 	briefing.change_region.connect(func(next: String):
 		main.goto("scavenge", {"region": next, "seed": run_seed, "partner_id": briefing.selected_id, "support_id": briefing.support_id}))
 	overlay = briefing
 	add_child(UI.place(briefing, 0, 0, 640, 360))
-	if touchdown:
-		_view_button(briefing, 310, 274, 107)
-	else:
-		_view_button(briefing, 354, 302, 80)
+	if trip != null and trip.sector > 0:
+		briefing.crossing(trip)
+	if not touchdown:
 		_look_control(briefing, 277, 350, 213)
 	return briefing
 
@@ -2687,6 +2787,7 @@ func _look_control(box: Control, y: float, x := 172.0, width := 296.0) -> void:
 func _partner_actor(member: Dictionary, at: Vector2) -> WildView:
 	var actor := WildView.new(Game.model(member.model), at, sim.level, true)
 	actor.skin.set_shader_parameter("equipped_partner", true)
+	actor.skin.set_shader_parameter("shoulder_view", true)
 	world.add_child(actor)
 	return actor
 
@@ -2782,6 +2883,8 @@ class LeadSpecial:
 		hud.add_child(UI.place(cue, 144, 285, 352, 18))
 
 	func launched(sim: Sim) -> void:
+		if sim.dynamics != null and _used:
+			return
 		_used = true
 		_until = sim.time + 1.1
 		UI.set_text(cue, "%s used %s" % [sim.companion.name, sim.attack.name])
@@ -2838,9 +2941,18 @@ class PartnerCard:
 		meter.size.x = 108.0 * Game.xp_fraction(member)
 
 
+func _retreat_between_fields() -> void:
+	if preparation != null or banked:
+		return
+	trip.enter(sim)
+	_abandon()
+
+
 func _begin() -> void:
 	if not (overlay is Briefing) or overlay.deploy.disabled or companion_actor == null or sim.attack.is_empty():
 		return
+	if trip != null:
+		trip.enter(sim)
 	_refresh_relays()
 	_map_route(sim.level.cell_at(sim.pos))
 	Game.save["field_companion"] = sim.companion.id
@@ -2869,11 +2981,12 @@ func _begin() -> void:
 		echo_response = EchoResponse.new()
 		world.add_child(echo_response)
 	started = true
+	_set_world_rendering(true)
 	if touchdown:
-		landing_hull.hide()
-		flight = CrashFlight.new()
+		pilot.hide()
+		companion_actor.hide()
+		flight = CrashFlight.new(landing_hull)
 		add_child(UI.place(flight, 0, 0, 640, 360))
-		_aim_camera()
 		flight.advance(camera, 0.0)
 	else:
 		hud.show()
@@ -2923,14 +3036,21 @@ func _close_overlay() -> void:
 	overlay = null
 
 
+func _haul() -> int:
+	if trip == null:
+		return sim.cells
+	return trip.cells + (0 if trip.last_sector == trip.sector else sim.cells)
+
+
 func _pause() -> void:
 	sfx.pause_field(true)
 	var box := _panel("PAUSED", UI.ACCENT)
-	_view_button(box, 346, 94, 122)
-	box.add_child(UI.place(UI.wrap_label("Turn back with %d of %d cells and all companion XP." % [floori(sim.cells * float(Game.scavenge["death_keep"])), sim.cells], 296, 8, UI.DIM), 172, 134, 296, 30))
+	box.add_child(UI.place(UI.wrap_label("Turn back with %d of %d cells and all companion XP." % [floori(_haul() * float(Game.scavenge["death_keep"])), _haul()], 296, 8, UI.DIM), 172, 134, 296, 30))
 	_look_control(box, 172)
 	box.add_child(UI.place(UI.label("Left-click for Arc Pistol + %s. Hold to repeat." % sim.attack.name, 9, call_color), 172, 149, 296, 17))
-	if sim.attack_rank > 0:
+	if trip != null and not trip.picks.is_empty():
+		box.add_child(UI.place(UI.wrap_label("Bonds   /   " + "   ·   ".join(trip.picks), 296, 8, UI.WARN), 172, 201, 296, 31))
+	elif sim.attack_rank > 0:
 		var upgrade: Dictionary = sim.attack["upgrades"][sim.attack_rank - 1]
 		box.add_child(UI.place(UI.wrap_label("%s  ·  %s" % [upgrade["name"], upgrade["tip"]], 296, 8, UI.WARN), 172, 201, 296, 31))
 	else:
@@ -2971,7 +3091,7 @@ func _xp_rows(box: Control, x: int, y: int, width: int) -> void:
 
 
 func _chapter_report(res: Dictionary) -> void:
-	var title := "%02d  /  %s" % [sim.mission.chapter, sim.mission.name]
+	var title := "%02d  /  %s" % [trip.tier + 1 if trip != null else sim.mission.chapter, sim.mission.name]
 	var chart := camp_chapter in [6, 14]
 	var panel := _panel(title, UI.GOOD, Rect2(112, 12, 416, 336) if chart else Rect2(112, 64, 416, 216))
 	panel.add_child(UI.place(UI.label("BACK AT CAMP", 8, UI.GOOD), 445, 28 if chart else 80, 68, 14))
@@ -2997,11 +3117,26 @@ func _chapter_report(res: Dictionary) -> void:
 		box.add_child(UI.place(UI.label("%s made it home with you." % Game.model_name(found), 9, UI.GOOD), 128, 201, 384, 15))
 	elif res.survivor:
 		box.add_child(UI.place(UI.label("Mara is safe at Wreck Camp.", 9, UI.GOOD), 128, 201, 384, 15))
-	UI.rule(box, 128, 225, 384, UI.BORDER)
+	if trip != null:
+		var times := PackedStringArray()
+		for split in trip.splits:
+			times.append(Game.Expedition.clock(split))
+		var route := "RISK" if trip.branch == "risk" else "SHELTER"
+		var record := "%s%s    /    %s" % [route, " BEST" if res.get("new_best", false) else "", "   ·   ".join(times)]
+		box.add_child(UI.place(UI.label(record, 8, UI.GOOD), 128, 216, 288, 13))
+		var combos := UI.label("Links  %d    Counters  %d" % [trip.links, trip.counters], 8, UI.ACCENT)
+		combos.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		box.add_child(UI.place(combos, 388, 216, 124, 13))
+	else:
+		UI.rule(box, 128, 225, 384, UI.BORDER)
 	var stats := "%d:%02d   /   +%d cells   /   %d defeated" % [int(res.time) / 60, int(res.time) % 60, res.kept, res.kills]
 	if camp_chapter > 0 and camp_chapter % 2 == 0:
 		stats = "+%d cells   /   Core recovered   %d of 8" % [res.kept, Game.cores()]
-	box.add_child(UI.place(UI.label(stats, 9, UI.TEXT), 128, 230, 212, 14))
+	if trip != null:
+		stats = "%s  /  %d kills  /  +%d cells" % [Game.Expedition.clock(res.time), res.kills, res.kept]
+		if trip.reward > 0:
+			stats += " (%d bonus)" % trip.reward
+	box.add_child(UI.place(UI.label(stats, 8, UI.TEXT), 128, 230, 350, 14))
 	if not sim.companion.is_empty():
 		var skill := UI.label("%s  ×%d" % [Sim.field_skill(sim.companion.type), sim.calls_used], 8, call_color)
 		skill.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -3010,17 +3145,52 @@ func _chapter_report(res: Dictionary) -> void:
 	box.add_child(UI.place(UI.primary(UI.button("MEET CREATURE" if found != "" else ("LIFT OFF" if camp_chapter == 16 else "BACK TO CAMP"), _leave, 10)), 348, 240, 164, 24))
 
 
+func _bond_stop(fork := false) -> void:
+	_close_overlay()
+	keys.clear()
+	locked = false
+	attack_queued = false
+	dash_queued = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var stop := BondStop.new(trip, fork)
+	overlay = stop
+	stop.chosen.connect(_choose_pad.bind(fork), CONNECT_ONE_SHOT)
+	add_child(UI.place(stop, 0, 0, 640, 360))
+
+
+func _choose_pad(index: int, fork: bool) -> void:
+	sfx.play("armory_latch", 0.7)
+	if not fork:
+		trip.pick(index)
+		if trip.sector == 1:
+			_bond_stop.call_deferred(true)
+			return
+	main.goto("scavenge", trip.depart(("shelter" if index == 0 else "risk") if fork else ""))
+
+
 func _finish() -> void:
 	if banked:
 		return
 	banked = true
-	var res: Dictionary = sim.result()
+	if trip != null:
+		hud.hide()
+	var res: Dictionary = sim.result() if trip == null else trip.collect(Game, sim)
+	if res.is_empty():
+		sfx.end_field(false)
+		_bond_stop()
+		return
+	if trip != null:
+		sim.companion_xp = trip.xp
+		sim.support_xp = trip.assist_xp
+		sim.starting_level = trip.start_level
+		sim.support_starting_level = trip.support_level
+		sim.calls_used = trip.calls
 	var first: bool = res.field_mission != "" and not Game.save.field_missions.has(res.field_mission)
 	var chart: bool = first and sim.mission.get("chapter") in [6, 14]
 	sfx.end_field(sim.state == "extracted" and not chart)
 	if touchdown:
 		if flight != null:
-			landing_hull.show()
+			landing_hull.global_transform = flight.touchdown
 			flight.queue_free()
 			flight = null
 		var reception := "The radio is live. Three taps from a pod on the ridge. Choose a region on the survey map and find Mara." if sim.state == "extracted" else "The creatures carried me back to the wreck. Choose a region and follow the signal to Mara’s pod."

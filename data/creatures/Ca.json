@@ -33,7 +33,7 @@
       }
     },
     {
-      "level": 25,
+      "level": 5,
       "name": "Chalkridge",
       "look": {
         "atlas": "evolution-alkaline-v3.png",
@@ -45,7 +45,7 @@
       }
     },
     {
-      "level": 50,
+      "level": 12,
       "name": "Reefshell",
       "look": {
         "atlas": "evolution-alkaline-v3.png",
@@ -57,7 +57,7 @@
       }
     },
     {
-      "level": 75,
+      "level": 20,
       "name": "Coral Bastion",
       "look": {
         "atlas": "evolution-alkaline-v3.png",

@@ -55,6 +55,9 @@ func _build(cfg: Dictionary, seed_value: int) -> void:
 	grade_offset = posmod(seed_value,24)
 	grid.resize(size * size)
 	grid.fill(0)
+	if cfg.has("crossing"):
+		preload("res://scripts/scavenge/crossing_ground.gd").build(self, rng, cfg.crossing)
+		return
 	var lo := int(cfg["room_min"])
 	var hi := int(cfg["room_max"])
 	for attempt in 400:
@@ -590,7 +593,7 @@ func ray_to_floor(origin: Vector3, ray: Vector3, limit: float) -> float:
 	return INF
 
 
-## The canyon rim is shared by the wall mesh and the first-person shot trace.
+## The canyon rim is shared by the wall mesh and the shot trace.
 func rim_height(vertex: Vector2i) -> float:
 	var swell := sin(vertex.x * 0.213 + cliff_phase) * cos(vertex.y * 0.189 - cliff_phase)
 	var bench := smoothstep(-0.53, 0.75, swell + sin((vertex.x + vertex.y) * 0.13) * 0.38)

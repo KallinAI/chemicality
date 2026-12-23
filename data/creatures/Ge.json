@@ -33,7 +33,7 @@
       }
     },
     {
-      "level": 25,
+      "level": 5,
       "name": "Chimehare",
       "look": {
         "atlas": "evolution-metalloid-v3.png",
@@ -45,7 +45,7 @@
       }
     },
     {
-      "level": 50,
+      "level": 12,
       "name": "Crystal Jack",
       "look": {
         "atlas": "evolution-metalloid-v3.png",
@@ -57,7 +57,7 @@
       }
     },
     {
-      "level": 75,
+      "level": 20,
       "name": "Resonant Crown",
       "look": {
         "atlas": "evolution-metalloid-v3.png",

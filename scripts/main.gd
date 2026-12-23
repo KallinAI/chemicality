@@ -79,6 +79,9 @@ func _ready() -> void:
 		add_child(load("res://scripts/dev/autotest.gd").new())
 		return
 	for a in args:
+		if a.begins_with("--playtest-expedition="):
+			_preview_expedition(int(a.get_slice("=", 1)))
+			return
 		if a == "--demo" or a.begins_with("--screen="):
 			Game.persist = false
 			var picks := []
@@ -93,6 +96,29 @@ func _ready() -> void:
 			goto("hub" if a == "--demo" else a.trim_prefix("--screen="))
 			return
 	goto("title")
+
+
+## Practice a particular expedition with its available team. The --playtest
+## prefix disables persistence before Game loads, including the cloud bridge.
+func _preview_expedition(number: int) -> void:
+	if number < 1 or number > Game.expeditions.size() or Game.persist:
+		push_error("Choose a practice expedition from 1 to 8.")
+		get_tree().quit(2)
+		return
+	Game.new_game(["Pip", "Tess", "Glow"])
+	for i in number:
+		var rid: String = Game.regions[i].id
+		Game.choose_region(rid)
+		if i + 1 == number:
+			goto("scavenge", {"expedition":true, "field_mission":Game.pending_field_id(), "region":rid})
+			return
+		var recruit: String = Game.expeditions[i].recruit
+		Game.bank_scavenge({"state":"extracted", "expedition":true, "field_mission":Game.mission_ids(rid)[1],
+			"creature":recruit, "survivor":i == 0}, rid)
+		if recruit != "":
+			Game.befriend(Game.model_name(recruit))
+		for member: Dictionary in Game.save.machines:
+			Game.add_xp(member, 150)
 
 
 ## Open the window at the largest integer multiple of 640x360 that fits the screen.
@@ -703,7 +729,7 @@ func _show_board(data: Dictionary) -> void:
 		board_box.add_child(UI.place(UI.label("Your score: %d from missions + %d from creatures" % [int(me.get("stagePoints", 0)), int(me.get("squadPoints", 0))], 8, UI.ACCENT), 0, y + 4, 376, 12))
 	elif cloud.account() == "":
 		board_box.add_child(UI.place(UI.label("Sign in to put your name on the leaderboard.", 8, UI.DIM), 0, y + 4, 376, 12))
-	board_box.add_child(UI.place(UI.wrap_label("Each story mission earns 250 points the first time you finish it. Each species adds points for its rarity and highest level.", 376, 7, UI.FAINT), 0, y + 18, 376, 32))
+	board_box.add_child(UI.place(UI.wrap_label("Each expedition earns 500 points on its first full clear. Each species adds points for its rarity and highest level.", 376, 7, UI.FAINT), 0, y + 18, 376, 32))
 
 
 func close_settings() -> void:

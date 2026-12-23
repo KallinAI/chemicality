@@ -33,7 +33,7 @@
       }
     },
     {
-      "level": 25,
+      "level": 5,
       "name": "Cinderfox",
       "look": {
         "atlas": "evolution-alkali-v2.png",
@@ -45,7 +45,7 @@
       }
     },
     {
-      "level": 50,
+      "level": 12,
       "name": "Embermane",
       "look": {
         "atlas": "evolution-alkali-v2.png",
@@ -57,7 +57,7 @@
       }
     },
     {
-      "level": 75,
+      "level": 20,
       "name": "Pyretail",
       "look": {
         "atlas": "evolution-alkali-v2.png",

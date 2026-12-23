@@ -110,16 +110,18 @@ func open(returned := 0) -> void:
 	mission_button.visible = not mission.is_empty()
 	route_button.visible = not mission_button.visible
 	if mission_button.visible:
-		mission_button.text = "Rescue surveyor" if mission.get("goal", "surveyor") == "surveyor" else String(mission.name)
-		mission_button.tooltip_text = "%s.\n%s" % [mission.order, mission.brief] if not mission.is_empty() else "Escort the surveyor back to the landing zone."
-		var region := Game.region(String(mission.get("region", Game.ridge_region())))
-		heading.text = "FIELD MISSION %02d   /   %s" % [mission.get("chapter", 1), String(region.get("name", "The ridge")).to_upper()]
-		objective.text = String(mission.get("purpose", "Find the survivor on the ridge and get back to camp together."))
+		var region := Game.region(mission.region)
+		var tier := Game.region_tier(mission.region)
+		var trip: Dictionary = Game.expeditions[tier]
+		mission_button.text = trip.name
+		mission_button.tooltip_text = trip.rule
+		heading.text = "EXPEDITION %02d   /   %s" % [tier + 1, String(region.name).to_upper()]
+		objective.text = trip.goal
 	else:
 		var complete := Game.cores() == Game.regions.size()
 		heading.text = "ALL EIGHT CORES RECOVERED" if complete else ("FOLLOW MARA’S SIGNAL" if not settled else "CHOOSE THE NEXT REGION")
-		objective.text = "Revisit a mission or set out on a supply trip." if complete else "Pick a region on the survey map. Finish both missions there to recover its core."
-		route_button.text = "Revisit missions" if complete else "Choose region"
+		objective.text = "Replay an expedition or set out on a supply trip." if complete else "Pick a region on the survey map. Extract with its core to power the ship."
+		route_button.text = "Revisit regions" if complete else "Choose region"
 	vista.arrange(settled, mission_button.visible, first_turn, exhibits, recovered_kit, returned)
 	if score == null:
 		score = Score.new()
@@ -293,7 +295,7 @@ func _read_exhibits() -> void:
 
 
 func progress_text() -> String:
-	return "%d / 16 missions   ·   %d / 8 cores" % [Game.save.field_missions.size(), Game.cores()]
+	return "%d / 8 expeditions complete" % Game.cores()
 
 
 func _toggle_record() -> void:
@@ -324,7 +326,7 @@ func _show_record(page: int) -> void:
 	record_panel.add_child(UI.place(UI.label(supplies, 8, UI.CHARGE), 12, 164, 310, 16))
 	record_panel.add_child(UI.place(UI.label(progress_text(), 8, UI.DIM), 12, 180, 310, 16))
 	if exhibits.is_empty():
-		record_panel.add_child(UI.place(UI.wrap_label("Choose your first region on the survey map. Each mission brings equipment home. Complete two missions here to power the ship with a core.", 294, 9), 12, 14, 294, 64))
+		record_panel.add_child(UI.place(UI.wrap_label("Choose your first region on the survey map. Each expedition brings back equipment and a core to power the ship.", 294, 9), 12, 14, 294, 64))
 		return
 	var exhibit := exhibits[page]
 	var color := Game.type_color(exhibit.type) if exhibit.type != "" else UI.WARN
@@ -333,7 +335,7 @@ func _show_record(page: int) -> void:
 		var button := UI.button("Prev" if side < 0 else "Next", _show_record.bind(page + side), 7)
 		button.disabled = page + side < 0 or page + side >= exhibits.size()
 		record_panel.add_child(UI.place(button, 244 if side < 0 else 284, 9, 36, 16))
-	record_panel.add_child(UI.place(UI.label("Field missions   /   %d of 2" % exhibit.chapters.size(), 8, UI.DIM), 12, 32, 270, 13))
+	record_panel.add_child(UI.place(UI.label("Field records   /   %d of 2" % exhibit.chapters.size(), 8, UI.DIM), 12, 32, 270, 13))
 	for i in exhibit.chapters.size():
 		var m: Dictionary = exhibit.chapters[i]
 		record_panel.add_child(UI.place(UI.label("%02d   %s" % [m.chapter, m.name], 9), 12, 49 + i * 15, 299, 14))

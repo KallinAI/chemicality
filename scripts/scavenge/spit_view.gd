@@ -2,7 +2,7 @@ extends Node3D
 ## A hot, tumbling slug with a tapered ion trail. Local -Z follows the flight direction.
 
 const Level = preload("res://scripts/scavenge/level.gd")
-const FLIGHT_HEIGHT := 0.75
+const Path = preload("res://scripts/scavenge/spit_path.gd")
 const CRAWLER_CHARGE := Color("#6bff9a")
 const ATTACK_COLORS := {
 	"crawler": CRAWLER_CHARGE, "skitter": Color("#83e8ff"),
@@ -30,11 +30,7 @@ static func color_for(projectile: Dictionary) -> Color:
 
 
 static func point(projectile: Dictionary, ground: Level = null) -> Vector3:
-	var at: Vector2 = projectile["pos"]
-	var launch: Vector2 = projectile.get("launch", at)
-	var height := lerpf(float(projectile.get("launch_height", FLIGHT_HEIGHT)), FLIGHT_HEIGHT,
-		smoothstep(0.0, 1.3, launch.distance_to(at)))
-	return ground.on_floor(at,height) if ground != null else Vector3(at.x,height,at.y)
+	return Path.point(projectile, ground)
 
 
 func _init(projectile: Dictionary, ground: Level = null) -> void:

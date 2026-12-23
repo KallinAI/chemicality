@@ -5,6 +5,7 @@ extends Node
 const VERSION := "1.0.0"
 const GAME_ID := "chemicality"
 const Perf = preload("res://scripts/performance.gd")
+const Expedition = preload("res://scripts/scavenge/expedition.gd")
 const Sim = preload("res://scripts/scavenge/sim.gd")
 const Evolution = preload("res://scripts/evolution.gd")
 const CREATURE_DIR := "res://data/creatures"
@@ -27,9 +28,10 @@ var elements: Dictionary = {}
 var elements_by_model: Dictionary = {}
 ## Problems found while loading creature files; the unit tests fail if this isn't empty.
 var creature_errors: Array = []
-## The fixed starting trio (tests and dev modes); real new games roll theirs (roll_starters).
+## The expedition roster coexists with legacy models so old saves retain trained partners.
 var starters: Array = []
-var starter_rules: Dictionary = {}
+var bonds: Dictionary = {}
+var expeditions: Array = []
 var class_defaults: Dictionary = {}
 var enemies: Dictionary = {}
 var regions: Array = []
@@ -86,7 +88,8 @@ func _load_data() -> void:
 	type_order = t["order"]
 	var mach: Dictionary = _read_json("res://data/machines.json")
 	starters = mach["starters"]
-	starter_rules = mach.get("random_starters", {})
+	bonds = _read_json("res://data/bonds.json")
+	expeditions = _read_json("res://data/expeditions.json")
 	class_defaults = mach.get("class_defaults", {})
 	_load_creatures()
 	_load_elements()
@@ -296,7 +299,7 @@ func form_name(id: String, level: int) -> String:
 	return Evolution.form_name(model(id), level)
 
 
-## A class's creatures, commonest first, then by id (a stable order for the field guide).
+## Full registry for compatibility with pre-expedition saves.
 func models_of_class(cls: String) -> Array:
 	var out := []
 	for id in models:
@@ -309,18 +312,21 @@ func models_of_class(cls: String) -> Array:
 	return out
 
 
-## Primary builds of every species in a class (the first build of each element), common first.
 func guide_species(cls: String) -> Array:
-	return models_of_class(cls).filter(func(id): return String(element_for_model(id).get("models", [id])[0]) == id)
+	return [class_defaults[cls]] if class_defaults.has(cls) else []
 
 
 func guide_met_count(ids: Array) -> int:
-	var count := 0
-	for id in ids:
-		var builds: Array = element_for_model(id).get("models", [id])
-		if builds.any(func(build): return has_met(build)):
-			count += 1
-	return count
+	return ids.filter(func(id): return has_met(id)).size()
+
+
+func unlocked_models() -> Array:
+	var ids := starters.duplicate()
+	for i in mini(cores(), expeditions.size()):
+		var recruit := String(expeditions[i].get("recruit", ""))
+		if recruit != "":
+			ids.append(recruit)
+	return ids
 
 
 func creature_summary(cd: Dictionary) -> String:
@@ -378,7 +384,7 @@ func _normalize() -> void:
 	for id in save.get("bench", []):
 		bench.append(int(id))
 	save["bench"] = bench
-	for key in ["met", "field_missions", "cores"]:
+	for key in ["met", "field_missions", "cores", "expedition_records"]:
 		if not save.get(key) is Dictionary:
 			save[key] = {}
 	save.route = save.get("route", [])
@@ -434,33 +440,11 @@ func save_summary(text: String) -> String:
 	var data = _parse_quietly(text)
 	if typeof(data) != TYPE_DICTIONARY:
 		return "no progress"
-	return "%d missions cleared, %d companions" % [(data.get("field_missions", {}) as Dictionary).size(), (data.get("machines", []) as Array).size()]
+	return "%d / 8 cores, %d companions" % [(data.get("cores", {}) as Dictionary).size(), (data.get("machines", []) as Array).size()]
 
 
 ## Three common companions from different elements.
 func roll_starters() -> Array:
-	if starter_rules.is_empty():
-		return starters.duplicate()
-	var rarities: Array = starter_rules.get("rarities", ["common"])
-	var eligible: Array = starter_rules.get("pool", models.keys())
-	var pool := eligible.filter(func(id): return models.has(id) and rarities.has(String(models[id]["rarity"])))
-	var count := int(starter_rules.get("count", 3))
-	for attempt in 50:
-		for i in range(pool.size() - 1, 0, -1):
-			var j := rng.randi_range(0, i)
-			var tmp = pool[i]
-			pool[i] = pool[j]
-			pool[j] = tmp
-		var picks := []
-		var classes := []
-		for id in pool:
-			var cd: Dictionary = models[id]
-			if bool(starter_rules.get("distinct_classes", true)) and classes.has(cd["class"]):
-				continue
-			picks.append(String(id))
-			classes.append(cd["class"])
-			if picks.size() == count:
-				return picks
 	return starters.duplicate()
 
 
@@ -473,6 +457,7 @@ func new_game(starter_names: Array, picks: Array = []) -> void:
 		"next_id": 1,
 		"machines": [],
 		"bench": [],
+		"expedition_records": {},
 		"field_missions": {},
 		"cores": {},
 		"route": [],
@@ -585,9 +570,6 @@ func add_xp(m: Dictionary, amount: float) -> int:
 
 const PREFS_PATH := "user://prefs.cfg"
 var _look_speed := -1.0
-## Re-enable the optional eye view and its controls together. No save migration.
-var field_first_person_enabled := false
-var field_third_person := true
 
 
 ## Mouse look speed for scavenge runs, as a multiple of the default. A device preference, kept apart
@@ -642,6 +624,30 @@ func scavenge_region() -> String:
 	return str(save.route.back()) if not save.get("route", []).is_empty() else str(regions[0].id)
 
 
+func route_record(rid: String, route: String) -> Dictionary:
+	var book: Variant = save.get("expedition_records", {}).get(rid)
+	if not book is Dictionary or not book.get(route) is Dictionary:
+		return {}
+	var entry: Dictionary = book[route]
+	if typeof(entry.get("seconds")) not in [TYPE_INT, TYPE_FLOAT] or entry.seconds <= 0.0:
+		return {}
+	return entry
+
+
+func _remember_expedition(rid: String, result: Dictionary) -> void:
+	var run: Dictionary = result.record
+	if run.route not in ["shelter","risk"] or run.splits.size() != 5 or run.seconds <= 0:
+		return
+	var best := route_record(rid, run.route)
+	if not save.expedition_records.get(rid) is Dictionary:
+		save.expedition_records[rid] = {}
+	result.new_best = best.is_empty() or run.seconds < best.seconds
+	var entry: Dictionary = run.duplicate(true) if result.new_best else best.duplicate(true)
+	entry.clears = int(best.get("clears", 0)) + 1
+	entry.challenge = bool(best.get("challenge", false)) or run.challenge
+	save.expedition_records[rid][run.route] = entry
+
+
 ## Banks a finished scavenge run (scripts/scavenge/sim.gd result) and returns the cells kept. A creature
 ## brought home from `rid` waits at camp for a name. A sighting is followed by one quiet extraction.
 func bank_scavenge(result: Dictionary, rid := "", touchdown := false) -> int:
@@ -668,18 +674,26 @@ func bank_scavenge(result: Dictionary, rid := "", touchdown := false) -> int:
 				partner["field_friend"] = "Mara"
 		elif models.has(found) and not partner.is_empty() and not partner.has("field_friend"):
 			partner["field_friend"] = found
-		var chapter := field_mission(id)
-		if not chapter.is_empty() and chapter.region == rid and id == pending_field_id():
-			if chapter.goal != "surveyor" or result.get("survivor", false):
-				save.field_missions[id] = true
-				add_log("Chapter %d · %s. %s" % [chapter.chapter, chapter.name, field_message(chapter.report)])
-				if region_complete(rid):
-					save.cores[region(rid).type] = true
-					add_log("%s core recovered (%d/8)." % [region(rid).name, cores()])
-					if cores() == regions.size():
-						save.departure_pending = true
-				else:
-					add_log(field_mission(pending_field_id()).contact)
+		# Preserve the existing chapter flags for cloud saves, the log and score.
+		var pair := mission_ids(rid)
+		var joined: bool = bool(result.get("expedition", false)) and id == pair[1]
+		if joined and result.has("record") and save.route.has(rid):
+			_remember_expedition(rid, result)
+		for milestone in (pair if joined else [id]):
+			var chapter := field_mission(milestone)
+			if chapter.is_empty() or chapter.region != rid or milestone != pending_field_id():
+				continue
+			if chapter.goal == "surveyor" and not result.get("survivor", false):
+				break
+			save.field_missions[milestone] = true
+			add_log("%s. %s" % [chapter.name, field_message(chapter.report)])
+			if region_complete(rid):
+				save.cores[region(rid).type] = true
+				add_log("%s core recovered (%d/8)." % [region(rid).name, cores()])
+				if cores() == regions.size():
+					save.departure_pending = true
+			elif not joined:
+				add_log(field_mission(pending_field_id()).contact)
 	if found != "" and models.has(found):
 		queue_find(found, rid if rid != "" else String(homes_of(found)[0]))
 	if result.get("sighted", false) or found != "":
@@ -698,11 +712,9 @@ func bank_scavenge(result: Dictionary, rid := "", touchdown := false) -> int:
 
 
 # --- Discoveries: wild creatures met while scavenging ---------------------------
-# Each region is home to every species of its class (habitat). A scavenge run may hold one of them
-# (roll_sighting); calming it and extracting queues its reveal at camp. Rare and Legendary
-# creatures roam across all regions.
+# Main expeditions unlock companions in story order. Supply trips can recover missed ones.
 
-## Optional expeditions are available anywhere already visited.
+## Supply trips are available anywhere already visited.
 func scavenge_regions() -> Array:
 	return save.get("route", []).duplicate()
 
@@ -741,54 +753,35 @@ func plan_scavenge(params: Dictionary) -> Dictionary:
 	else:
 		wild = roll_sighting(rid, run_seed, story_encounter, order.is_empty())
 	var partner := machine_by_id(params.partner_id) if params.has("partner_id") else field_partner(touchdown)
-	var support_id := int(params.get("support_id", save.get("field_support", -1)))
+	var default_support := -1
+	if params.get("expedition", false) and not save.has("field_support"):
+		for member in save.machines:
+			if member != partner:
+				default_support = member.id
+				break
+	var support_id := int(params.get("support_id", save.get("field_support", default_support)))
 	var support := {} if touchdown else field_support(partner, support_id)
-	return params.merged({"region": rid, "seed": run_seed, "order": order, "order_id": order_id,
+	var planned := params.merged({"region": rid, "seed": run_seed, "order": order, "order_id": order_id,
 		"place_pod": place_pod, "discover_rescue": false, "wild": wild, "partner": partner, "support": support}, true)
+	if params.has("run"):
+		return params.run.plan(self, planned)
+	if params.get("expedition", false) and not order.is_empty():
+		return Expedition.new(self, rid, run_seed).plan(self, planned)
+	return planned
 
 
-## Roll a sighting, then a rarity and eligible build. Picking a rarity first keeps the size of
-## the roaming pool from making Rare and Legendary sightings more common than intended.
-func roll_sighting(rid: String, seed_value: int, story_encounter := false, supply := false) -> String:
-	if not story_encounter and save.get("sighting_rest", false):
+## Missed recruits and older saves can fill gaps on supply trips.
+func roll_sighting(_rid: String, seed_value: int, story_encounter := false, supply := false) -> String:
+	if story_encounter:
+		return "Cu"
+	if not supply:
 		return ""
-	var d: Dictionary = scavenge["discovery"]
-	var r := RandomNumberGenerator.new()
-	# The caller waiting in the colony is the same individual on a retry.
-	r.seed = hash([rid, "echo"]) if story_encounter else hash([seed_value, "wild"])
-	var chance := float(d["chance"]) + float(d["pity_step"]) * int(save.get("dry_runs", 0))
-	chance = minf(chance, float(d["max_chance"]))
-	# The shorter route leaves fewer supply trips. Reserve the first encounter
-	# in an unfamiliar habitat for a local species before rolling roamers.
-	var local_intro := supply and region_cleared(rid) > 0 and guide_met_count(region_residents(rid)) == 0
-	if supply:
-		chance = 1.0 if local_intro else maxf(chance, float(d["supply_chance"]))
-	if not story_encounter and r.randf() >= chance:
-		return ""
-	var waiting: Array = (save.get("finds", []) as Array).map(func(f): return String(f["model"]))
-	var pools := {}
-	for id in habitat(rid):
-		var rarity := String(model(id)["rarity"])
-		if owned_count(id) == 0 and not waiting.has(id):
-			if not pools.has(rarity):
-				pools[rarity] = []
-			pools[rarity].append(id)
-	var choices := []
-	var weights := PackedFloat32Array()
-	for rarity in RARITY_ORDER:
-		if (story_encounter or local_intro) and is_roaming(rarity) and (pools.has("common") or pools.has("uncommon")):
-			continue
-		var weight := float(d["weights"].get(rarity, 0.0))
-		if pools.has(rarity) and weight > 0.0:
-			choices.append(rarity)
-			weights.append(weight)
-	if choices.is_empty():
-		return ""
-	var candidates: Array = pools[choices[r.rand_weighted(weights)]]
-	var build_weights := PackedFloat32Array()
-	for id in candidates:
-		build_weights.append(1.0 if has_met(id) else float(d["unmet_bonus"]))
-	return String(candidates[r.rand_weighted(build_weights)])
+	var available := unlocked_models().filter(func(id): return owned_count(id) == 0 and not pending_model(id))
+	return "" if available.is_empty() else String(available[posmod(seed_value, available.size())])
+
+
+func pending_model(id: String) -> bool:
+	return save.get("finds", []).any(func(f): return f.model == id)
 
 
 ## Queues a creature's reveal at camp (befriend / let_go decide), marking its species as met.
@@ -801,25 +794,15 @@ func queue_find(model_id: String, rid: String) -> Dictionary:
 
 ## Regional species for the local guide counts. Roaming creatures count in the full guide.
 func region_residents(rid: String) -> Array:
-	return guide_species(String(region(rid).get("type", ""))).filter(func(id): return not is_roaming(String(model(id)["rarity"])))
+	return guide_species(String(region(rid).get("type", "")))
 
 
 func is_roaming(rarity: String) -> bool:
 	return rarity == "rare" or rarity == "legendary"
 
 
-## Eligible builds for a run, before filtering out owned and pending companions.
 func habitat(rid: String) -> Array:
-	var cls := String(region(rid).get("type", ""))
-	if cls == "":
-		return []
-	var cleared := region_cleared(rid)
-	var eligible := models.keys().filter(func(id):
-		var creature: Dictionary = models[id]
-		var rarity := String(creature["rarity"])
-		return is_roaming(rarity) or (creature["class"] == cls and cleared >= rarity_gate(rarity)))
-	eligible.sort()
-	return eligible
+	return unlocked_models() if not region(rid).is_empty() else []
 
 
 ## Stages a region needs to unlock one of its local rarities.

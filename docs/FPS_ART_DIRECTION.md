@@ -1,13 +1,14 @@
-# FPS art and encounters
+# Third-person field art and encounters
 
-The first-person field is an uncanny mineral wilderness: crystalline life, moving rock,
+The pilot explores a mineral wilderness of crystalline life, moving rock,
 and unfamiliar anatomy. The player is stranded inside a living geological ecology.
 Realism comes from weight, fracture, erosion, material response and coherent growth.
 The user explicitly rejected the industrial outpost and robot direction. Human buildings,
 factory machinery and armored robot enemies are not the reference for this world.
 
-Judge changes in the running Compatibility renderer at the survivor's eye height, with
-the normal field lighting, companion and HUD. A model lineup can reveal shape problems,
+Judge changes in the running Compatibility renderer from behind the pilot, with
+the normal field lighting, companion and HUD. Check that the pilot stays visible
+when focusing, turning and backing into cover. A model lineup can reveal shape problems,
 but cannot establish whether an enemy reads during combat. A completed bot route proves
 that a mission can be completed, not that its pacing or choices are enjoyable.
 
@@ -28,7 +29,7 @@ mineral cover that change during a mission.
 
 ## Hostiles
 
-FPS hostiles use their own meshes while retaining the simulation's attack cues and hit
+Field hostiles use their own meshes while retaining the simulation's attack cues and hit
 regions. Anatomy grows from the same mineral processes as the terrain: overlapping
 scutes, fractured carapaces, fibrous mineral joints and interlocking stone locomotors.
 Avoid metal chassis, pistons, tracks, screens, humanoid golems and decorative gem crowns.

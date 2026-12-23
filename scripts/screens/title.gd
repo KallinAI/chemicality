@@ -6,7 +6,7 @@ const UI = preload("res://scripts/ui.gd")
 var main
 var params := {}
 var edits: Array = []
-## The random companions shown on the naming screen, passed to Game.new_game.
+## The companions shown on the naming screen, passed to Game.new_game.
 var starter_picks: Array = []
 
 
@@ -122,7 +122,6 @@ func _intro(picks: Array) -> void:
 	add_child(UI.place(UI.panel(), 64, 26, 512, 304))
 	add_child(UI.place(UI.label("SURVEY FLIGHT 08   /   THREE CONTACTS", 8, UI.ACCENT), 80, 34, 480, 12))
 	add_child(UI.place(UI.wrap_label(story, 480, 9, UI.TEXT), 80, 52, 480, 80))
-	# Who followed you is random each new game (Game.roll_starters).
 	starter_picks = picks
 	var names := Game.random_names(starter_picks.size())
 	for i in starter_picks.size():

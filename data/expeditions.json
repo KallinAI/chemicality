@@ -1,0 +1,372 @@
+[
+  {
+    "name": "The Echo Bed",
+    "goal": "Rescue Mara and trace the tapping to a singing mineral colony.",
+    "recruit": "Cu",
+    "challenge": {"metric": "caches", "target": 4, "label": "Open 4 supply caches"},
+    "rule": "Each crystal you strike calls predators to the sound.",
+    "boss": "",
+    "approach": {
+      "name": "Three knocks",
+      "arrival": "MARA  /  Something is answering my radio. Follow the lights.",
+      "fieldwork": [
+        {"action": "track", "site": "Mara’s echo", "signal": "MARA  /  Three taps again. Get a sample from each bank."},
+        {"action": "recover", "site": "Chiming stones", "signal": "MARA  /  The stones vibrate together. Seat them in the fork."},
+        {"action": "install", "site": "Tuning fork", "signal": "MARA  /  Stay close. We need a clean recording."},
+        {"action": "defend", "site": "Echo recorder", "signal": "The last note keeps ringing long after the power dies.", "waves": [["crawler", "skitter"], ["skitter", "skitter"], ["crawler", "crawler", "skitter"]], "seconds": 16, "reuse_site": true}
+      ]
+    },
+    "shelter": {
+      "name": "Water galleries",
+      "arrival": "MARA  /  The spring muffles our footsteps. Take the gauge through it.",
+      "fieldwork": [
+        {"action": "decode", "site": "Spring gauge", "signal": "The gauge points downstream."},
+        {"action": "escort", "site": "Listening sled", "signal": "MARA  /  The sled picked up sounds from a second chamber.", "seconds": 22, "waves": [["crawler", "skitter"], ["crawler", "crawler"], ["skitter", "skitter"]]},
+        {"action": "align", "site": "Hollow reed", "signal": "Something small is singing under the stones."}
+      ]
+    },
+    "risk": {
+      "name": "The glass teeth",
+      "arrival": "MARA  /  Every shot rings like a dinner bell in here.",
+      "fieldwork": [
+        {"action": "isolate", "site": "Glass teeth", "signal": "MARA  /  They’re chasing the sound. Break through their flank.", "chime": true},
+        {"action": "assault", "site": "Crystal hollow", "signal": "A filament hums inside the hollow.", "waves": [["crawler", "skitter", "skitter"], ["brute", "crawler", "skitter"], ["brute", "skitter", "skitter"]], "seconds": 0},
+        {"action": "recover", "site": "Copper threads", "signal": "MARA  /  These threads lead straight into the rock."}
+      ]
+    },
+    "climax": {
+      "name": "Under the choir",
+      "arrival": "MARA  /  The little one is drowning in that howl. Lower the volume.",
+      "mission_layout": "choir",
+      "fieldwork": [
+        {"action": "assault", "site": "Amplifier nest", "signal": "MARA  /  Bring the amplifier to the grounding post.", "waves": [["crawler", "skitter"], ["brute", "skitter", "skitter"], ["crawler", "crawler", "skitter"]], "seconds": 0},
+        {"action": "install", "site": "Grounding post", "signal": "MARA  /  The stones are answering in three voices. Stand in the pool and play their song back."},
+        {"action": "passage", "site": "Singing hollow", "signal": "MARA  /  That's the little one. Follow the copper threads to the colony.", "kind": "choir"}
+      ]
+    }
+  },
+  {
+    "name": "Buried Signals",
+    "goal": "Hunt the moving carriers and piece together Kestrel’s flight recorder.",
+    "recruit": "Cl",
+    "challenge": {"metric": "carriers", "target": 2, "label": "Take 2 drops within 5s each"},
+    "rule": "A broken latch draws scavengers. Grab the dropped strip quickly.",
+    "boss": "Brood Matron",
+    "approach": {
+      "name": "Running archive",
+      "arrival": "MARA  /  Something ran off with the rest of the recorder.",
+      "fieldwork": [
+        {"action": "intercept", "site": "Port memory", "signal": "MARA  /  One down. The other signal just turned east.", "carrier": true},
+        {"action": "track", "site": "Tail frequency", "signal": "A second gold latch glints among the pack."},
+        {"action": "intercept", "site": "Starboard memory", "signal": "MARA  /  The memories match. Carry the second one to the reader.", "carrier": true},
+        {"action": "install", "site": "Spool reader", "signal": "A burst of voices spills into the canyon."},
+        {"action": "defend", "site": "Reader", "signal": "KESTREL  /  I can make another pass. Send a bearing.", "waves": [["crawler", "skitter"], ["skitter", "crawler", "skitter"], ["brute", "skitter"]], "seconds": 13, "reuse_site": true}
+      ]
+    },
+    "shelter": {
+      "name": "Molt trail",
+      "arrival": "MARA  /  Look under the discarded shells for missing pieces.",
+      "fieldwork": [
+        {"action": "recover", "site": "Loose scales", "signal": "A snagged cable leads to a moving shadow."},
+        {"action": "intercept", "site": "Navigator strip", "signal": "MARA  /  That’s the last time stamp. Check it against the shell.", "carrier": true},
+        {"action": "decode", "site": "Shell imprint", "signal": "The pack has been carrying the pilot’s song for days."}
+      ]
+    },
+    "risk": {
+      "name": "Poachers’ cut",
+      "arrival": "MARA  /  Get the latch before the sentries box you in.",
+      "fieldwork": [
+        {"action": "assault", "site": "Sentry ridge", "signal": "The pack scatters up the ravine.", "waves": [["shardwing", "skitter", "skitter"], ["crawler", "shardwing", "brute"], ["brute", "skitter", "crawler"]], "seconds": 0},
+        {"action": "intercept", "site": "Black box", "signal": "The black box has an intact navigation key.", "carrier": true},
+        {"action": "sequence", "site": "Security pins", "signal": "A map of the nursery flickers into view.", "code": [2, 1, 3, 1]}
+      ]
+    },
+    "climax": {
+      "name": "The nursery",
+      "arrival": "MARA  /  The matron calls another brood when her crest flares. Thin the pack.",
+      "mission_layout": "nursery",
+      "fieldwork": [
+        {"action": "recover", "site": "Nest tags", "signal": "Both tags carry the same call sign."},
+        {"action": "align", "site": "Hatching tower", "signal": "MARA  /  Three runners stole our recordings. Shoot the gold clasps and get the eggs before they hatch."},
+        {"action": "passage", "site": "Egg thieves", "signal": "MARA  /  The last recording woke the Matron. Break her feeding pods.", "kind": "nursery"}
+      ]
+    }
+  },
+  {
+    "name": "Cold Start",
+    "goal": "Rebuild the transmitter. Every live circuit wakes another hunting pack.",
+    "recruit": "Nt",
+    "challenge": {"metric": "crits", "target": 65, "label": "Land 65 weak-point hits"},
+    "rule": "Each restored circuit accelerates the next pack.",
+    "boss": "",
+    "approach": {
+      "name": "Frozen bus",
+      "arrival": "MARA  /  Start small. The cable’s frozen solid.",
+      "fieldwork": [
+        {"action": "recover", "site": "Heater rods", "signal": "LOG  /  They’re still warm under the ice."},
+        {"action": "install", "site": "Heater well", "signal": "MARA  /  Test the relays. Watch the heat."},
+        {"action": "sequence", "site": "Starter relays", "signal": "The ice splits. Claws scrape on the other side.", "code": [1, 3, 2, 3]},
+        {"action": "reroute", "site": "Ignition coil", "signal": "MARA  /  One bank lit. That noise will carry.", "seconds": 24, "waves": [["crawler", "skitter"], ["brute", "skitter", "skitter"], ["shardwing", "crawler", "crawler"]]}
+      ]
+    },
+    "shelter": {
+      "name": "Coolant run",
+      "arrival": "MARA  /  The old pump still turns. Keep the filter moving.",
+      "fieldwork": [
+        {"action": "align", "site": "Intake", "signal": "MARA  /  Blue pipes lead to the pump."},
+        {"action": "escort", "site": "Filter sled", "signal": "The filter releases a cloud of steam.", "seconds": 25, "waves": [["skitter", "skitter"], ["brute", "crawler", "skitter"], ["crawler", "skitter"]], "brake": true},
+        {"action": "isolate", "site": "Pressure seals", "signal": "MARA  /  Clear. Bring the main bus online."}
+      ]
+    },
+    "risk": {
+      "name": "Flash furnace",
+      "arrival": "MARA  /  Run the hot line. Don’t give them time to surround you.",
+      "fieldwork": [
+        {"action": "boost", "site": "Thermal ring", "signal": "A wave of heat follows you.", "pursuit": ["skitter", "skitter"]},
+        {"action": "assault", "site": "Burner pit", "signal": "MARA  /  Pull the bypass out before the next flare.", "waves": [["brute", "skitter", "skitter"], ["shardwing", "crawler", "crawler"], ["brute", "brute", "skitter"]], "seconds": 0},
+        {"action": "install", "site": "Bypass socket", "signal": "The bypass burns white."},
+        {"action": "isolate", "site": "Trip switches", "signal": "MARA  /  We have power. Move!"}
+      ]
+    },
+    "climax": {
+      "name": "Runaway current",
+      "arrival": "MARA  /  They can hear every surge. Use the two breakers to control the load.",
+      "mission_layout": "winding",
+      "fieldwork": [
+        {"action": "isolate", "site": "Fuse bank", "signal": "MARA  /  Back-up power online."},
+        {"action": "reroute", "site": "Primary winding", "signal": "MARA  /  The primary winding is jammed. Knock the charges loose, then dash them into the vents.", "seconds": 32, "waves": [["skitter", "skitter"], ["crawler", "skitter", "crawler"], ["brute", "skitter", "shardwing"], ["brute", "brute", "crawler"]]},
+        {"action": "passage", "site": "Induction wheel", "signal": "MARA  /  The shaft is turning. Find the recorder before we lose the signal.", "kind": "winding"}
+      ]
+    }
+  },
+  {
+    "name": "Break the Loop",
+    "goal": "Lure the charging predators into the resonators and silence the valley.",
+    "recruit": "Ge",
+    "challenge": {"metric": "caller", "target": 1, "label": "Free the trapped caller"},
+    "rule": "Shoot glowing crystals to redirect a charging Titan through the pack.",
+    "boss": "Faultbreaker",
+    "approach": {
+      "name": "Sound trap",
+      "arrival": "MARA  /  One charge. Aim for the den, nest or root. Change your aim before the third tap.",
+      "fieldwork": [
+        {"action": "isolate", "site": "Resonant veins", "signal": "The first echo collapses.", "chime": true, "choice": true},
+        {"action": "isolate", "site": "Signal root", "signal": "MARA  /  The root is silent. Meet me at the decoy tower.", "pursuit": ["skitter", "skitter", "crawler"]},
+        {"action": "recover", "site": "Split resonators", "signal": "LOG  /  They tap back in my pocket."},
+        {"action": "install", "site": "Decoy tower", "signal": "MARA  /  Now we can throw the sound across the canyon."}
+      ]
+    },
+    "shelter": {
+      "name": "Quiet channel",
+      "arrival": "MARA  /  The low channel is damp. We can listen between pulses.",
+      "fieldwork": [
+        {"action": "track", "site": "Quiet interval", "signal": "The gap is long enough to get a reply out."},
+        {"action": "sequence", "site": "Mute controls", "signal": "The lower speakers go dark.", "code": [2, 3, 1, 2]},
+        {"action": "restore", "site": "Silencer", "signal": "MARA  /  Quiet at last. For a moment, anyway.", "seconds": 21, "waves": [["crawler", "skitter"], ["skitter", "crawler", "skitter"], ["brute", "crawler"]]}
+      ]
+    },
+    "risk": {
+      "name": "Drum canyon",
+      "arrival": "MARA  /  More Titans. Put the crystals between you and the pack.",
+      "fieldwork": [
+        {"action": "isolate", "site": "Bass crystals", "signal": "The big one took the wall with it.", "chime": true},
+        {"action": "boost", "site": "Cracked arch", "signal": "The ground is still moving.", "pursuit": ["skitter", "skitter"]},
+        {"action": "assault", "site": "Drum chamber", "signal": "MARA  /  The chamber is dead. Get to the fault.", "waves": [["brute", "skitter", "skitter"], ["crawler", "shardwing", "shardwing"], ["brute", "brute", "crawler"]], "seconds": 0}
+      ]
+    },
+    "climax": {
+      "name": "The last echo",
+      "arrival": "MARA  /  The Faultbreaker wears stone armour. A collision exposes the seams.",
+      "mission_layout": "fault",
+      "fieldwork": [
+        {"action": "isolate", "site": "Fault crystals", "signal": "MARA  /  I can hear the last loop under the ridge."},
+        {"action": "align", "site": "Inverse dish", "signal": "MARA  /  A shot on a crystal calls the breaker. Get it to smash the three fault lines."},
+        {"action": "passage", "site": "The glass fault", "signal": "MARA  /  The shell cracked. Dodge its charge and hit the soft seam.", "kind": "fault"}
+      ]
+    }
+  },
+  {
+    "name": "Lost Coordinates",
+    "goal": "Follow a migrating herd over shifting ground to rebuild the crash coordinates.",
+    "recruit": "Pu",
+    "challenge": {"metric": "trust", "target": 3, "label": "Befriend 3 calves without startling them"},
+    "rule": "The ground slips under your feet. Watch for amber rings and follow the herd.",
+    "boss": "",
+    "approach": {
+      "name": "Migration line",
+      "arrival": "MARA  /  The herd always finds solid ground. Follow its lead.",
+      "fieldwork": [
+        {"action": "track", "site": "Trail marker", "signal": "LOG  /  Footprints are filling with sand."},
+        {"action": "intercept", "site": "Lost survey collar", "signal": "The collar is still sending its altitude.", "carrier": true},
+        {"action": "escort", "site": "Herd tracker", "signal": "MARA  /  They climbed higher than our map shows.", "seconds": 24, "waves": [["crawler", "skitter"], ["brute", "skitter", "skitter"], ["shardwing", "crawler"]], "brake": true},
+        {"action": "decode", "site": "Old altimeter", "signal": "The entire plateau moved."}
+      ]
+    },
+    "shelter": {
+      "name": "Trail of cairns",
+      "arrival": "MARA  /  Triangulate from the stone markers. Stick to high ground.",
+      "fieldwork": [
+        {"action": "recover", "site": "Boundary stones", "signal": "A hoofprint covers a survey mark."},
+        {"action": "align", "site": "Far cairn", "signal": "MARA  /  Lock it there."},
+        {"action": "restore", "site": "Survey plate", "signal": "The plate settles just as the ground shifts again.", "seconds": 21, "waves": [["skitter", "skitter"], ["crawler", "crawler", "skitter"], ["brute", "skitter"]]}
+      ]
+    },
+    "risk": {
+      "name": "Slip face",
+      "arrival": "MARA  /  The herd crossed the loose slope in a single rush.",
+      "fieldwork": [
+        {"action": "boost", "site": "Upper cleft", "signal": "The slope begins to slide.", "pursuit": ["skitter", "skitter"]},
+        {"action": "boost", "site": "Lower cleft", "signal": "MARA  /  The last collar is moving.", "pursuit": ["skitter", "skitter"]},
+        {"action": "intercept", "site": "Lead collar", "signal": "MARA  /  That animal knows a shortcut.", "carrier": true},
+        {"action": "assault", "site": "Gully", "signal": "The slope falls away behind you.", "waves": [["shardwing", "skitter", "skitter"], ["shardwing", "brute", "crawler"], ["brute", "crawler", "skitter"]], "seconds": 0}
+      ]
+    },
+    "climax": {
+      "name": "Walking horizon",
+      "arrival": "MARA  /  Three moving signals. Bring the compass back before the ground turns.",
+      "mission_layout": "herd",
+      "fieldwork": [
+        {"action": "track", "site": "Northern signal", "signal": "MARA  /  There. Now the next ridge."},
+        {"action": "recover", "site": "Compass halves", "signal": "MARA  /  The three small signals are calves. Get close without firing. Lead them to their mother."},
+        {"action": "passage", "site": "The lost calves", "signal": "LOG  /  The herd drew a perfect compass rose. Our fix is below ground.", "kind": "herd"}
+      ]
+    }
+  },
+  {
+    "name": "The Open Channel",
+    "goal": "Carry a live voice link across a stampede without losing the crew.",
+    "recruit": "",
+    "challenge": {"metric": "bells", "target": 3, "label": "Open 3 stampede gaps"},
+    "rule": "Stampedes cut across the link. Dash through the gaps between waves.",
+    "boss": "Stormcaller",
+    "approach": {
+      "name": "Crossing the herd",
+      "arrival": "KESTREL  /  I can hear hooves. Are you still with me?",
+      "fieldwork": [
+        {"action": "align", "site": "Voice dish", "signal": "MARA  /  She can hear us. Keep her talking."},
+        {"action": "escort", "site": "Portable radio", "signal": "KESTREL  /  I’ve marked a place to set down.", "seconds": 27, "waves": [["skitter", "skitter", "skitter"], ["crawler", "skitter", "skitter"], ["brute", "skitter", "shardwing"]]},
+        {"action": "defend", "site": "Shelter", "signal": "MARA  /  Something is driving the herd toward the voice.", "waves": [["skitter", "skitter"], ["crawler", "crawler", "skitter"], ["brute", "skitter", "skitter"]], "seconds": 15}
+      ]
+    },
+    "shelter": {
+      "name": "Still air",
+      "arrival": "MARA  /  Send the next few words from the lee of the cliffs.",
+      "fieldwork": [
+        {"action": "decode", "site": "Pilot fragment", "signal": "KESTREL  /  How many survivors?"},
+        {"action": "sequence", "site": "Passenger count", "signal": "LOG  /  Eight kinds of little passengers. Better make room.", "code": [3, 1, 2, 1]},
+        {"action": "restore", "site": "Voice relay", "signal": "KESTREL  /  I’ll clear the cargo bay.", "seconds": 23, "waves": [["skitter", "skitter"], ["crawler", "skitter", "skitter"], ["shardwing", "skitter"]]}
+      ]
+    },
+    "risk": {
+      "name": "The crush",
+      "arrival": "MARA  /  Cut straight through. Aim for the front of each pack.",
+      "fieldwork": [
+        {"action": "assault", "site": "Leading pack", "signal": "The herd is splitting. Run.", "waves": [["skitter", "skitter", "skitter"], ["brute", "skitter", "skitter"], ["shardwing", "skitter", "skitter"]], "seconds": 0},
+        {"action": "boost", "site": "Hoofprint pass", "signal": "KESTREL  /  I’m losing you.", "pursuit": ["skitter", "skitter"]},
+        {"action": "reroute", "site": "Open microphone", "signal": "The voice comes back through the thunder.", "seconds": 24, "waves": [["crawler", "skitter", "skitter"], ["brute", "shardwing", "crawler"], ["brute", "skitter", "skitter"]]}
+      ]
+    },
+    "climax": {
+      "name": "Eye of the storm",
+      "arrival": "KESTREL  /  The one in the air is driving them. Watch the ground for strikes.",
+      "mission_layout": "flock",
+      "fieldwork": [
+        {"action": "track", "site": "Flock leader", "signal": "MARA  /  I’ve got its call."},
+        {"action": "isolate", "site": "Flock alarms", "signal": "KESTREL  /  The herd is cutting off the radio perches. Watch for gaps or knock a bell loose to make one."},
+        {"action": "passage", "site": "Tidal crossing", "signal": "KESTREL  /  Stay in the blue eye of the storm. That flyer is driving it.", "kind": "flock"}
+      ]
+    }
+  },
+  {
+    "name": "Landing Window",
+    "goal": "Race the storm down a collapsing canyon and open a safe landing lane.",
+    "recruit": "",
+    "challenge": {"metric": "gates", "target": 9, "label": "Beat the storm to 9 gates"},
+    "rule": "Beat the storm clock. Each objective buys time. Late arrivals take storm damage.",
+    "boss": "",
+    "approach": {
+      "name": "Outrun the front",
+      "arrival": "KESTREL  /  Dust wall behind you. Pass each marker to stay ahead.",
+      "fieldwork": [
+        {"action": "boost", "site": "Wind arch", "signal": "MARA  /  Two ridges left.", "pursuit": ["skitter", "skitter"]},
+        {"action": "recover", "site": "Wind ribbons", "signal": "The ribbons point into the ravine.", "pursuit": ["brute", "crawler", "skitter"]},
+        {"action": "boost", "site": "Crosswind", "signal": "MARA  /  I see the beacon.", "pursuit": ["skitter", "skitter"]},
+        {"action": "install", "site": "Wind mast", "signal": "KESTREL  /  That wind would flip the ship. Find a lee."}
+      ]
+    },
+    "shelter": {
+      "name": "Under the shelf",
+      "arrival": "MARA  /  The cliff gives us some time. Trace the wind from cover.",
+      "fieldwork": [
+        {"action": "track", "site": "Wind vane", "signal": "The vane shudders and holds."},
+        {"action": "recover", "site": "Storm charts", "signal": "MARA  /  A pocket of still air. Mark it."},
+        {"action": "restore", "site": "Shelter beacon", "signal": "KESTREL  /  The lee looks good from up here.", "seconds": 19, "waves": [["crawler", "skitter"], ["shardwing", "skitter"], ["brute", "crawler"]]}
+      ]
+    },
+    "risk": {
+      "name": "Lightning chute",
+      "arrival": "MARA  /  Faster, if you can beat the falling stone.",
+      "fieldwork": [
+        {"action": "boost", "site": "Chute mouth", "signal": "Stone grinds above the gate.", "pursuit": ["skitter", "skitter"]},
+        {"action": "isolate", "site": "Rock anchors", "signal": "The path breaks free."},
+        {"action": "boost", "site": "Chute lip", "signal": "KESTREL  /  I’ve got you in sight.", "pursuit": ["skitter", "skitter"]},
+        {"action": "assault", "site": "Chute exit", "signal": "MARA  /  Don’t look back.", "waves": [["skitter", "skitter"], ["shardwing", "crawler"], ["brute", "skitter"]], "seconds": 0}
+      ]
+    },
+    "climax": {
+      "name": "Narrow margin",
+      "arrival": "KESTREL  /  One approach. Keep the runway lit from end to end.",
+      "mission_layout": "runway",
+      "fieldwork": [
+        {"action": "recover", "site": "Flare racks", "signal": "KESTREL  /  Try a dash through the first arch."},
+        {"action": "boost", "site": "Near light", "signal": "KESTREL  /  I need a lit runway. Fire through each vane, then dash through the opening.", "pursuit": ["skitter", "skitter"]},
+        {"action": "passage", "site": "Slipstream", "signal": "KESTREL  /  I see all the lights. I'm coming in.", "kind": "runway"}
+      ]
+    }
+  },
+  {
+    "name": "Final Handshake",
+    "goal": "Switch the battlefield from defence to evacuation and bring the whole crew home.",
+    "recruit": "",
+    "challenge": {"metric": "intercepts", "target": 4, "label": "Shoot down 4 shards over the pods"},
+    "rule": "The landing signal cycles through falling rock, stampedes and live current.",
+    "boss": "The Conductor",
+    "approach": {
+      "name": "All hands",
+      "arrival": "MARA  /  Everyone’s moving toward the ramp. Keep the first group covered.",
+      "fieldwork": [
+        {"action": "assault", "site": "Camp perimeter", "signal": "LOG  /  The hatch opens and the little ones stream out.", "waves": [["brute", "skitter", "skitter"], ["shardwing", "shardwing", "crawler"], ["brute", "brute", "crawler"]], "seconds": 0},
+        {"action": "escort", "site": "Crew sled", "signal": "MARA  /  First group aboard.", "seconds": 27, "waves": [["shardwing", "skitter", "skitter"], ["brute", "crawler", "skitter"], ["brute", "skitter", "shardwing"]], "brake": true},
+        {"action": "isolate", "site": "Ramp locks", "signal": "KESTREL  /  Keep the ramp down. We’re short a few passengers."}
+      ]
+    },
+    "shelter": {
+      "name": "The long boarding",
+      "arrival": "MARA  /  Keep the younger ones together. Signal when the ramp is clear.",
+      "fieldwork": [
+        {"action": "recover", "site": "Passenger tags", "signal": "Someone’s scratched a pawprint on each one."},
+        {"action": "sequence", "site": "Manifest", "signal": "MARA  /  All accounted for. Start the lift.", "code": [2, 1, 3, 2]},
+        {"action": "restore", "site": "Cargo lift", "signal": "KESTREL  /  I have them.", "seconds": 24, "waves": [["skitter", "skitter"], ["shardwing", "crawler", "skitter"], ["brute", "skitter", "skitter"]]}
+      ]
+    },
+    "risk": {
+      "name": "The rear guard",
+      "arrival": "MARA  /  I’ll take the little ones. Pull the pack off our backs.",
+      "fieldwork": [
+        {"action": "isolate", "site": "Signal decoys", "signal": "The pack veers away from the camp.", "chime": true},
+        {"action": "assault", "site": "Rear guard", "signal": "MARA  /  We’re clear! I left a medkit. The decoy buys you 25 seconds before the stampede.", "decoy_seconds": 25, "medkit": 24, "waves": [["brute", "skitter", "skitter"], ["shardwing", "brute", "crawler"], ["brute", "brute", "shardwing"]], "seconds": 0},
+        {"action": "reroute", "site": "Rear transmitter", "signal": "The last stragglers reach the ship.", "seconds": 25, "waves": [["skitter", "skitter"], ["brute", "crawler", "skitter"], ["brute", "brute", "shardwing"]]}
+      ]
+    },
+    "climax": {
+      "name": "The last passenger",
+      "arrival": "KESTREL  /  That signal is walking. Break its escort before it reaches the ramp.",
+      "mission_layout": "boarding",
+      "fieldwork": [
+        {"action": "track", "site": "Moving signal", "signal": "MARA  /  Our old distress call. It’s learned the tune."},
+        {"action": "boost", "site": "Outer door", "signal": "MARA  /  The last three pods are out in the open. Shoot down the falling shards before they hit.", "pursuit": ["skitter", "skitter"]},
+        {"action": "passage", "site": "The last lift", "signal": "MARA  /  Everyone's aboard. The Conductor is echoing your shots. Break the red notes.", "kind": "boarding"}
+      ]
+    }
+  }
+]

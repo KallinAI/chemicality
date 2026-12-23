@@ -21,6 +21,12 @@ const BEACON_RADIUS := 0.75
 const EYE_HEIGHT := 1.15
 const MAX_PITCH := PI * 0.29
 
+const Dynamics = preload("res://scripts/scavenge/field_dynamics.gd")
+var dynamics: Dynamics
+const CoreRun = preload("res://scripts/scavenge/core_run.gd")
+var returning: CoreRun
+const Bonds = preload("res://scripts/scavenge/bonds.gd")
+var bond := Bonds.new()
 var cfg: Dictionary
 var attack: Dictionary = {}
 var attack_rank := 0
@@ -194,6 +200,8 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 		cfg = config.duplicate()
 		cfg.merge(config["campaign_field"], true)
 		cfg["mission_layout"] = story.get("mission_layout", "")
+	if story.has("expedition"):
+		dynamics = Dynamics.new(story.expedition, cfg)
 	rng.seed = seed_value
 	etype = enemy_type
 	hp_mult = 1.0 + float(cfg.get("tier_hp_step", 0.0)) * tier
@@ -202,6 +210,10 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 	rule = (cfg.get("region_rules", {}) as Dictionary).get(enemy_type, {})
 	if rule_is("swarm"):
 		hp_mult *= float(rule.get("hp_mult", 1.0))
+	if dynamics != null:
+		if dynamics.tier >= 5:
+			damage_mult *= 0.88
+		hp_mult *= (1.6 if dynamics.danger else 1.3) + tier * 0.055
 	level = Level.generate(cfg, seed_value, enemy_type)
 	max_hp = float(cfg["player"]["hp"])
 	hp = max_hp
@@ -238,6 +250,8 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 		# The guardian is a fight of its own already; region shields stay on the smaller creatures.
 		g["shield"] = 0.0
 		g["max_shield"] = 0.0
+		if dynamics != null:
+			dynamics.crown(g)
 	for p in level.pickups:
 		var amount := 0
 		if p["kind"] == "cache":
@@ -247,7 +261,8 @@ func _init(config: Dictionary, seed_value: int, enemy_type := "", tier := 0, wil
 		_add_pickup(String(p["kind"]), level.center_of(p["cell"]), amount)
 	if wild_model != "":
 		_place_wild(wild_model)
-	_place_relays()
+	if dynamics == null:
+		_place_relays()
 	if rescue == Rescue.SIGNAL:
 		_place_field_radio()
 		_post_pod_guards()
@@ -269,6 +284,8 @@ func _begin_fieldwork(story: Dictionary) -> void:
 	if not wild.is_empty():
 		occupied.append(wild.pos)
 	fieldwork = Fieldwork.new(level, story["fieldwork"], PackedVector2Array(relays), occupied)
+	if fieldwork.active() and fieldwork.steps[0].get("choice", false):
+		fieldwork.echo = Fieldwork.EchoChoice.new(self, fieldwork)
 	if fieldwork.authored_operation() != null:
 		fieldwork.authored_operation().populate(self)
 	rescue_mission = story["goal"] == "surveyor"
@@ -473,6 +490,8 @@ func _spawn(kind: String, at: Vector2, awake: bool) -> Dictionary:
 	if rule_is("shielded"):
 		e["max_shield"] = e["max_hp"] * float(rule["shield"])
 		e["shield"] = e["max_shield"]
+	if dynamics != null:
+		dynamics.configure(e)
 	enemies.append(e)
 	return e
 
@@ -512,13 +531,23 @@ func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false, req
 		_land_cast(true)
 	if fire:
 		var directed := command_attack()
-		if not overheated and time - last_shot >= cfg.pistol.cooldown:
-			# Share the mark before recoil or a lethal shot can change the target.
-			_fire_pistol(pending_cast.trace if directed else trace_shot())
-			if not directed:
-				_alert_nearby()
+		var pistol_ready: bool = not overheated and time - last_shot >= cfg.pistol.cooldown
+		if directed or pistol_ready:
+			# Resolve one contact even when the pistol and lead fire together.
+			var mark: Dictionary = pending_cast.trace if directed else trace_shot()
+			if mark.has("contact"):
+				encounter().fire(self,mark.contact)
+			if pistol_ready:
+				_fire_pistol(mark)
+				if not directed:
+					_alert_nearby()
+	if dynamics != null:
+		dynamics.teamwork.tick(self)
+	bond.resolve(self)
 	var hostile_dt := dt * 0.5 if active_skill == "Stillness" else dt
 	_update_enemies(hostile_dt)
+	if dynamics != null and not dynamics.knocked_out.is_empty():
+		dynamics.clear_trampled(self)
 	_update_projectiles(hostile_dt)
 	_update_hazards(dt)
 	_collect()
@@ -531,6 +560,8 @@ func step(dt: float, move: Vector2, turn := 0.0, lift := 0.0, fire := false, req
 	_update_survivor(dt)
 	if working_route() and state == "playing":
 		fieldwork.advance(self, dt)
+	if dynamics != null and state == "playing":
+		dynamics.advance(self, dt)
 	_update_extraction(dt)
 	_update_relays(dt)
 
@@ -605,12 +636,19 @@ func _upgrade_attack() -> void:
 func _update_extraction(dt: float) -> void:
 	if state != "playing":
 		return
+	if returning != null:
+		returning.carry(self,dt)
+		return
 	var d := pos.distance_to(exit_pos())
 	var x: Dictionary = cfg.get("extraction", {})
 	if not extracting:
 		if d > float(cfg["extract_radius"]) or not mission_ready():
 			return
 		if (rescue_mission or rescue >= Rescue.FOLLOW) and (rescue != Rescue.EVACUATE or waiting_for_escort()):
+			return
+		if dynamics != null and dynamics.sector == 4:
+			returning = CoreRun.new("return",dynamics.tier)
+			returning.depart(self)
 			return
 		if mission.get("pickup_exit", false) and rescue < Rescue.FOLLOW:
 			state = "extracted"
@@ -693,6 +731,9 @@ func dash(move := Vector2.ZERO) -> bool:
 	dash_time = float(d["seconds"])
 	dash_ready = float(d["cooldown"])
 	_untouchable = float(d["seconds"]) + float(d.get("grace", 0.0))
+	if dynamics != null:
+		dynamics.teamwork.dodge_paid = false
+	bond.dashed(self)
 	events.append({"type": "dash", "dir": dash_dir})
 	return true
 
@@ -729,8 +770,12 @@ func _update_hazards(dt: float) -> void:
 
 ## Active mission instruments shelter their immediate work area from radiation.
 func under_field_shield() -> bool:
+	if returning != null:
+		return pos.distance_to(returning.goal)<4.0
 	if not working_route():
 		return false
+	if fieldwork.in_passage():
+		return pos.distance_squared_to(fieldwork.station()) < 16.0
 	if fieldwork.searching():
 		for site: Vector2 in fieldwork.readers[fieldwork.index]:
 			if pos.distance_squared_to(site) <= 9.0:
@@ -814,10 +859,20 @@ static func field_attack(config: Dictionary, element_class: String) -> Dictionar
 
 
 func attack_interval() -> float:
-	return float(attack.cooldown) * float(rule.get("cooldown_mult", 1.0))
+	return float(attack.cooldown) * bond.interval(self) * float(rule.get("cooldown_mult", 1.0))
 
 
 ## The first visible surface or hostile along the same ray the camera uses.
+func encounter():
+	if returning != null:
+		return returning
+	if dynamics != null and dynamics.counter != null:
+		return dynamics.counter
+	if working_route() and fieldwork.in_passage():
+		return fieldwork.passage
+	return null
+
+
 func trace_shot() -> Dictionary:
 	var eye := eye_position()
 	var ray := sight_direction()
@@ -825,6 +880,9 @@ func trace_shot() -> Dictionary:
 	var trace := _enemy_trace(eye, ray, stop["distance"])
 	if trace["target"].is_empty():
 		trace["surface"] = stop["surface"]
+	var active = encounter()
+	if active != null:
+		return active.trace(level, eye, ray, trace)
 	return trace
 
 
@@ -863,6 +921,8 @@ func _enemy_trace(origin: Vector3, ray: Vector3, distance: float) -> Dictionary:
 	var target := {}
 	var from := Vector2(origin.x, origin.z)
 	for enemy: Dictionary in enemies:
+		if enemy.get("dormant", false) or enemy.get("wait_for_echo", false):
+			continue
 		# Most creatures stand well off the line of fire. This is _body_entry's own first test,
 		# made here to save the call for each of them.
 		var delta: Vector2 = enemy["pos"] - from
@@ -961,7 +1021,9 @@ func command_attack() -> bool:
 func _fire_pistol(mark: Dictionary) -> void:
 	var pistol: Dictionary = cfg.pistol
 	last_shot = time
-	pistol_heat = minf(1.0, pistol_heat + float(pistol.heat_per_shot))
+	if dynamics != null:
+		preload("res://scripts/scavenge/spit_path.gd").intercept(self, mark.at)
+	pistol_heat = minf(1.0, pistol_heat + bond.heat(self, mark))
 	events.append({"type": "pistol_shot", "at": mark.at})
 	if is_equal_approx(pistol_heat, 1.0):
 		overheated = true
@@ -970,9 +1032,18 @@ func _fire_pistol(mark: Dictionary) -> void:
 		var origin := eye_position()
 		var ray := sight_direction()
 		var shot := {"at": mark.at, "ray": ray, "target": mark.target, "crit": _weak_spot(mark.target, origin, ray, pistol)}
+		var vulnerable: bool = not mark.target.get("channeling", false) and not mark.target.get("dormant", false) and not mark.target.get("wait_for_echo", false)
+		if dynamics != null and vulnerable and dynamics.teamwork.charged_until > time:
+			pistol = pistol.merged({"damage":42.0, "arc_range":6.0, "arc_share":0.65}, true)
+			dynamics.teamwork.charged_until = 0.0
+			dynamics._count("counters")
+			events.append({"type":"counter_hit", "at":mark.at})
 		_hit(shot, origin, pistol, Strike.PISTOL)
+		if dynamics != null and vulnerable:
+			dynamics.teamwork.follow_up(self, mark.target, mark.at)
 	elif mark.surface in ["wall", "floor"]:
 		events.append({"type": "miss", "surface": mark.surface, "at": mark.at - sight_direction() * 0.035, "pistol": true})
+	bond.after_shot(self, not mark.target.is_empty())
 
 
 func _alert_nearby() -> void:
@@ -1009,6 +1080,8 @@ func _land_cast(from_support := false) -> void:
 		if not trace.target.is_empty():
 			var shielded := _damage(target, _ranged_damage(origin, target, cast.damage), false, Strike.SUPPORT)
 			target.flash = 0.1
+			if dynamics != null:
+				dynamics.teamwork.mark(self, target)
 			events.append({"type": "support_hit", "id": target.id, "at": trace.at, "shielded": shielded})
 			if target.hp <= 0.0:
 				_kill(target, Strike.SUPPORT)
@@ -1029,11 +1102,15 @@ func _resolve_impact(trace: Dictionary, origin: Vector3, profile: Dictionary) ->
 	# its own bloom. A range expiry in open space has no surface to bloom on.
 	var center: Vector3 = trace.at - trace.ray * 0.035
 	var radius: float = profile.bloom_radius
+	if "Firebreak" in bond.picks and trace.surface == "floor":
+		radius *= 2.0
+	if "Meltdown" in bond.picks:
+		radius *= 1.0 + (1.0 if overheated else pistol_heat)
 	events.append({"type": "bloom", "at": center, "radius": radius, "ray": trace.ray, "surface": trace.surface})
 	# Snapshot everyone before applying knockback or removing defeated creatures.
 	var nearby := {}
 	for enemy in enemies:
-		if enemy == trace.target:
+		if enemy == trace.target or (enemy.guardian and enemy.get("mission_reserve", false) and not enemy.awake):
 			continue
 		var point := level.on_floor(enemy.pos, aim_height(enemy))
 		var delta := point - center
@@ -1075,7 +1152,13 @@ func _hit(trace: Dictionary, origin: Vector3, profile: Dictionary, source := Str
 	var dealt := base_damage * (float(profile.weak_mult) if crit else 1.0)
 	if splash:
 		dealt *= float(profile.bloom_share)
+	if target not in enemies or target.get("dormant", false) or target.get("wait_for_echo", false):
+		return
+	if not splash and "Firebreak" in bond.picks and profile.has("bloom_radius"):
+		dealt *= 0.75
 	var shielded := _damage(target, dealt, crit, source)
+	if not splash and not bond.picks.is_empty():
+		bond.on_impact(self, trace, dealt, source)
 	target["flash"] = 0.1
 	target["awake"] = true
 	target["hits"] += 1
@@ -1088,7 +1171,14 @@ func _hit(trace: Dictionary, origin: Vector3, profile: Dictionary, source := Str
 			target.flight.interrupt(target)
 		var ray: Vector3 = trace["ray"]
 		var push := Vector2(ray.x, ray.z).normalized()
-		target["pos"] = _slide(target["pos"], push * float(profile.get("knockback", 0.3)) / (target["radius"] / 0.35), target["radius"] * 0.8)
+		var bump: float = float(profile.get("knockback", 0.3)) / (target.radius / 0.35)
+		var shell := source == Strike.DIRECTED and "Shell Shock" in bond.picks
+		if shell:
+			bump *= 2.0
+		var before: Vector2 = target.pos
+		target.pos = _slide(before, push * bump, target.radius * 0.8)
+		if shell and target.hp > 0 and before.distance_to(target.pos) < bump * 0.85:
+			_damage(target, dealt, false, source)
 	var rush: Dictionary = target["rush"]
 	if not rush.is_empty() and target["hits"] >= int(rush["after_hits"]) and target["rush_ready"] <= 0.0 and target["windup"] <= 0.0:
 		target["rush_time"] = float(rush["seconds"])
@@ -1097,26 +1187,8 @@ func _hit(trace: Dictionary, origin: Vector3, profile: Dictionary, source := Str
 		events.append({"type": "rush", "id": target["id"]})
 	events.append({"type": "hit", "id": target["id"], "at": trace["at"], "crit": crit, "shielded": shielded,
 		"splash": splash, "pistol": source == Strike.PISTOL})
-	if not splash and (rule_is("conductive") or profile.has("arc_share")):
-		# One jump per hit. A conductive province carries a spark a little farther.
-		var next = null
-		var best := float(profile.get("arc_range", 0.0))
-		var share := float(profile.get("arc_share", 0.0))
-		if rule_is("conductive"):
-			best = float(rule["range"]) + best * 0.25
-			share = maxf(share, float(rule["share"]))
-		for e in enemies:
-			var gap: float = e["pos"].distance_to(target["pos"])
-			if e != target and not nearby.has(e.id) and gap < best and level.line_of_sight(e["pos"], target["pos"]):
-				best = gap
-				next = e
-		if next != null:
-			_damage(next, dealt * share, false, source)
-			next["flash"] = 0.1
-			next["awake"] = true
-			events.append({"type": "arc", "from": trace["at"], "to": level.on_floor(next["pos"], aim_height(next, 0.60)), "id": next["id"]})
-			if next["hp"] <= 0.0:
-				_kill(next, source)
+	if not splash:
+		bond.chain(self, trace, profile, dealt, source, nearby)
 	if target["hp"] <= 0.0:
 		_kill(target, source)
 
@@ -1124,16 +1196,26 @@ func _hit(trace: Dictionary, origin: Vector3, profile: Dictionary, source := Str
 ## Takes `amount` off a creature, through its shield first if it has one: a shield shrugs off most of
 ## an ordinary hit, but a weak-spot hit lands in full. Returns whether a shield took the hit.
 func _damage(target: Dictionary, amount: float, crit: bool, source := Strike.DIRECTED) -> bool:
+	if target.get("dormant", false) or target.get("wait_for_echo", false) or target.get("channeling",false):
+		return true
+	if target.get("role") == "Faultbreaker" and target.stagger <= 0.0 and not crit:
+		amount *= 0.4
+	if not bond.picks.is_empty():
+		amount = bond.modify(self, target, amount, crit, source)
 	var shielded: bool = target.shield > 0.0
 	var absorbed := 0.0
 	if shielded:
 		var efficiency := 1.0 if crit else float(rule.get("body_hits", 1.0))
+		if source == Strike.PISTOL and "Cut Through" in bond.picks:
+			efficiency = lerpf(efficiency, 1.0, 0.5)
 		absorbed = minf(target.shield, amount * efficiency)
 		target.shield -= absorbed
 		# Whatever the shield couldn't hold passes through at full strength.
 		amount = (amount * efficiency - absorbed) / efficiency
 		if target.shield <= 0.0:
 			events.append({"type": "shield_break", "id": target.id, "at": target.pos, "height": target.get("altitude", 0.7)})
+	if target.guardian and dynamics != null and not dynamics.leader.is_empty():
+		amount = dynamics.limit_hit(amount)
 	if not support.is_empty() and source != Strike.PISTOL:
 		# Count only shield and health actually removed, excluding overkill.
 		var key := "support_damage" if source == Strike.SUPPORT else "lead_damage"
@@ -1171,11 +1253,19 @@ func _award_xp(enemy: Dictionary) -> void:
 
 func _kill(e: Dictionary, source := Strike.DIRECTED) -> void:
 	enemies.erase(e)
+	if e.guardian and dynamics != null and dynamics.boss_at >= 0.0:
+		dynamics.boss_seconds = time-dynamics.boss_at
 	kills += 1
+	if "Hot Swap" in bond.picks:
+		call_cooldown = maxf(0.0, call_cooldown - 1.0)
+	if source in [Strike.COVER, Strike.DIRECTED] and "Aftershock" in bond.picks:
+		bond.detonations.append([e.pos, 3.5, 18.0, source])
 	_award_xp(e)
 	var cell := _add_pickup("cell", _cell_landing(e), int(e["cells"]))
 	events.append({"type": "kill", "companion": source != Strike.PISTOL, "automatic": source in [Strike.COVER, Strike.SUPPORT], "support": source == Strike.SUPPORT,
 		"id": e.id, "pos": e.pos, "kind": e.kind, "altitude": aim_height(e), "drop": cell})
+	if e.get("role") == "Spark":
+		dynamics.mark(self, e.pos, 2.35, 1.2, 9.0, "spark")
 	if rule_is("volatile"):
 		fuses.append({"id": e["id"], "pos": e["pos"], "fuse": float(rule["fuse"])})
 		events.append({"type": "fuse", "id": e["id"], "at": e["pos"], "radius": float(rule["radius"]), "fuse": float(rule["fuse"])})
@@ -1198,13 +1288,25 @@ func _cell_landing(e: Dictionary) -> Vector2:
 ## ticks every step regardless, and only flashes the HUD now and then.
 func _hurt(amount: float, from: Vector2, hazard := false) -> void:
 	if dodging() and not hazard:
+		if dynamics != null:
+			dynamics.teamwork.evade(self)
 		events.append({"type": "dodged", "from": from})
 		return
+	if not hazard and dynamics != null and dynamics.teamwork.guard_until > time:
+		dynamics.teamwork.guard_until = 0.0
+		amount *= 0.2
 	if not companion.is_empty() and call_cooldown <= 0.0 and field_skill(companion.type) == "Guard":
 		_start_skill("Guard")
 	if active_skill == "Guard":
 		amount *= 0.4
+	if bond.focus and walk_delta.is_zero_approx() and "Dig In" in bond.picks:
+		amount *= 0.6
 	hp -= amount
+	if hp <= 0.0 and "Second Wind" in bond.picks and not bond.spent:
+		bond.spent = true
+		hp = 35.0
+		_untouchable = 2.0
+		events.append({"type":"field_tip", "text":"Second Wind  /  35 HP"})
 	if hazard:
 		_hazard_tick -= amount
 		if _hazard_tick > 0.0 and hp > 0.0:
@@ -1255,6 +1357,8 @@ func _update_enemies(dt: float) -> void:
 				e["awake"] = true
 			elif dist < farthest_wake and dist < (guardian_wake if e["guardian"] else sight) and level.line_of_sight(at, pos):
 				e["awake"] = true
+			continue
+		if e.get("channeling",false):
 			continue
 		if e["stagger"] > 0.0:
 			e["stagger"] = maxf(0.0, e["stagger"] - dt)
@@ -1500,7 +1604,7 @@ func _charging(e: Dictionary, dt: float) -> void:
 	var to: Vector2 = pos - e["pos"]
 	if e["charge_state"] == "aim":
 		e["charge_time"] -= dt
-		if e["charge_time"] > float(c.lock) and to.length_squared() > 0.0001:
+		if not e.has("lure") and e["charge_time"] > float(c.lock) and to.length_squared() > 0.0001:
 			_aim_charge(e, to)
 		if e["charge_time"] <= 0.0:
 			e["charge_state"] = "run"
@@ -1516,17 +1620,28 @@ func _charging(e: Dictionary, dt: float) -> void:
 		return
 	e["pos"] = next
 	e["charge_left"] -= step
+	if e.has("lure"):
+		dynamics.trample(self, e)
 	var reach := float(e["radius"]) + float(cfg["player"]["radius"])
 	# A dash through the lane lets the charge run past.
-	if pos.distance_to(Geometry2D.get_closest_point_to_segment(pos, before, next)) <= reach and level.line_of_sight(next, pos) and not dodging():
-		_hurt(float(c["damage"]) * damage_mult, next)
-		pos = _slide(pos, e["charge_dir"] * float(c["push"]), float(cfg["player"]["radius"]))
-		_end_charge(e)
-	elif e["charge_left"] <= 0.0:
+	if pos.distance_to(Geometry2D.get_closest_point_to_segment(pos, before, next)) <= reach and level.line_of_sight(next, pos):
+		if not dodging():
+			_hurt(float(c["damage"]) * damage_mult, next)
+			pos = _slide(pos, e["charge_dir"] * float(c["push"]), float(cfg["player"]["radius"]))
+			_end_charge(e)
+			return
+		if dynamics != null:
+			dynamics.teamwork.evade(self)
+	if e["charge_left"] <= 0.0:
 		_end_charge(e)
 
 
 func _end_charge(e: Dictionary) -> void:
+	if e.has("lure"):
+		e.erase("lure")
+		e.stagger = 2.6
+		_damage(e, minf(180.0, maxf(0.0, e.hp - 1.0)), false)
+		events.append({"type":"crash", "id":e.id, "at":e.pos})
 	e["charge_state"] = ""
 	e["charge_ready"] = float(e["charge"]["every"])
 	e["cooldown"] = maxf(e["cooldown"], 0.4)
@@ -1549,6 +1664,8 @@ func _update_projectiles(dt: float) -> void:
 			_hurt(p["damage"], previous)
 		else:
 			p["pos"] = next
+			if dynamics != null and dodging() and next.distance_to(pos) < float(cfg["player"]["radius"]) + 0.25:
+				dynamics.teamwork.evade(self)
 
 
 func _splat(projectile: Dictionary, at: Vector2) -> void:
@@ -1578,12 +1695,16 @@ func _downhill(from: Vector2, here: Vector2i) -> Vector2:
 	return level.downhill(level.cell_at(from), _distances_from(here))
 
 
+func _in_reach(p: Dictionary) -> bool:
+	var gap := pos.distance_squared_to(p.pos)
+	return gap <= 0.81 or (gap < 16.0 and p.kind == "cell" and "Magnet" in bond.picks and level.line_of_sight(pos, p.pos))
+
+
 func _collect() -> void:
 	# Most steps nothing is in reach, and one quick pass over the field shows it.
 	var near := false
 	for p in pickups:
-		var at: Vector2 = p["pos"]
-		if pos.distance_squared_to(at) > 0.9 * 0.9:
+		if not _in_reach(p):
 			continue
 		near = true
 		break
@@ -1592,7 +1713,7 @@ func _collect() -> void:
 	var i := 0
 	while i < pickups.size():
 		var p: Dictionary = pickups[i]
-		if pos.distance_squared_to(p["pos"]) > 0.9 * 0.9 or (p["kind"] == "medkit" and hp >= max_hp):
+		if not _in_reach(p) or (p["kind"] == "medkit" and hp >= max_hp):
 			i += 1
 			continue
 		if p["kind"] == "medkit":
@@ -1601,6 +1722,11 @@ func _collect() -> void:
 			cells += int(p["amount"])
 			if p["kind"] == "cache":
 				caches += 1
+				if "Deep Pockets" in bond.picks:
+					hp = minf(max_hp, hp + 20.0)
+					cells += 12
+			elif "Forager" in bond.picks:
+				hp = minf(max_hp, hp + 2.0)
 		pickups.remove_at(i)
 		events.append({"type": "pickup", "id": p["id"], "kind": p["kind"], "amount": p["amount"]})
 
@@ -1652,6 +1778,13 @@ func send_field_wave(pack: Array, station: Vector2, station_index: int, wave_ind
 		if reverse > second_best:
 			second_best = reverse
 			second = candidate
+	if not entry.is_finite() and dynamics != null:
+		# A large open station can see every spawn point within the normal
+		# band. Let a required wave approach from a more distant room.
+		var fallback = _reinforce_spot([5, 40])
+		if fallback != null:
+			entry = fallback
+			second = fallback
 	if not entry.is_finite():
 		return 0
 	for i in pack.size():
@@ -1764,6 +1897,8 @@ func _start_skill(skill: String) -> void:
 	active_skill = skill
 	call_left = CALL_DURATION
 	call_cooldown = BONDED_COOLDOWN if wild.get("calmed", false) else CALL_COOLDOWN
+	if "Instinct" in bond.picks:
+		call_cooldown -= 6.0
 	calls_used += 1
 	if skill == "Rush":
 		dash_ready = 0.0
@@ -1873,6 +2008,8 @@ func _update_support(dt: float) -> void:
 	var trace := {"target": target, "offset": Vector3.ZERO, "at": point}
 	pending_support = {"trace": trace, "event": event, "damage": SUPPORT_DAMAGE * support_power, "lands": time + delay}
 	support_ready = time + SUPPORT_INTERVAL * float(rule.get("cooldown_mult", 1.0))
+	if "Tandem" in bond.picks and active_skill != "":
+		support_ready -= SUPPORT_INTERVAL * 0.5
 	events.append(event)
 
 

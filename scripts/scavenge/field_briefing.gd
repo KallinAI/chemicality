@@ -52,7 +52,10 @@ func _ready() -> void:
 	add_child(UI.place(UI.rect(Color("#060c14cc")), 0, 0, 640, 360))
 	add_child(UI.place(UI.panel(), 59, 22, 522, 316))
 	var title := String(mission.get("name", "Scavenge"))
-	if mission.has("chapter"):
+	if mission.has("expedition"):
+		var trip: Dictionary = Game.expeditions[mission.expedition.tier]
+		title = "%02d  /  %s" % [int(mission.expedition.tier) + 1, trip.name]
+	elif mission.has("chapter"):
 		title = "%02d  /  %s" % [mission.chapter, title]
 	add_child(UI.place(UI.label(title, 12 if not mission.is_empty() else 17, UI.TEXT), 77, 33, 226, 27))
 	var reg := Game.region(region)
@@ -107,7 +110,7 @@ func _ready() -> void:
 	UI.rule(self, 77, 268, 486, UI.BORDER)
 	add_child(UI.place(UI.label("Aim and left-click to fire both. Your pistol cools automatically.", 8, UI.TEXT), 77, 275, 266, 17))
 	add_child(UI.place(UI.button("Back", back.emit, 9), 77, 302, 82, 23))
-	var controls := "WASD move   ·   Space dash   ·   Esc pause" if Game.field_first_person_enabled else "WASD move   ·   Space dash   ·   Right-click focus   ·   Esc pause"
+	var controls := "WASD move   ·   Space dash   ·   Right-click focus   ·   Esc pause"
 	add_child(UI.place(UI.label(controls, 8, UI.DIM), 172, 305, 264, 18))
 	field_status = UI.label("Preparing field…", 8, UI.DIM)
 	add_child(UI.place(field_status, 289, 253, 274, 14))
@@ -115,6 +118,31 @@ func _ready() -> void:
 	deploy = UI.primary(UI.button("SET OUT", launch.emit, 10))
 	add_child(UI.place(deploy, 442, 301, 121, 25))
 	_set_state()
+
+
+func crossing(run) -> void:
+	# Keep loading and retry feedback, but lock the selected pair mid-run.
+	companions.disabled = true
+	supports.disabled = true
+	for child in get_children():
+		if child is Button and child.text == "Back":
+			child.text = "Turn back"
+			child.disabled = true
+			ready_to_launch.connect(func(): child.disabled = false)
+	for child in get_children():
+		if child is Label and child.text == mission.purpose:
+			child.text = "Sector %d / 5   ·   %s" % [run.sector + 1, mission.name]
+		elif child is Label and child.text == mission.order:
+			child.text = mission.arrival
+	if not OS.has_feature("web"):
+		var cover := UI.rect(Color("#09141bfa"))
+		cover.mouse_filter = MOUSE_FILTER_STOP
+		add_child(UI.place(cover, 0, 0, 640, 360))
+		add_child(UI.place(UI.label("SECTOR %d / 5      ·      %s" % [run.sector + 1, run.info.name], 10, UI.ACCENT), 96, 119, 440, 17))
+		add_child(UI.place(UI.label(mission.name, 21, UI.TEXT), 96, 147, 448, 31))
+		add_child(UI.place(UI.wrap_label(mission.arrival, 448, 11, UI.DIM), 96, 194, 448, 60))
+		move_child(field_status, -1)
+		move_child(retry_button, -1)
 
 
 func _flight_deck() -> void:
@@ -191,6 +219,9 @@ func _show_partner(index: int) -> void:
 	attack_key.modulate = accent
 	attack_name.add_theme_color_override("font_color", accent)
 	attack_hint.text = attack.tip
+	if mission.has("expedition"):
+		var entry: Dictionary = Game.bonds.roster[Game.default_model(partner.type)]
+		attack_hint.text = "%s   ·   %s" % [entry.hint, entry.lead]
 	skill_hint.text = "%s   ·   AUTO     %s" % [skill, Sim.FIELD_SKILLS[skill]]
 	skill_hint.add_theme_color_override("font_color", accent)
 	if portrait != null:
@@ -225,6 +256,8 @@ func _show_support(index: int) -> void:
 		support_role.add_theme_color_override("font_color", Game.type_color(member.type).lightened(0.25))
 		support_progress.text = "LV %d   ·   %s" % [member.level, Game.xp_progress(member)]
 		support_hint.text = "Support attacks automatically. Both earn XP per enemy."
+		if mission.has("expedition"):
+			support_hint.text = "Shoot their diamond mark for %s" % preload("res://scripts/scavenge/teamwork.gd").EFFECTS[member.type]
 		support_portrait = _portrait(member, 168)
 	team_changed.emit()
 

@@ -33,7 +33,7 @@
       }
     },
     {
-      "level": 25,
+      "level": 5,
       "name": "Fissionpaw",
       "look": {
         "atlas": "evolution-radioactive-v2.png",
@@ -45,7 +45,7 @@
       }
     },
     {
-      "level": 50,
+      "level": 12,
       "name": "Splitheart",
       "look": {
         "atlas": "evolution-radioactive-v2.png",
@@ -57,7 +57,7 @@
       }
     },
     {
-      "level": 75,
+      "level": 20,
       "name": "Radiant Ursine",
       "look": {
         "atlas": "evolution-radioactive-v2.png",

@@ -3,9 +3,7 @@ extends SceneTree
 ## Optional user arguments after -- are chapter numbers. Use --alternate to reverse the region order and change seeds.
 ## --trail follows marked bends on the minimap and skips optional bond pads.
 ## --duo brings Moss as automatic support and checks both partners' saved XP.
-## The default exercises the shoulder camera every frame. Use --first-person for the eye view.
-## The driver deploys from the briefing, clears the field sites and extracts through the FPS screen.
-## A run that does not extract also reports where it ended, and every failure says why it counts.
+## Exercise the shoulder camera every frame, from deployment to extraction.
 const Regions := ["nw","n","ne","e","se","s","sw","w"]
 const Step := 1.0 / 30.0
 var failures := 0
@@ -53,10 +51,6 @@ func campaign() -> void:
 	var chapters_seen := 0
 	follow_trail = requested.has("--trail")
 	requested.erase("--trail")
-	if requested.has("--first-person"):
-		game.field_first_person_enabled = true
-		game.field_third_person = false
-		requested.erase("--first-person")
 	if requested.has("--alternate"):
 		alternate = true
 		requested.erase("--alternate")
@@ -94,11 +88,10 @@ func campaign() -> void:
 		failures += 1
 	if requested.is_empty():
 		await check_beacon()
-	if game.field_third_person:
-		print("Shoulder view frames: ", pilot_frames, " / ", field_frames)
-		if pilot_frames != field_frames or pilot_frames == 0:
-			push_error("Lost shoulder view during gameplay")
-			failures += 1
+	print("Shoulder view frames: ", pilot_frames, " / ", field_frames)
+	if pilot_frames != field_frames or pilot_frames == 0:
+		push_error("Lost shoulder view during gameplay")
+		failures += 1
 	print("Radio captions checked: ", checked_dialogue.size())
 	print("HUD layouts checked: ", checked_orders.size(), ", trail steering frames: ", guided_turns)
 	if follow_trail and requested.is_empty() and guided_turns == 0:
@@ -191,14 +184,8 @@ func play(id: String, rid: String, chapter: int, seed_value: int) -> bool:
 		if sim.state != "playing":
 			break
 		steer(field, driver)
-		if game.field_third_person:
-			field._process(Step)
-			check_camera(field, suit, meshes)
-		else:
-			field._play(Step)
-			if tick % 8 == 0:
-				field._sync_world(8*Step)
-				field._update_hud()
+		field._process(Step)
+		check_camera(field, suit, meshes)
 		if tick % 8 == 0:
 			check_order(field)
 		if tick % 30 == 0:

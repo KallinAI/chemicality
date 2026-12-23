@@ -561,7 +561,7 @@
       ]
     }
   ],
-  "_doc": "First-person expeditions that earn reactor cells. Distances are in meters; one map cell is cell_size meters across.",
+  "_doc": "Third-person expeditions earn reactor cells. One map cell spans cell_size meters.",
   "map_size": 33,
   "cell_size": 2.0,
   "wall_height": 2.6,

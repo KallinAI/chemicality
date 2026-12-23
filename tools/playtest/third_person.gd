@@ -27,8 +27,7 @@ func deploy(seed_value: int, touchdown := false):
 	return field
 
 
-func check_commands(first_person: bool) -> void:
-	game.field_third_person = not first_person
+func check_commands() -> void:
 	var field = await deploy(197)
 	var board = field.overlay
 	board.companions.select(2)
@@ -45,7 +44,7 @@ func check_commands(first_person: bool) -> void:
 		and special.cue.text.contains("Hold to repeat"), "the opening hint teaches both actions on the same click")
 	check(field.lead_card.level.text == "LV %d" % sim.companion.level and field.lead_card.progress.text == game.xp_progress(sim.companion),
 		"the HUD shows the selected companion's level and XP")
-	check(field._showing_pilot() != first_person, "the camera choice survives partner selection")
+	check(field._showing_pilot(), "the shoulder view survives partner selection")
 	var aiming := false
 	var shots := 0
 	var launches := 0
@@ -70,8 +69,7 @@ func check_commands(first_person: bool) -> void:
 	field._input(click)
 	for frame in 30:
 		field._process(STEP)
-		if not first_person:
-			aiming = aiming or field.pilot.ready_pose > 0.9
+		aiming = aiming or field.pilot.ready_pose > 0.9
 		for event in sim.events:
 			if event.type == "pistol_shot":
 				shots += 1
@@ -81,7 +79,7 @@ func check_commands(first_person: bool) -> void:
 					"the cast originates at the companion")
 		visible_cast = visible_cast or (field.companion_cast.origin.is_finite() and field.companion_cast.multimesh.visible_instance_count > 0)
 	check(launches >= 3 and visible_cast, "holding the command produces repeated visible casts")
-	check(shots >= 3 and (first_person or aiming), "the pilot raises the pistol and keeps firing")
+	check(shots >= 3 and aiming, "the pilot raises the pistol and keeps firing")
 	click.pressed = false
 	field._input(click)
 	for frame in 20:
@@ -272,16 +270,16 @@ func run() -> void:
 	await process_frame
 	game.new_game(["Pip", "Rivet", "Moss"], ["Li", "Na", "Ne"])
 	var field = await deploy(197)
-	check(not game.field_first_person_enabled and field.view_button == null, "Disabled view choice appeared in the briefing")
+	check(field._showing_pilot(), "The briefing must preview the pilot")
 	var key := InputEventKey.new()
 	key.physical_keycode = KEY_V
 	key.pressed = true
 	field._input(key)
-	check(game.field_third_person, "V changed the view in the briefing")
+	check(field._showing_pilot(), "V changed the view in the briefing")
 	field._begin()
 	check(field._showing_pilot(), "Launch did not honor the briefing view")
 	var sim = field.sim
-	check(field.companion_actor.visible and field.companion_actor.skin.get_shader_parameter("shoulder_view"), "Companion still uses the first-person fade")
+	check(field.companion_actor.visible and field.companion_actor.skin.get_shader_parameter("shoulder_view"), "Companion lacks shoulder shading")
 	var to_pilot: Vector3 = sim.eye_position() - field.camera.position
 	var setback: float = to_pilot.dot(sim.sight_direction())
 	check(setback >= 1.9 and setback <= 2.4, "Expected a close shoulder view in the open")
@@ -294,10 +292,11 @@ func run() -> void:
 	var origin: Vector2 = sim.pos
 	var elapsed: float = sim.time
 	field._input(key)
-	check(field._showing_pilot(), "V enabled first person on foot")
+	check(field._showing_pilot(), "V changed the camera on foot")
 	check(sim.trace_shot().at.is_equal_approx(hit) and sim.time == elapsed and sim.pos == origin, "V changed the simulation")
 	field._pause()
-	check(field.view_button == null, "Disabled view choice appeared in pause")
+	field._input(key)
+	check(field._showing_pilot(), "V changed the view in pause")
 	field._resume()
 	check(field._showing_pilot(), "Pause changed the view")
 	var trace: Callable = sim.static_impact
@@ -338,38 +337,22 @@ func run() -> void:
 	check(field._showing_pilot(), "Focus left the pilot hidden")
 	field = await deploy(197, true)
 	field._begin()
-	check(field.flight != null and not field._showing_pilot() and not field.hud.visible, "Pilot inside the cockpit view")
-	var cockpit_click := InputEventMouseButton.new()
-	cockpit_click.button_index = MOUSE_BUTTON_LEFT
-	cockpit_click.pressed = true
-	field._input(cockpit_click)
-	cockpit_click.pressed = false
-	field._input(cockpit_click)
+	check(field.flight != null and not field._showing_pilot() and not field.hud.visible and field.landing_hull.visible
+		and field.camera.global_position.distance_to(field.landing_hull.global_position) > 4.0, "The crash must show the ship from outside")
+	var descent_click := InputEventMouseButton.new()
+	descent_click.button_index = MOUSE_BUTTON_LEFT
+	descent_click.pressed = true
+	field._input(descent_click)
+	descent_click.pressed = false
+	field._input(descent_click)
 	for i in 100:
 		field._process(STEP)
 		if field.flight == null:
 			break
 	check(field.flight == null and field.hud.visible and field._showing_pilot(), "View missing on the first frame after impact")
 	field._process(STEP)
-	check(field.sim.pending_cast.is_empty(), "a cockpit click does not issue an attack on landing")
-	# Exercise the preserved view code separately from the shipping setting.
-	game.field_first_person_enabled = true
-	field = await deploy(197)
-	field._input(key)
-	key.echo = true
-	field._input(key)
-	check(not game.field_third_person and field.view_button.text.begins_with("First"), "Briefing toggle repeated or lost its label")
-	field._begin()
-	check(not field._showing_pilot() and field.reticle == field.CROSSHAIR and not field._cheer_anchor().is_finite(),
-		"first person uses the center of the screen with no pilot or speech bubble")
-	check(not field.companion_actor.skin.get_shader_parameter("shoulder_view"), "First-person companion cover did not return")
-	field._pause()
-	field.view_button.pressed.emit()
-	field._resume()
-	check(field._showing_pilot(), "Pause menu choice did not apply on resume")
-	await check_commands(true)
-	await check_commands(false)
-	game.field_first_person_enabled = false
+	check(field.sim.pending_cast.is_empty(), "a click during the descent does not issue an attack on landing")
+	await check_commands()
 	await check_pilot_reactions()
 	await check_field_progress()
 	await check_duo()

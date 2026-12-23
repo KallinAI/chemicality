@@ -1,10 +1,21 @@
 # Field companions
 
-The [element roster](../data/elements.json) maps 118 species to 121 playable builds. Carbon has four builds. `data/creatures/<id>.json` defines a build’s name, element class, rarity, description, portrait and forms. Builds have their own discovery records. The leaderboard counts each species once at its highest level.
+The field guide shows one companion for each lead attack and automatic skill pairing. Support fires independently. Shoot its mint diamond with the pistol within 3.6 seconds for a follow-up. Each follow-up has an eight-second cooldown. Support bonds are separate upgrades. Your first bond pad offers your lead’s signature, your support’s signature and a utility upgrade. Solo runs have a pistol choice in the support lane.
 
-Class determines the lead special and skill. See `field_attack` and `field_skill` in `scripts/scavenge/sim.gd`. The lead fires with the player and support attacks automatically. Each companion earns XP and carries individual `power` and `haste` ranks. The damage multiplier combines growth with purchased training. Bond pads apply to the current outing only.
+| Companion | Lead attack | Automatic skill | Lead bond | Support bond | Joins after | Shoot the mark |
+| --- | --- | --- | --- | --- | --- | --- |
+| Cinderkit | Ember Bloom | Rush | Firebreak | Backdraft | Starter | Burst around the target |
+| Chalkshell | Crystal Strike | Guard | Shell Shock | Dig In | Starter | Absorb 80% of the next direct hit within five seconds |
+| Lanternray | Star Pulse | Stillness | Steady Light | Cool Light | Starter | Stun nearby light enemies |
+| Coppercoil | Spark Arc | Guard | Long Circuit | Live Wire | The Echo Bed | Arc to two other enemies |
+| Mireling | Star Pulse | Mend | Fresh Targets | Forager | Buried Signals | Restore 12 HP |
+| Needletail | Crystal Strike | Rush | Skewer | Slipstream | Cold Start | Hit harder below half health |
+| Echohare | Spark Arc | Mend | Return Signal | Echo | Break the Loop | Ready the lead attack |
+| Fissioncub | Ember Bloom | Stillness | Meltdown | Redline | Lost Coordinates | Attach a delayed blast |
 
-Common and Uncommon companions share a home with their elemental class. Rare and Legendary companions roam. The odds, encounter cooldown and calming rules are in `data/scavenge.json` and `scripts/game.gd`. The briefing selects from the full roster, including companions beyond the eight displayed at camp.
+The four illustrated forms appear at levels 1, 5, 12 and 20. Both companions keep XP and individual training. Only the current expedition keeps the bond choices. Release a recruit at camp and you can find it again on a supply trip.
+
+Existing saves keep their original companions, levels, names and training. The [element registry](../data/elements.json) and original model files remain available for those saves. A legacy partner draws the signature for its combat pairing. Supply trips can recover any starter or earned recruit missing from a legacy team.
 
 ## Artwork and tests
 

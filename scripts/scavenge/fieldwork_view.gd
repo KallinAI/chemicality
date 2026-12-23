@@ -1,5 +1,6 @@
 extends Node3D
 ## Survey equipment stays at its field site; its lamps record local progress.
+const Crawler = preload("res://scripts/scavenge/crawler_view.gd")
 const Terrain = preload("res://scripts/scavenge/terrain.gd")
 const Detail = preload("res://scripts/scavenge/environment_detail.gd")
 const GRAPHITE := Color("#202b37")
@@ -22,9 +23,17 @@ var displayed_live := false
 var equipment: Array[Node3D] = []
 var operation_views := {}
 var authored_view: Node3D
+var carriers := {}
+var herd := []
+var last_time := 0.0
+const CrossingView = preload("res://scripts/scavenge/crossing_view.gd")
+var crossing_view: CrossingView
 
 func _init(sim) -> void:
 	var route = sim.fieldwork
+	if route.passage != null or (sim.dynamics!=null and sim.dynamics.sector==4):
+		crossing_view = CrossingView.new()
+		add_child(crossing_view)
 	if not route.authored.is_empty():
 		authored_view = preload("res://scripts/scavenge/listening_yard_view.gd").new(sim)
 		add_child(authored_view)
@@ -35,6 +44,10 @@ func _init(sim) -> void:
 		add_child(base)
 		equipment.append(base)
 		base.visible = not route.steps[i].get("reuse_site", false)
+		if action=="passage":
+			# The event owns its own active sites and beacons.
+			base.hide()
+			continue
 		var site: Vector2 = route.sites[i]
 		base.position = sim.level.on_floor(site)
 		var unit: Node3D
@@ -62,7 +75,12 @@ func _init(sim) -> void:
 			_build_operation(sim, i, base)
 		match action:
 			"intercept":
-				sockets.add_child(_courier())
+				if route.steps[i].get("carrier", false):
+					var animal := _collared()
+					carriers[i] = animal
+					sockets.add_child(animal)
+				else:
+					sockets.add_child(_courier())
 				sockets.add_child(_instrument("record"))
 			"track":
 				var marker := Node3D.new()
@@ -120,6 +138,20 @@ func _init(sim) -> void:
 				strip.position = sim.level.on_floor(point,1.45 if action == "isolate" else 0.25) - base.position
 				strip.scale *= 0.56
 				if action == "isolate":
+					if route.steps[i].get("choice", false):
+						var side := sockets.get_child_count() - 1
+						var label := _label(strip, ["DEN  /  shortcut","NEST  /  clear pack","ROOT  /  silence"][side], Vector3.UP * (1.3 if side != 1 else 2.5))
+						label.pixel_size = 0.011
+						label.modulate = [GREEN,AMBER,BLUE][side]
+					if route.steps[i].get("chime", false):
+						var gem := CylinderMesh.new()
+						gem.radial_segments = 5
+						gem.bottom_radius = 0.27
+						gem.top_radius = 0
+						gem.height = 1.25
+						_part(strip, gem, BLUE, Vector3(0,0.35,0), true)
+						_part(strip, gem, BLUE, Vector3(0,-0.35,0), true).rotation.z = PI
+						_ring(strip,0.36,0.41,IVORY,Vector3.ZERO)
 					var filament := MeshInstance3D.new()
 					filament.mesh = globe_mesh()
 					strip.add_child(filament)
@@ -161,6 +193,13 @@ func _label(parent: Node3D, words: String, at: Vector3) -> Label3D:
 func _build_operation(sim, index: int, base: Node3D) -> void:
 	var operation = sim.fieldwork.operations[index]
 	if operation.action == "escort":
+		if sim.dynamics != null and sim.dynamics.tier == 4:
+			for i in 3:
+				var animal := _collared()
+				animal.scale = Vector3.ONE * (0.6 + 0.10 * i)
+				animal.hide()
+				add_child(animal)
+				herd.append(animal)
 		var sled := _courier(true)
 		sled.position.y = 0.8
 		base.add_child(sled)
@@ -196,6 +235,21 @@ func _sync_operation(sim, index: int) -> void:
 	var view: Dictionary = operation_views[index]
 	if operation.action == "escort":
 		equipment[index].position = sim.level.on_floor(operation.at)
+		for i in herd.size():
+			var offset: float = operation.traveled + (1 + i) * 1.9
+			var creature: Node3D = herd[i]
+			creature.visible = offset < operation.length
+			if not creature.visible:
+				continue
+			var at: Vector2 = operation.path[0]
+			for j in range(1, operation.path.size()):
+				var next: Vector2 = operation.path[j]
+				var leg := at.distance_to(next)
+				if offset <= leg:
+					_follow_path(creature, sim, at.move_toward(next, offset), at.direction_to(next), 1.7 * creature.scale.x)
+					break
+				offset -= leg
+				at = next
 	var color := Color("#ff6957") if operation.disabled else (AMBER if operation.brake_locked else GREEN.lerp(BLUE, operation.integrity / 100.0))
 	if operation.echo_shield:
 		color = Color("#70ffe3")
@@ -254,6 +308,25 @@ func _ring(parent: Node3D, inner: float, outer: float, color: Color, at: Vector3
 	ring.rings = 16
 	ring.ring_segments = 6
 	return _part(parent, ring, color, at, lit)
+
+func _collared() -> Node3D:
+	var root := Node3D.new()
+	var animal := Crawler.new()
+	animal.position.y = -1.7
+	root.add_child(animal)
+	_box(root, Vector3(0.08, 0.95, 0.08), STEEL, Vector3(0, -0.50, 0))
+	_box(root, Vector3(0.38, 0.28, 0.37), AMBER, Vector3.ZERO, true)
+	_ring(root, 0.33, 0.38, AMBER, Vector3.ZERO, true)
+	return root
+
+
+func _follow_path(node: Node3D, sim, at: Vector2, heading: Vector2, height: float) -> void:
+	node.global_position = sim.level.on_floor(at, height)
+	if not heading.is_zero_approx():
+		node.rotation.y = atan2(-heading.x, -heading.y)
+	var animal := node.get_child(0) as Crawler
+	animal.pose({"speed":2.5,"flash":0.0,"stagger":0.0}, maxf(0.001,sim.time-last_time), 0.0, 0.0)
+
 
 func _courier(survey := false) -> Node3D:
 	var drone := Node3D.new()
@@ -398,6 +471,8 @@ func globe_mesh() -> SphereMesh:
 
 
 func sync(sim) -> void:
+	if crossing_view != null:
+		crossing_view.sync(sim)
 	if authored_view != null:
 		authored_view.sync(sim)
 		return
@@ -435,8 +510,11 @@ func sync(sim) -> void:
 				else:
 					strip.visible = not done and (not selected or j >= cursor)
 				if action == "isolate":
-					strip.get_child(-1).visible = selected and j == cursor
-	if not live:
+					strip.get_child(-1).visible = selected and (j == cursor or route.steps[i].get("choice", false))
+	if not live or route.steps[route.index].action != "escort":
+		for animal in herd:
+			animal.hide()
+	if not live or route.in_passage():
 		return
 	var i: int = route.index
 	if operation_views.has(i):
@@ -461,13 +539,23 @@ func sync(sim) -> void:
 		var part := strips[i].get_child(cursor) as Node3D
 		part.global_position = sim.level.on_floor(route.courier_at, 0.26 if route.dropped else 1.7)
 		if not route.dropped:
-			part.rotation.y = sim.time * 0.64
+			if carriers.has(i):
+				var next: Vector2 = route.patrols[i][route.patrol_step]
+				_follow_path(part, sim, route.courier_at, route.courier_at.direction_to(next), 1.7)
+			else:
+				part.rotation.y = sim.time * 0.64
 	elif action in ["recover", "decode"]:
 		# Pivot each display in its fixed socket, keeping the readout legible from either approach.
 		for tape: Node3D in displays[i]:
 			var eye: Vector3 = sim.eye_position() - tape.global_position
 			tape.rotation.y = atan2(eye.x, eye.z)
-	if action in ["decode", "isolate"] and cursor < strips[i].get_child_count():
+	if route.steps[i].get("choice", false):
+		for j in 3:
+			var gem := strips[i].get_child(j) as Node3D
+			var size := 1.05 if route.echo.selected == j else 0.72
+			gem.scale = Vector3.ONE * (size + sin(sim.time*4 + j)*0.04)
+	elif action in ["decode", "isolate"] and cursor < strips[i].get_child_count():
 		var current := strips[i].get_child(cursor) as Node3D
 		current.rotation.y = sim.time * 2.0
 		current.scale = Vector3.ONE * (0.85 + sin(sim.time*5)*0.13)
+	last_time = sim.time

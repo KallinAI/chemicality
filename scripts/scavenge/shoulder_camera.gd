@@ -1,6 +1,6 @@
 extends RefCounted
-## Shoulder view is presentational. Inputs, strikes, station tracking and
-## player visibility all still use the same eye ray in both perspectives.
+## Frame the pilot from behind. Project the combat ray onto this camera to keep
+## the reticle on the actual target as the shoulder boom compresses near cover.
 const Sim = preload("res://scripts/scavenge/sim.gd")
 const ARM := 2.12
 const SHOULDER := 1.10
@@ -35,8 +35,8 @@ func frame(camera: Camera3D, sim: Sim, dt: float, zoom := 0.0) -> void:
 	var right := forward.cross(Vector3.UP).normalized()
 	var trace := sim.trace_shot()
 	aim_point = trace.at
-	_targeted = not trace.target.is_empty()
-	if sim.working_route():
+	_targeted = not trace.target.is_empty() or trace.has("contact")
+	if sim.working_route() and not sim.fieldwork.in_passage():
 		# Panel lights and couriers are interactive without blocking the ray.
 		# Use the plane through that light, without snapping the aim to it.
 		var light := sim.fieldwork.aim_point(sim.level)

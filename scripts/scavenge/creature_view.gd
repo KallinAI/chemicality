@@ -52,7 +52,46 @@ func _init(enemy: Dictionary, ground: Terrain.Level = null) -> void:
 	else:
 		hostile = RiggedHostile.new(kind)
 		rig.add_child(hostile)
+	if enemy.has("role"):
+		_crest(enemy)
 	_place(at)
+
+
+func _crest(enemy: Dictionary) -> void:
+	var boss := bool(enemy.guardian)
+	var color := Color(Sim.Dynamics.TINTS[enemy.role])
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_energy_multiplier = 0.65
+	var count := 7 if boss else (3 if enemy.role in ["Warden", "Mender"] else 1)
+	var top := 0.28 if kind == "shardwing" else float(enemy.height)
+	for i in count:
+		var gem := MeshInstance3D.new()
+		var crystal := CylinderMesh.new()
+		var a := float(i - count / 2)
+		crystal.radial_segments = 5
+		crystal.rings = 1
+		crystal.top_radius = 0.0
+		crystal.bottom_radius = 0.14 if boss else 0.078
+		crystal.height = (0.88 - 0.13 * absf(a)) if boss else 0.34 - 0.09 * absf(a)
+		crystal.material = mat
+		gem.mesh = crystal
+		gem.position = Vector3(a * (0.21 if boss else 0.12), top * 0.79 + crystal.height * 0.38, 0.02)
+		gem.rotation.z = -a * 0.23
+		rig.add_child(gem)
+	if not boss:
+		var label := Label3D.new()
+		label.text = String(enemy.role).to_upper()
+		label.position.y = top + 0.44
+		label.font_size = 28
+		label.outline_size = 8
+		label.modulate = color
+		label.pixel_size = 0.005
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.visibility_range_end = 13.0
+		rig.add_child(label)
 
 
 func _place(point: Vector2) -> void:
