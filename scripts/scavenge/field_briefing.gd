@@ -9,6 +9,7 @@ signal team_changed
 const UI = preload("res://scripts/ui.gd")
 const Sim = preload("res://scripts/scavenge/sim.gd")
 
+var solo := false
 var region: String
 var rule: Dictionary
 var rescue_mission := false
@@ -42,6 +43,14 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	retry_button = UI.button("Retry", retry.emit, 9)
 	retry_button.hide()
+	if solo:
+		# The crossing has its own squad and shop. Only the preparation signals are shared.
+		deploy = Button.new()
+		field_status = Label.new()
+		for item in [companions, retry_button, deploy, field_status]:
+			add_child(item)
+		set_companion_ready(true)
+		return
 	for member: Dictionary in Game.save.get("machines", []):
 		companions.add_item("%s  ·  %s" % [member.name, Game.model_name(member.model)], member.id)
 		if selected_id == int(member.id):

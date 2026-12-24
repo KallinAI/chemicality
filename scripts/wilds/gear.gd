@@ -32,7 +32,7 @@ var muzzle
 var gun = 0
 
 
-func prepare(w):
+func fit_weapon(w, index):
 	var s = w.sim
 	# The field simulator can share its config with camp. Never alter its defaults.
 	s.cfg = s.cfg.duplicate()
@@ -42,7 +42,11 @@ func prepare(w):
 	braking = s.cfg.player.braking
 	stock = s.cfg.pistol.duplicate()
 	muzzle = w.field.pilot.port.position
-	equip(w, w.trip.weapon)
+	equip(w, index)
+
+
+func prepare(w):
+	fit_weapon(w, w.trip.weapon)
 	if w.reserve:
 		var r = w.reserve
 		var offer = (r.index + r.sector) % 3

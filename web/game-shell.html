@@ -30,12 +30,12 @@
   <canvas id="canvas" tabindex="0" aria-label="Chemicality game">Your browser needs canvas support to play Chemicality.</canvas>
   <section id="loading" aria-label="Loading Chemicality"><div id="panel">
     <p class="label">VANILLAK GAMES PRESENTS</p><h1>CHEMICALITY</h1>
-    <p class="game-tagline">The Wilds · Four connected habitats under one sky.</p>
+    <p class="game-tagline">The Crossing · Eight stages from the valley to Skyfall.</p>
     <p id="message" role="status">Preparing your world…</p>
     <progress id="progress" aria-label="Game download progress"></progress>
-    <p id="detail">Your journal stays in this browser.<br>Choose Story at camp to continue the campaign.</p>
+    <p id="detail">Start solo. Find your squad along the way.<br>Your upgrades and companions stay in this browser.</p>
     <p id="error" role="alert"></p>
-    <details><summary>How to play</summary><p>Move with WASD and dash with Space. Hold right-click to study wildlife.<br>Left-click to fire with your companion. Esc or M opens and closes the map.<br>Cross a glowing arch to explore farther. Return to the blue beam to keep your finds.</p></details>
+    <details><summary>How to play</summary><p>Follow the green posts to the far gate. Approach creatures to recruit them.<br>Move with WASD. Right-click to aim, left-click to shoot and Space to dash. Esc or M toggles the map.<br>Spend cells on equipment and squad training after each stage.</p></details>
     <div id="links"><a href="/">Back to VanillaK</a><button id="retry" type="button">Try again</button></div>
   </div></section>
   <noscript>Enable JavaScript to play Chemicality. <a href="/">Back to VanillaK</a></noscript>
@@ -130,7 +130,7 @@
         if (current > 0 && total > 0) {
           progress.value = current;
           progress.max = total;
-          message.textContent = current >= total ? 'Setting up camp…' : 'Bringing your creatures along… ' + Math.min(99, Math.floor(current / total * 100)) + '%';
+          message.textContent = current >= total ? 'Preparing the trail…' : 'Loading Chemicality… ' + Math.min(99, Math.floor(current / total * 100)) + '%';
         }
       }}).then(() => {
         document.getElementById('loading').remove();

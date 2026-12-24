@@ -4,6 +4,7 @@
 // WebGL shader compiles and browser input stalls.
 //
 //   node tools/web/browser_bench.mjs scavenge [--chapters=1,2,14]  field preparation and frame pacing
+//   node tools/web/browser_bench.mjs stages                        default crossing, pointer lock, recruit and reload
 //   node tools/web/browser_bench.mjs wilds                         explore, pause, return, reload and switch modes
 //   node tools/web/browser_bench.mjs split                         start both games and verify their guest saves
 //   node tools/web/browser_bench.mjs input                         camp, Set Out, pointer lock, walk and turn
@@ -26,8 +27,8 @@ const args = Object.fromEntries(process.argv.slice(3).map((a) => {
   return [k, v ?? true];
 }));
 const mode = process.argv[2];
-if (!['scavenge', 'split', 'input', 'wilds'].includes(mode)) {
-  console.error('usage: browser_bench.mjs scavenge|split|input|wilds [--chapters=1,2,14] [--site=URL] [--cpu=N] [--size=W,H] [--trace-shaders]');
+if (!['scavenge', 'split', 'input', 'wilds', 'stages'].includes(mode)) {
+  console.error('usage: browser_bench.mjs scavenge|split|input|wilds|stages [--chapters=1,2,14] [--site=URL] [--cpu=N] [--size=W,H] [--trace-shaders]');
   process.exit(2);
 }
 const size = String(args.size || '1280,720');
@@ -35,7 +36,8 @@ const [width, height] = size.split(',').map(Number);
 const gameArgs = {
   scavenge: ['--scavenge-performance', `--perf-chapters=${args.chapters || '2,14'}`],
   split: [],
-  wilds: [],
+  wilds: ['--wilds'],
+  stages: [],
   input: ['--screen=hub', '--squad=Li,Na,Ne', '--trace-performance'],
 }[mode];
 
@@ -153,7 +155,7 @@ try {
       if (t.phase === 'scavenge.ready') fieldReady = true;
       if (t.phase === 'frame.long' && settled) worstSettled = Math.max(worstSettled, t.duration_ms);
       if (/frame.long|scavenge.ready|deploy_ready|navigation.interactive|sample|warm_/.test(t.phase)) console.log(line.slice(0, 300));
-    } else if (/^(PERF|COMBAT|HITCH|SHADER|WILDS)/.test(line)) {
+    } else if (/^(PERF|COMBAT|HITCH|SHADER|WILDS|CROSSING)/.test(line)) {
       console.log(line.slice(0, 300));
     } else if (/SCRIPT ERROR|^ERROR/.test(line)) {
       fail(line.slice(0, 300));
@@ -173,7 +175,7 @@ try {
 const cfg=JSON.parse(tag.textContent);cfg.args=${JSON.stringify(['--', ...gameArgs])};tag.textContent=JSON.stringify(cfg);
 Object.defineProperty(window,'VanillaKRunLogs',{configurable:true,set(v){v.record=()=>{};Object.defineProperty(window,'VanillaKRunLogs',{value:v,writable:true})}});
 }).observe(document,{subtree:true,childList:true});`;
-  await call('Page.addScriptToEvaluateOnNewDocument', {source: (args['trace-shaders'] ? SHADER_TRACE : '') + LONG_TASKS + (['split', 'wilds'].includes(mode) ? '' : config)});
+  await call('Page.addScriptToEvaluateOnNewDocument', {source: (args['trace-shaders'] ? SHADER_TRACE : '') + LONG_TASKS + (['split', 'stages'].includes(mode) ? '' : config)});
   const scale = width / 640;
   const click = async (x, y) => {
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
@@ -188,7 +190,77 @@ Object.defineProperty(window,'VanillaKRunLogs',{configurable:true,set(v){v.recor
   };
   await call('Page.bringToFront');
   await call('Emulation.setFocusEmulationEnabled', {enabled: true});
-  if (mode === 'wilds') {
+  if (mode === 'stages') {
+    const ready = async () => {
+      for (let i = 0; i < 450; i++) {
+        if (await evaluate('!!window.chemicalityStagesReady')) return;
+        await wait(200);
+      }
+      throw new Error('Crossing did not load');
+    };
+    const key = (key, code, n, down) => call('Input.dispatchKeyEvent',
+      {type: down ? 'keyDown' : 'keyUp', key, code, windowsVirtualKeyCode: n, nativeVirtualKeyCode: n});
+    const locked = () => evaluate('document.pointerLockElement?.id === "canvas"');
+    const toggle = async (open, k, code, n) => {
+      await key(k, code, n, true);
+      await wait(70);
+      await key(k, code, n, false);
+      await wait(350);
+      const cursor = await evaluate('getComputedStyle(document.querySelector("#canvas")).cursor');
+      if ((!(await locked()) && cursor !== 'none') !== open) throw new Error('Map toggle failed for ' + k);
+    };
+    await call('Page.navigate', {url});
+    await ready();
+    await capture('stage-start');
+    await click(110, 262);
+    await wait(500);
+    if (!(await locked())) throw new Error('Stage did not capture the pointer');
+    await toggle(true, 'Escape', 'Escape', 27);
+    await capture('stage-map');
+    await toggle(false, 'Escape', 'Escape', 27);
+    await toggle(true, 'm', 'KeyM', 77);
+    await toggle(false, 'm', 'KeyM', 77);
+    await key('w', 'KeyW', 87, true);
+    await wait(3000);
+    await key('w', 'KeyW', 87, false);
+    await toggle(true, 'm', 'KeyM', 77);
+    await capture('stage-discovery');
+    await wait(1600);
+    const result = await call('Runtime.evaluate', {awaitPromise: true, returnByValue: true, expression: `
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open('vanillak.chemicality.v2:/userfs');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const files = db.transaction('FILE_DATA').objectStore('FILE_DATA');
+          const keys = files.getAllKeys();
+          keys.onsuccess = () => {
+            const path = keys.result.find(k => k.endsWith('/chemicality-crossing-v1.json'));
+            if (!path || keys.result.some(k => k.endsWith('/chemicality.json') || k.endsWith('/wilds-v3.json'))) {
+              db.close();
+              return resolve({keys: keys.result});
+            }
+            const read = files.get(path);
+            read.onsuccess = () => {
+              db.close();
+              resolve(JSON.parse(new TextDecoder().decode(read.result.contents)));
+            };
+          };
+        };
+      })`});
+    const save = result.result?.value;
+    console.log('CROSSING WEB SAVE', save);
+    if (save?.team?.join() !== 'Li' || save?.found?.join() !== 'Li' || save?.clears !== 0)
+      throw new Error('Solo stage recruitment did not save');
+    await call('Page.reload');
+    await wait(800);
+    await ready();
+    await click(110, 262);
+    await wait(650);
+    await capture('stage-reload');
+    if (!(await locked())) throw new Error('Crossing did not reload');
+    finished = true;
+  } else if (mode === 'wilds') {
     const ready = async () => {
       for (let i = 0; i < 450 && !(await evaluate('!!window.chemicalityWildsReady')); i++) await wait(200);
       await capture('wilds-camp');
@@ -387,9 +459,9 @@ Object.defineProperty(window,'VanillaKRunLogs',{configurable:true,set(v){v.recor
       if (!ready) throw new Error(game + ' startup failed ' + await evaluate('document.body.innerText'));
       await wait(1600);
       if (game === 'chemicality') {
-        for (let i = 0; i < 300 && !(await evaluate('!!window.chemicalityWildsReady')); i++) await wait(200);
-        if (!(await evaluate('!!window.chemicalityWildsReady'))) throw new Error('Wilds camp did not load');
-        await capture('chemicality-wilds');
+        for (let i = 0; i < 300 && !(await evaluate('!!window.chemicalityStagesReady')); i++) await wait(200);
+        if (!(await evaluate('!!window.chemicalityStagesReady'))) throw new Error('Crossing did not load');
+        await capture('chemicality-stages');
         await click(575, 333); // Story has its own guest save.
         await wait(1800);
       }

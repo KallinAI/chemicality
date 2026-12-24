@@ -26,6 +26,7 @@ var hand: Node3D
 var legs: Array[Leg] = []
 var dash := 0.0
 var ready_pose := 0.0
+var running := 0.0
 var glance := 0.0
 var wave := 0.0
 var cheer_at := -10.0
@@ -43,15 +44,16 @@ class Leg:
 		shin = rig.find_child(side + "Shin", true, false)
 		boot = rig.find_child(side + "Boot", true, false)
 
-	func stride(phase: float, travel: Vector3, bounce: float, pace: float) -> void:
+	func stride(phase: float, travel: Vector3, bounce: float, pace: float, run: float) -> void:
 		# Plant the sole for the short support phase and lift it on the return.
-		var plant := minf(1.0, phase / 0.61)
-		var swing := clampf((phase - 0.61) / 1.39, 0.0, 1.0)
+		var contact := lerpf(0.61, 0.43, run)
+		var plant := minf(1.0, phase / contact)
+		var swing := clampf((phase - contact) / (2.0 - contact), 0.0, 1.0)
 		var foot := travel * (0.39 - 0.78 * (plant - smoothstep(0.0, 1.0, swing)))
 		foot.x *= 0.72
 		foot += Vector3(0.052, 0, 0.076) * signf(thigh.position.x) * (1.0 - pace)
 		var lift := sin(swing * PI) * pace
-		var drop := 0.726 + bounce - 0.245 * lift
+		var drop := 0.726 + bounce - lerpf(0.245, 0.175, run) * lift
 		var bend := acos(clampf(Vector3(foot.x, drop, foot.z).length() / 0.726, 0.0, 1.0))
 		var roll := atan2(foot.x, drop)
 		thigh.rotation = Vector3(atan2(-foot.z, drop) + bend, 0, roll)
@@ -128,7 +130,7 @@ func react(event: Dictionary, sim: Sim) -> void:
 	cheer_at = now
 
 
-func pose(sim: Sim, dt: float, step: float, pace: float, since_cast: float, focus: Vector3, camera_reach: float, camera: Camera3D) -> void:
+func pose(sim: Sim, dt: float, step: float, pace: float, since_cast: float, focus: Vector3, camera_reach: float, camera: Camera3D, wilds := false) -> void:
 	position = sim.level.on_floor(sim.pos)
 	shadow.basis = sim.level.floor_basis(sim.pos)
 	var f := sim.forward()
@@ -145,11 +147,13 @@ func pose(sim: Sim, dt: float, step: float, pace: float, since_cast: float, focu
 	var cheering := age < CHEER_DURATION and gesture != Gesture.WAVE
 	var dip := sin(PI * clampf(age / 0.24, 0.0, 1.0)) if cheering else 0.0
 	var pump := smoothstep(0.10, 0.34, age) * (1.0 - smoothstep(0.55, 1.03, age)) if cheering else 0.0
-	var bounce := -0.032 - pace * (0.025 + 0.044 * sin(TAU * step)) - 0.105 * dash
+	var target := smoothstep(2.5, 6.8, sim.velocity.dot(f)) if wilds and sim.dash_time <= 0 else 0.0
+	running = move_toward(running, target, dt * 5.0)
+	var bounce := -0.032 - pace * (0.025 + lerpf(0.044, 0.022, running) * sin(TAU * step)) - 0.105 * dash
 	bounce += (0.024 * pump - 0.055 * dip + 0.008 * breath) * (1.0 - pace) * (1.0 - dash)
 	body.position.y = bounce
-	legs[0].stride(step, travel, bounce, pace)
-	legs[1].stride(fposmod(step + 1.0, 2.0), travel, bounce, pace)
+	legs[0].stride(step, travel, bounce, pace, running)
+	legs[1].stride(fposmod(step + 1.0, 2.0), travel, bounce, pace, running)
 	# The camera can slide behind the helmet even when the target is far away.
 	var eye := sim.eye_position()
 	var distance := eye.distance_to(focus)
@@ -172,6 +176,14 @@ func pose(sim: Sim, dt: float, step: float, pace: float, since_cast: float, focu
 	glove.rotation = Vector3(sim.pitch * 0.69 - arm.rotation.x + 0.025 - 0.26 * close, -0.16, 0.155)
 	support.rotation = Vector3(-0.12 + cycle * 0.64, 0, 0.18)
 	hand.rotation = Vector3(-0.94 + pace * 0.65, 0, 0)
+	if running > 0.0:
+		var carry := running * (1.0 - ready_pose) * (1.0 - dash)
+		chest.rotation.x -= 0.095 * carry
+		helmet.rotation.x += 0.075 * carry
+		arm.rotation += Vector3(-0.2 + 0.055 * cycle, 0.19, 0.11) * carry
+		glove.rotation += Vector3(0.03, 0.23, -0.1) * carry
+		support.rotation.x += (-0.13 - cycle * 0.33) * running
+		hand.rotation.x -= 0.32 * running
 	if cheering or wave > 0.0 or glance != 0.0:
 		_gesture(sim, dt, camera_reach, pump, dip)
 	# Aim after the torso turns so a cheer never pulls the pistol off target.

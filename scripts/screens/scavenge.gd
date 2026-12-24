@@ -324,9 +324,10 @@ func _prepare_field(tid: String, briefing: Briefing) -> void:
 		if not await preparation.checkpoint():
 			return
 		_pickup_node(p)
-	_prepare_companion(briefing)
-	briefing.team_changed.connect(_prepare_companion.bind(briefing))
-	briefing.retry.connect(_prepare_companion.bind(briefing))
+	if not briefing.solo:
+		_prepare_companion(briefing)
+		briefing.team_changed.connect(_prepare_companion.bind(briefing))
+		briefing.retry.connect(_prepare_companion.bind(briefing))
 	if not sim.wild.is_empty():
 		# The creature shaders have their own samples, so a late download needn't
 		# block rehearsal of the terrain, pilot or combat effects.
@@ -1974,7 +1975,11 @@ func _walk_feedback(dt: float) -> void:
 	var stride := sim.walk_delta.length()
 	var pace := clampf(stride / (dt * float(sim.cfg["player"]["speed"])), 0.0, 1.0)
 	sway = move_toward(sway, pace, dt * 8.0)
-	var next := step_phase + stride / STEP_LENGTH
+	var increment := stride / STEP_LENGTH
+	if params.get("crossing", false):
+		var run := smoothstep(3.0, 6.8, stride / dt)
+		increment = 0.0 if sim.dash_time > 0.0 else minf(3.75 * dt, stride / lerpf(STEP_LENGTH, 1.83, run))
+	var next := step_phase + increment
 	if floori(next) > floori(step_phase):
 		sfx.play("step_left" if floori(next) % 2 == 0 else "step_right", lerpf(0.20, 0.48, pace))
 	step_phase = fposmod(next, 2.0)
@@ -2144,7 +2149,8 @@ func _react(ev: Dictionary) -> void:
 				upgrade_detail.text = "%s  ·  Lv %d      %s  ·  Lv %d" % [sim.companion.name, sim.companion.level, sim.support.name, sim.support.level]
 			upgrade_until = sim.time + 3.5
 		"kill":
-			lead_card.sync_xp(sim.companion)
+			if lead_card != null:
+				lead_card.sync_xp(sim.companion)
 			if support_card != null:
 				support_card.sync_xp(sim.support)
 			if not ev.get("automatic", false):
@@ -2374,7 +2380,7 @@ func _volume_of(id) -> float:
 
 func _fall_delay(kill: Dictionary) -> float:
 	# Only the lead's automatic cover shot applies damage before contact.
-	return companion_cast.contact if kill.get("automatic", false) and not kill.support else 0.0
+	return companion_cast.contact if companion_cast != null and kill.get("automatic", false) and not kill.support else 0.0
 
 
 func _dying(ev: Dictionary) -> void:
@@ -2444,7 +2450,7 @@ func _showing_pilot() -> bool:
 func _present_camera(dt: float) -> void:
 	shoulder.frame(camera, sim, dt, aim_zoom)
 	pilot.show()
-	pilot.pose(sim, dt, step_phase, sway, sim.time - companion_shot_at, shoulder.focus, shoulder.reach, camera)
+	pilot.pose(sim, dt, step_phase, sway, sim.time - companion_shot_at, shoulder.focus, shoulder.reach, camera, params.get("crossing", false))
 	reticle = _project(shoulder.focus)
 
 
@@ -2750,6 +2756,7 @@ func _panel(title: String, color: Color, bounds := Rect2(156, 84, 328, 192)) -> 
 
 func _intro() -> Briefing:
 	var briefing := Briefing.new()
+	briefing.solo = params.get("crossing", false)
 	briefing.touchdown = touchdown
 	briefing.selected_id = params.partner.get("id", -1)
 	briefing.support_id = params.support.get("id", -1)
@@ -2768,7 +2775,7 @@ func _intro() -> Briefing:
 	add_child(UI.place(briefing, 0, 0, 640, 360))
 	if trip != null and trip.sector > 0:
 		briefing.crossing(trip)
-	if not touchdown:
+	if not touchdown and not briefing.solo:
 		_look_control(briefing, 277, 350, 213)
 	return briefing
 
@@ -2955,6 +2962,15 @@ func _retreat_between_fields() -> void:
 
 
 func _begin() -> void:
+	if overlay is Briefing and overlay.solo and not overlay.deploy.disabled:
+		_map_route(sim.level.cell_at(sim.pos))
+		sfx.start_field(sim, false)
+		started = true
+		_set_world_rendering(true)
+		_present_camera(0.0)
+		_close_overlay()
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		return
 	if not (overlay is Briefing) or overlay.deploy.disabled or companion_actor == null or sim.attack.is_empty():
 		return
 	if trip != null:

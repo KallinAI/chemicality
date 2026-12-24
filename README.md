@@ -4,9 +4,13 @@
 
 Chemicality is a third-person exploration shooter made in Godot 4.7.2. The camera stays behind the pilot on foot, including while aiming.
 
+## The Crossing
+
+The stage playtest starts with an empty squad and an Arc Pistol. Follow the green trail to the far gate, take a gold detour for supplies, or approach a creature to recruit it. Each crossing opens the shop. [The Crossing guide](docs/CROSSING.md) covers the controls, shop, squad and separate save.
+
 ## The Wilds
 
-This build opens at **Lantern Vale**. Build a sanctuary for 30 species with one of eight companions. Explore four connected regions, study a Glimmermoth and follow it to your first pearl. Return through the blue beam to open Moonflower Vale.
+Use `godot --path . -- --wilds` to open **Lantern Vale**. Build a sanctuary for 30 species with one of eight companions. Explore four connected regions, study a Glimmermoth and follow it to your first pearl. Return through the blue beam to open Moonflower Vale.
 
 Use **Sanctuary** at camp to see the goals, plan a sighting or visit a reserve. Each reserve has three connected areas. Completing any two challenges and returning safely restores an area. The first restored area gives a species a home. [The field guide](docs/WILDS.md) explains the creatures, controls and win condition.
 
@@ -35,6 +39,9 @@ Open `project.godot` in Godot 4.7.2 or run `godot --path .`. The game runs from 
 
 ```sh
 godot --headless --import
+godot --headless --fixed-fps 60 --script tools/playtest/stages.gd -- --playtest-stages
+godot --headless --fixed-fps 60 --script tools/playtest/crossing_routes.gd -- --playtest-stages --series
+node tools/web/browser_bench.mjs stages
 godot --headless --script tools/playtest/wilds.gd -- --playtest-wilds
 godot --headless --script tools/playtest/sanctuary.gd -- --playtest-wilds
 godot --headless --fixed-fps 60 --script tools/playtest/reserve_routes.gd -- --playtest-wilds

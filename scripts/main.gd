@@ -60,12 +60,13 @@ func _ready() -> void:
 	var story = get_tree().has_meta("chemicality_story")
 	if story:
 		get_tree().remove_meta("chemicality_story")
-	elif "--wilds" in launch_args or "--playtest-wilds" in launch_args or (launch_args.is_empty() and Game.persist):
+	elif "--wilds" in launch_args or "--playtest-wilds" in launch_args or "--stages" in launch_args or "--playtest-stages" in launch_args or (launch_args.is_empty() and Game.persist):
 		theme = UI.make_theme()
 		_fit_window()
 		set_process_input(false)
 		wild_packs.free()
-		current = load("res://scripts/wilds/world.gd").new()
+		var legacy := "--wilds" in launch_args or "--playtest-wilds" in launch_args
+		current = load("res://scripts/wilds/world.gd" if legacy else "res://scripts/stages/run.gd").new()
 		current.set_anchors_preset(Control.PRESET_FULL_RECT)
 		add_child(current)
 		return
