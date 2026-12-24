@@ -2716,7 +2716,9 @@ func _input(event: InputEvent) -> void:
 
 
 func _exit_tree() -> void:
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	# Wilds keeps pointer lock while travelling through a pass.
+	if not params.get("wilds", false):
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 # --- Overlays ---------------------------------------------------------------------

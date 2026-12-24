@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="Chemicality"
-config/description="Strange creatures. Eight cores. One way home."
+config/description="Explore four connected habitats, track migrating creatures and bring rare finds home."
 ; Keep this game separate from the original combined campaign and its sibling.
 config/use_custom_user_dir=true
 config/custom_user_dir_name="Godot/app_userdata/Chemicality"

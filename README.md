@@ -2,9 +2,19 @@
 
 [Play Chemicality](https://vanillak.games/chemicality/) on a desktop browser.
 
-A distress signal brings your survey ship down on an uncharted planet. Find Mara, team up with elemental creatures and find a way home. Chemicality is a third-person shooter made in Godot 4.7.2. The camera follows the ship from outside during the crash and stays behind the pilot on foot, including when aiming.
+Chemicality is a third-person exploration shooter made in Godot 4.7.2. The camera stays behind the pilot on foot, including while aiming.
 
-## From the crash to lift-off
+## The Wilds
+
+This build opens at **Lantern Vale**. Build a sanctuary for 30 species with one of eight companions. Explore four connected regions, study a Glimmermoth and follow it to your first pearl. Return through the blue beam to open Moonflower Vale.
+
+Use **Sanctuary** at camp to see the goals, plan a sighting or visit a reserve. Each reserve has three connected areas. Completing any two challenges and returning safely restores an area. The first restored area gives a species a home. [The field guide](docs/WILDS.md) explains the creatures, controls and win condition.
+
+Wilds progress is local to this device or browser. The operating system and browser profiles each keep their own journal. Select **Story** at camp to continue your campaign with its original local and cloud saves.
+
+## Story
+
+A distress signal brings your survey ship down on an uncharted planet. Find Mara, team up with elemental creatures and find a way home.
 
 - Name Cinderkit, Chalkshell and Lanternray, then follow the radio signal to Wreck Camp.
 - Choose any of eight regions on the survey map. Your route sets the terrain and regional hazards. Each expedition covers five sectors in one outing. Bring back its core to open the next region.
@@ -25,6 +35,9 @@ Open `project.godot` in Godot 4.7.2 or run `godot --path .`. The game runs from 
 
 ```sh
 godot --headless --import
+godot --headless --script tools/playtest/wilds.gd -- --playtest-wilds
+godot --headless --script tools/playtest/sanctuary.gd -- --playtest-wilds
+godot --headless --fixed-fps 60 --script tools/playtest/reserve_routes.gd -- --playtest-wilds
 godot --headless -- --autotest
 godot --headless --script tools/playtest/expedition_rules.gd
 godot --headless --script tools/playtest/expeditions.gd -- matched
@@ -42,6 +55,8 @@ godot --headless --fixed-fps 60 --script tools/playtest/scavenge_chapters.gd -- 
 godot --headless --fixed-fps 60 --script tools/playtest/scavenge_chapters.gd -- --alternate
 python3 tools/web/build.py --export-only
 ```
+
+Wilds checks include companion selection, gates in both directions, return and defeat, journal migration, habitat changes, a family reunion and a continuous four-region outing. The sanctuary checks exercise all 15 encounter types, terrain connectivity, journal upgrades, victory and continued play. The longer reserve test starts with a catalog fixture and drives the wildlife and skill routes through every area. Set ONLY=Mg to run just the Glimmermoth reserve. Times count simulation steps during active play. The scripted pilot knows the routes. For the assembled web release, run `node tools/web/browser_bench.mjs wilds` in a headless Chrome environment. It checks pointer lock, return, save isolation, reload and the Story switch.
 
 To practice without changing campaign progress, run `godot --path . -- --playtest-expedition=4`. Choose 1 through 8. The UI integration test takes a zero-based tier from 0 through 7. The older chapter tests still cover the opening and closing story encounters individually.
 

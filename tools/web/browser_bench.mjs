@@ -4,6 +4,7 @@
 // WebGL shader compiles and browser input stalls.
 //
 //   node tools/web/browser_bench.mjs scavenge [--chapters=1,2,14]  field preparation and frame pacing
+//   node tools/web/browser_bench.mjs wilds                         explore, pause, return, reload and switch modes
 //   node tools/web/browser_bench.mjs split                         start both games and verify their guest saves
 //   node tools/web/browser_bench.mjs input                         camp, Set Out, pointer lock, walk and turn
 //
@@ -25,8 +26,8 @@ const args = Object.fromEntries(process.argv.slice(3).map((a) => {
   return [k, v ?? true];
 }));
 const mode = process.argv[2];
-if (!['scavenge', 'split', 'input'].includes(mode)) {
-  console.error('usage: browser_bench.mjs scavenge|split|input [--chapters=1,2,14] [--site=URL] [--cpu=N] [--size=W,H] [--trace-shaders]');
+if (!['scavenge', 'split', 'input', 'wilds'].includes(mode)) {
+  console.error('usage: browser_bench.mjs scavenge|split|input|wilds [--chapters=1,2,14] [--site=URL] [--cpu=N] [--size=W,H] [--trace-shaders]');
   process.exit(2);
 }
 const size = String(args.size || '1280,720');
@@ -34,6 +35,7 @@ const [width, height] = size.split(',').map(Number);
 const gameArgs = {
   scavenge: ['--scavenge-performance', `--perf-chapters=${args.chapters || '2,14'}`],
   split: [],
+  wilds: [],
   input: ['--screen=hub', '--squad=Li,Na,Ne', '--trace-performance'],
 }[mode];
 
@@ -151,7 +153,7 @@ try {
       if (t.phase === 'scavenge.ready') fieldReady = true;
       if (t.phase === 'frame.long' && settled) worstSettled = Math.max(worstSettled, t.duration_ms);
       if (/frame.long|scavenge.ready|deploy_ready|navigation.interactive|sample|warm_/.test(t.phase)) console.log(line.slice(0, 300));
-    } else if (/^(PERF|COMBAT|HITCH|SHADER)/.test(line)) {
+    } else if (/^(PERF|COMBAT|HITCH|SHADER|WILDS)/.test(line)) {
       console.log(line.slice(0, 300));
     } else if (/SCRIPT ERROR|^ERROR/.test(line)) {
       fail(line.slice(0, 300));
@@ -171,7 +173,7 @@ try {
 const cfg=JSON.parse(tag.textContent);cfg.args=${JSON.stringify(['--', ...gameArgs])};tag.textContent=JSON.stringify(cfg);
 Object.defineProperty(window,'VanillaKRunLogs',{configurable:true,set(v){v.record=()=>{};Object.defineProperty(window,'VanillaKRunLogs',{value:v,writable:true})}});
 }).observe(document,{subtree:true,childList:true});`;
-  await call('Page.addScriptToEvaluateOnNewDocument', {source: (args['trace-shaders'] ? SHADER_TRACE : '') + LONG_TASKS + (mode === 'split' ? '' : config)});
+  await call('Page.addScriptToEvaluateOnNewDocument', {source: (args['trace-shaders'] ? SHADER_TRACE : '') + LONG_TASKS + (['split', 'wilds'].includes(mode) ? '' : config)});
   const scale = width / 640;
   const click = async (x, y) => {
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
@@ -186,7 +188,141 @@ Object.defineProperty(window,'VanillaKRunLogs',{configurable:true,set(v){v.recor
   };
   await call('Page.bringToFront');
   await call('Emulation.setFocusEmulationEnabled', {enabled: true});
-  if (mode === 'split') {
+  if (mode === 'wilds') {
+    const ready = async () => {
+      for (let i = 0; i < 450 && !(await evaluate('!!window.chemicalityWildsReady')); i++) await wait(200);
+      await capture('wilds-camp');
+      if (!(await evaluate('!!window.chemicalityWildsReady'))) throw new Error('The Wilds never opened');
+    };
+    const key = (key, code, n, down) => call('Input.dispatchKeyEvent', {type: down ? 'keyDown' : 'keyUp', key, code, windowsVirtualKeyCode: n, nativeVirtualKeyCode: n});
+    const locked = () => evaluate('document.pointerLockElement?.id === "canvas"');
+    await call('Page.navigate', {url});
+    await ready();
+    await evaluate(`document.addEventListener("pointerlockerror",()=>console.log("WILDS LOCK REJECTED"));
+      document.addEventListener("pointerlockchange",()=>console.log("WILDS LOCK",!!document.pointerLockElement))`);
+    await click(201, 269); // Sanctuary
+    await wait(250);
+    await capture('wilds-journal');
+    await click(552, 300); // Open the suggested species
+    await wait(400);
+    await capture('wilds-wildlife');
+    await click(322, 30); // Habitat rewards
+    await click(92, 186); // Preview Ember Basin
+    await wait(250);
+    await capture('wilds-habitats');
+    await click(417, 301); // Back to camp
+    await click(227, 196); // Choose Chalkshell
+    await wait(1200);
+    await click(89, 267); // Explore
+    await wait(1000);
+    await capture('wilds-field');
+    if (!await locked()) throw new Error('Explore did not capture the pointer');
+    await key('Escape', 'Escape', 27, true);
+    await key('Escape', 'Escape', 27, false);
+    await wait(1700); // Chromium rejects immediate re-lock after an Escape gesture.
+    if (await locked()) fail('Map kept pointer lock');
+    await capture('wilds-map');
+    await click(405, 302);
+    await wait(550);
+    await capture('wilds-resume');
+    if (!await locked()) throw new Error('Resume did not capture the pointer');
+    // The return beam is eight metres directly behind the pilot.
+    await key('s', 'KeyS', 83, true);
+    await wait(1760);
+    await key('s', 'KeyS', 83, false);
+    await wait(2900);
+    await capture('wilds-return');
+    if (await locked()) throw new Error('The pilot did not return to camp');
+    const journal = async () => (await call('Runtime.evaluate', {awaitPromise: true, returnByValue: true, expression: `
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open('vanillak.chemicality.v2:/userfs');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const files = db.transaction("FILE_DATA").objectStore("FILE_DATA");
+          const keys = files.getAllKeys();
+          keys.onsuccess = () => {
+            const path = keys.result.find(k => k.endsWith('/wilds-v3.json'));
+            if (!path || keys.result.some(k => k.endsWith('/chemicality.json'))) { db.close(); return resolve({keys: keys.result}); }
+            const read = files.get(path);
+            read.onsuccess = () => {
+              db.close();
+              const save = JSON.parse(new TextDecoder().decode(read.result.contents));
+              resolve({visits: save.visits, lead: save.lead, safe: save.history.at(-1)?.safe, version: save.version, won: save.won,
+                reserve: save.history.at(-1)?.species, previous: keys.result.some(k => k.endsWith("/wilds-v2.json"))});
+            };
+          };
+        };
+      })`})).result?.value;
+    const saved = await journal();
+    console.log('WILDS WEB SAVE', saved);
+    if (saved?.visits !== 1 || saved.lead !== 1 || !saved.safe || saved.version !== 3 || saved.won !== false) fail('Missing or incorrect journal after a return');
+    await call('Page.reload');
+    await wait(750);
+    await ready();
+    await capture('wilds-reload');
+    if (server) {
+      // This is the disposable local profile on the loopback test server.
+      // Recreate a v2 player who brought home the first pearl. The v2 file
+      // must still exist after the first reserve trip writes the new format.
+      const fixture = await call('Runtime.evaluate', {awaitPromise: true, returnByValue: true, expression: `
+        new Promise((resolve, reject) => {
+          const open = indexedDB.open('vanillak.chemicality.v2:/userfs');
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result;
+            const tx = db.transaction("FILE_DATA", "readwrite");
+            tx.oncomplete = () => { db.close(); resolve(true); };
+            tx.onabort = () => reject(tx.error);
+            const files = tx.objectStore("FILE_DATA");
+            const keys = files.getAllKeys();
+            keys.onsuccess = () => {
+              const path = keys.result.find(k => k.endsWith('/wilds-v3.json'));
+              if (!path) { tx.abort(); return; }
+              const file = files.get(path);
+              file.onsuccess = () => {
+                const data = {version: 2, visits: 1, lead: 1, notes: {Mg: 1}, shelf: {'Moon pearl': 1}};
+                files.put({...file.result, contents: new TextEncoder().encode(JSON.stringify(data))},
+                  path.replace('wilds-v3.json', 'wilds-v2.json'));
+                files.delete(path);
+              };
+            };
+          };
+        })`});
+      if (!fixture.result?.value) throw new Error('Could not stage the local v2 journal');
+      await call('Page.reload');
+      await wait(800);
+      await ready();
+      await click(201, 269);
+      await wait(250);
+      await click(550, 300);
+      await wait(350);
+      await capture('wilds-reserve-guide');
+      await evaluate('window.chemicalityWildsReady = false');
+      await click(550, 300);
+      await ready();
+      await capture('wilds-reserve');
+      await click(89, 267);
+      await wait(1400);
+      if (!await locked()) throw new Error('Reserve did not capture the pointer');
+      await capture('wilds-reserve-field');
+      await key('s', 'KeyS', 83, true);
+      await wait(1760);
+      await key('s', 'KeyS', 83, false);
+      await wait(3200);
+      const after = await journal();
+      console.log('WILDS RESERVE SAVE', after);
+      if (after?.reserve !== 'Mg' || !after.safe || !after.previous || after.visits !== 2) fail('Reserve migration or save failed');
+      await capture('wilds-reserve-return');
+    }
+    await evaluate('window.chemicalityWildsReady = false');
+    await click(575, 333); // Switch to the existing campaign
+    await wait(2200);
+    await capture('wilds-story');
+    await click(320, 24); // Leave the campaign
+    await ready();
+    finished = true;
+  } else if (mode === 'split') {
     // Load the real release pages in the same fresh profile without dev flags.
     const origin = new URL(url).origin;
     for (const game of ['chain-reaction', 'chemicality']) {
@@ -199,6 +335,13 @@ Object.defineProperty(window,'VanillaKRunLogs',{configurable:true,set(v){v.recor
       }
       if (!ready) throw new Error(game + ' startup failed ' + await evaluate('document.body.innerText'));
       await wait(1600);
+      if (game === 'chemicality') {
+        for (let i = 0; i < 300 && !(await evaluate('!!window.chemicalityWildsReady')); i++) await wait(200);
+        if (!(await evaluate('!!window.chemicalityWildsReady'))) throw new Error('Wilds camp did not load');
+        await capture('chemicality-wilds');
+        await click(575, 333); // Story has its own guest save.
+        await wait(1800);
+      }
       await capture(game + '-title');
       await click(320, 219); // Play as guest
       await wait(800);

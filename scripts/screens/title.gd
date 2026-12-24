@@ -32,6 +32,8 @@ func _clear() -> void:
 func _menu() -> void:
 	_clear()
 	on_menu = true
+	if Game.persist or "--playtest-wilds" in OS.get_cmdline_user_args():
+		add_child(UI.place(UI.button("The Wilds", func(): get_tree().reload_current_scene(), 8), 270, 15, 100, 20))
 	add_child(UI.place(UI.label("EXPEDITION 08   /   FIELD ENGINEERING", 7, UI.ACCENT), 24, 20, 300, 12))
 	var signal_label := UI.outlined(UI.label("BEACON OFFLINE   /   00:08", 7, UI.TEXT), 2)
 	signal_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT

@@ -56,6 +56,19 @@ var paste_callback: JavaScriptObject
 
 func _ready() -> void:
 	Perf.mark("boot.root")
+	var launch_args = OS.get_cmdline_user_args()
+	var story = get_tree().has_meta("chemicality_story")
+	if story:
+		get_tree().remove_meta("chemicality_story")
+	elif "--wilds" in launch_args or "--playtest-wilds" in launch_args or (launch_args.is_empty() and Game.persist):
+		theme = UI.make_theme()
+		_fit_window()
+		set_process_input(false)
+		wild_packs.free()
+		current = load("res://scripts/wilds/world.gd").new()
+		current.set_anchors_preset(Control.PRESET_FULL_RECT)
+		add_child(current)
+		return
 	add_child(wild_packs)
 	get_tree().process_frame.connect(func(): update_started = Time.get_ticks_usec())
 	RenderingServer.frame_pre_draw.connect(func(): draw_started = Time.get_ticks_usec())

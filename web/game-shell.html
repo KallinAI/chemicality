@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#0c191f">
   <title>Chemicality — VanillaK Games</title>
-  <meta name="description" content="Lead two elemental companions on a rescue mission across an alien planet. Play Chemicality by VanillaK Games.">
+  <meta name="description" content="Explore four habitats with an elemental companion, track migrating creatures and bring rare finds home. Play Chemicality by VanillaK Games.">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="canonical" href="https://vanillak.games/chemicality/">
   <style>
@@ -30,12 +30,12 @@
   <canvas id="canvas" tabindex="0" aria-label="Chemicality game">Your browser needs canvas support to play Chemicality.</canvas>
   <section id="loading" aria-label="Loading Chemicality"><div id="panel">
     <p class="label">VANILLAK GAMES PRESENTS</p><h1>CHEMICALITY</h1>
-    <p class="game-tagline">Strange creatures. Eight cores. One way home.</p>
+    <p class="game-tagline">The Wilds · Four connected habitats under one sky.</p>
     <p id="message" role="status">Preparing your world…</p>
     <progress id="progress" aria-label="Game download progress"></progress>
-    <p id="detail">The first visit downloads the game and its creature artwork.<br>Your progress saves separately from the original combined game.</p>
+    <p id="detail">Your journal stays in this browser.<br>Choose Story at camp to continue the campaign.</p>
     <p id="error" role="alert"></p>
-    <details><summary>How to play</summary><p>Move with WASD and dash with Space. Hold right-click to focus.<br>Left-click to fire your Arc Pistol and direct your lead’s special. Esc pauses.<br>Choose a region at Wreck Camp and complete both missions to recover its core.</p></details>
+    <details><summary>How to play</summary><p>Move with WASD and dash with Space. Hold right-click to study wildlife.<br>Left-click to fire with your companion. Esc opens the map.<br>Cross a glowing arch to explore farther. Return to the blue beam to keep your finds.</p></details>
     <div id="links"><a href="/">Back to VanillaK</a><button id="retry" type="button">Try again</button></div>
   </div></section>
   <noscript>Enable JavaScript to play Chemicality. <a href="/">Back to VanillaK</a></noscript>
@@ -114,7 +114,7 @@
     document.getElementById('retry').addEventListener('click', () => location.reload());
     function failed(error) {
       console.error(error);
-      message.textContent = 'The expedition couldn’t start.';
+      message.textContent = 'Chemicality couldn’t start.';
       document.getElementById('error').textContent = error instanceof Error ? error.message : String(error);
       document.getElementById('detail').textContent = 'Try reloading. If this keeps happening, use an up-to-date browser with WebGL 2 enabled.';
       progress.hidden = true;
@@ -130,7 +130,7 @@
         if (current > 0 && total > 0) {
           progress.value = current;
           progress.max = total;
-          message.textContent = current >= total ? 'Opening the crash site…' : 'Bringing your creatures along… ' + Math.min(99, Math.floor(current / total * 100)) + '%';
+          message.textContent = current >= total ? 'Setting up camp…' : 'Bringing your creatures along… ' + Math.min(99, Math.floor(current / total * 100)) + '%';
         }
       }}).then(() => {
         document.getElementById('loading').remove();
