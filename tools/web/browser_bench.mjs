@@ -196,6 +196,19 @@ Object.defineProperty(window,'VanillaKRunLogs',{configurable:true,set(v){v.recor
     };
     const key = (key, code, n, down) => call('Input.dispatchKeyEvent', {type: down ? 'keyDown' : 'keyUp', key, code, windowsVirtualKeyCode: n, nativeVirtualKeyCode: n});
     const locked = () => evaluate('document.pointerLockElement?.id === "canvas"');
+    const tap = async (name, code, n) => {
+      await key(name, code, n, true);
+      await wait(55);
+      await key(name, code, n, false);
+    };
+    const escape = () => tap('Escape', 'Escape', 27);
+    const expectMap = async (open) => {
+      // The map shows the cursor. Resumed play hides it even when the
+      // browser can't yet recapture it after an Escape gesture.
+      const cursor = await evaluate('getComputedStyle(document.querySelector("#canvas")).cursor');
+      const visible = !(await locked()) && cursor !== 'none';
+      if (visible !== open) throw new Error('Expected ' + (open ? 'map' : 'field') + ', cursor ' + cursor);
+    };
     await call('Page.navigate', {url});
     await ready();
     await evaluate(`document.addEventListener("pointerlockerror",()=>console.log("WILDS LOCK REJECTED"));
@@ -217,15 +230,42 @@ Object.defineProperty(window,'VanillaKRunLogs',{configurable:true,set(v){v.recor
     await wait(1000);
     await capture('wilds-field');
     if (!await locked()) throw new Error('Explore did not capture the pointer');
-    await key('Escape', 'Escape', 27, true);
-    await key('Escape', 'Escape', 27, false);
-    await wait(1700); // Chromium rejects immediate re-lock after an Escape gesture.
-    if (await locked()) fail('Map kept pointer lock');
+    await escape();
+    await wait(200);
+    await expectMap(true);
     await capture('wilds-map');
-    await click(405, 302);
-    await wait(550);
+    await escape();
+    await wait(800); // Longer than the old 480 ms lock timeout that reopened the map.
+    await expectMap(false);
     await capture('wilds-resume');
+    // The map must also toggle before any click or movement has granted capture.
+    await escape();
+    await wait(200);
+    await expectMap(true);
+    await click(405, 302);
+    await wait(900);
     if (!await locked()) throw new Error('Resume did not capture the pointer');
+    await tap('m', 'KeyM', 77);
+    await wait(250);
+    await expectMap(true);
+    await tap('m', 'KeyM', 77);
+    await wait(1700);
+    await expectMap(false);
+    if (!await locked()) throw new Error('M did not resume gameplay');
+    // Some browsers consume keydown for their own pointer banner but
+    // deliver the release while still holding the pointer.
+    await key('Escape', 'Escape', 27, false);
+    await wait(250);
+    await expectMap(true);
+    await escape();
+    await wait(800);
+    await expectMap(false);
+    await escape();
+    await wait(1700);
+    await expectMap(true);
+    await escape();
+    await wait(800);
+    await expectMap(false);
     // The return beam is eight metres directly behind the pilot.
     await key('s', 'KeyS', 83, true);
     await wait(1760);
@@ -306,6 +346,17 @@ Object.defineProperty(window,'VanillaKRunLogs',{configurable:true,set(v){v.recor
       await wait(1400);
       if (!await locked()) throw new Error('Reserve did not capture the pointer');
       await capture('wilds-reserve-field');
+      await escape();
+      await wait(200);
+      await expectMap(true);
+      await click(362, 113);
+      await wait(250);
+      await expectMap(true);
+      await capture('wilds-marked-trail');
+      await escape();
+      await wait(850);
+      await expectMap(false);
+      await capture('wilds-moth-trail');
       await key('s', 'KeyS', 83, true);
       await wait(1760);
       await key('s', 'KeyS', 83, false);

@@ -12,6 +12,12 @@ from build import FIELD_MODELS, ROOT, creature_artwork
 
 
 class WebTemplateTests(unittest.TestCase):
+    def test_gameplay_shaders_in_release_preset(self):
+        # The editor can load files that the exported resource list omits.
+        preset = (ROOT / "export_presets.cfg").read_text()
+        for file in (ROOT / "scripts").rglob("*.gdshader"):
+            self.assertIn(f'"res://{file.relative_to(ROOT).as_posix()}"', preset)
+
     def test_release_template(self):
         preset = (ROOT / "export_presets.cfg").read_text()
         template = re.search(r'^custom_template/release="res://(.+)"$', preset, re.M)

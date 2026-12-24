@@ -2,6 +2,7 @@ extends RefCounted
 ## The Wilds has its own journal. A trip changes it only on return, defeat or retreat.
 const A = preload("res://scripts/wilds/atlas.gd")
 const Park = preload("res://scripts/wilds/sanctuary.gd")
+const WEAPONS = ["Arc Pistol", "Storm Coil", "Glass Rifle", "Ember Scattergun"]
 const PATH = "user://wilds-v3.json"
 const V2 = "user://wilds-v2.json"
 const OLD = "user://lantern_vale_journal_v1.json"
@@ -10,6 +11,8 @@ const OLD = "user://lantern_vale_journal_v1.json"
 static func blank() -> Dictionary:
 	return {
 		"version": 3,
+		"weapons": [0],
+		"weapon": 0,
 		"plots": {},
 		"circuits": {},
 		"guides": 0,
@@ -57,6 +60,13 @@ static func read(path: String = PATH, old: String = OLD) -> Dictionary:
 					data[k].append(int(n))
 	if not data.last in data.bases:
 		data.last = 0
+	if raw.get("weapons") is Array:
+		for n in raw.weapons:
+			if typeof(n) in [TYPE_INT, TYPE_FLOAT] and int(n) in range(1, WEAPONS.size()) and not int(n) in data.weapons:
+				data.weapons.append(int(n))
+		data.weapons.sort()
+	if typeof(raw.get("weapon")) in [TYPE_INT, TYPE_FLOAT] and int(raw.weapon) in data.weapons:
+		data.weapon = int(raw.weapon)
 	data.lead = clampi(data.lead, 0, 7)
 	data.lanterns = clampi(data.lanterns, 0, 4)
 	if raw.get("history") is Array:
@@ -113,6 +123,12 @@ static func bank(data: Dictionary, trip: Dictionary, safe: bool, lead: int, dura
 			data.homes[id] = where
 	if safe:
 		data.returns += 1
+		for gun in trip.get("found", []):
+			if gun not in data.weapons:
+				data.weapons.append(gun)
+				changed.append(WEAPONS[gun] + " unlocked")
+		if trip.get("weapon") in data.weapons:
+			data.weapon = trip.weapon
 		for zone in trip.places:
 			if trip.get("species", "") == "" and not zone in data.bases:
 				data.bases.append(zone)

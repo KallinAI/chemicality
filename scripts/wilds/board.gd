@@ -10,8 +10,10 @@ const TABS = ["Map", "Sanctuary", "Wildlife", "Habitats", "Outings"]
 const ACTION = Rect2(490, 288, 120, 27)
 const OPTION = Rect2(26, 316, 270, 24)
 const WILDS = Rect2(261, 254, 103, 32)
+const LOADOUT = Rect2(307, 248, 304, 25)
+const PACK = Rect2(348, 144, 267, 22)
 const EVENTS = [
-	"Dodge salt to avoid heating the pistol.",
+	"Dodge salt to keep your weapon cool.",
 	"Leave the flood ring before the surge.",
 	"Dash clear of falling embers.",
 	"Run with the wind to recharge dashes."
@@ -76,6 +78,7 @@ func key(ui, keycode):
 
 func click(ui, p):
 	var w = ui.w
+	ui.retreat = false
 	for i in TABS.size():
 		if tab(i).has_point(p):
 			w.map_tab = i
@@ -85,6 +88,15 @@ func click(ui, p):
 		action(ui)
 		return
 	match w.map_tab:
+		0:
+			if can_switch(w) and (LOADOUT if w.reserve else PACK).has_point(p):
+				w.gear.cycle(w)
+				return
+			if w.reserve:
+				var marker = destination(w, p)
+				if marker:
+					w.reserve.trail.choose(w, marker.at, marker.title)
+					w.hint_left = 0
 		1:
 			if OPTION.has_point(p):
 				extra = not extra
@@ -416,6 +428,44 @@ func pin(p: Vector2):
 	return Vector2(29, 54) + p * (261.0 / (Reserve.SIZE * 2))
 
 
+func route_row(i):
+	return Rect2(307, 100 + i * 47, 304, 44)
+
+
+func can_switch(w):
+	return w.map_from == "field" and w.journal.weapons.size() + w.trip.found.size() > 1
+
+
+func loadout(ui):
+	var w = ui.w
+	var rect = LOADOUT if w.reserve else PACK
+	var gear = w.gear
+	var p = rect.position
+	ui.plate(rect, Color("#2e4651") if rect.has_point(ui.hovered) else PANEL)
+	var y = p.y + rect.size.y * .5 + 3
+	ui.label(gear.NAMES[gear.gun], p.x + 9, y, 9, gear.TINT[gear.gun])
+	ui.label("Switch weapon   ›" if rect.has_point(ui.hovered) else gear.TIPS[gear.gun] + "    ›", rect.end.x - 9, y, 9, DIM, 2)
+
+
+func destination(w, p):
+	var r = w.reserve
+	for i in 3:
+		if route_row(i).has_point(p) or p.distance_to(pin(r.points[i])) < 10:
+			return {"at": r.points[i], "title": Park.ACTS[r.encounters[i].kind]}
+	for box in w.gear.cases:
+		if p.distance_to(pin(box.at)) < 9:
+			var guarded = box.guards.any(func(e): return e.hp > 0)
+			return {"at": box.at, "title": w.gear.NAMES[box.index], "guarded": guarded}
+	for side in 2:
+		if p.distance_to(pin(r.ports[side])) < 9:
+			return {"at": r.ports[side], "title": Park.SHORT[r.neighbor(side)]}
+	if r.pickup_at.is_finite() and p.distance_to(pin(r.pickup_at)) < 8:
+		return {"at": r.pickup_at, "title": "Return beam"}
+	if p.distance_to(pin(r.HOME)) < 10:
+		return {"at": r.HOME, "title": "Camp"}
+	return {}
+
+
 func wrapped(ui, s, x, y, width, sz, col):
 	var line = ""
 	for word in s.split(" "):
@@ -436,6 +486,16 @@ func reserve_map(ui):
 	var r = w.reserve
 	var mask = r.mask(w)
 	ui.draw_texture_rect(w.map_image, Rect2(29, 54, 261, 261), false)
+	var mark = destination(w, ui.hovered)
+	var trail = r.trail
+	if trail.route.size() >= 2:
+		var line = PackedVector2Array()
+		for node in trail.route:
+			line.append(pin(node))
+		ui.draw_polyline(line, INK, 3.5, true)
+		ui.draw_polyline(line, GOLD, 1.55, true)
+		ui.draw_circle(pin(trail.goal), 12, GOLD, false, 1.4, true)
+	w.gear.draw_cases(ui, pin)
 	if r.rewards[0]:
 		var food = pin(r.spring)
 		ui.draw_circle(food, 3.6, MINT)
@@ -457,6 +517,16 @@ func reserve_map(ui):
 		ui.label(str(i + 1), p.x, p.y + 3, 9, INK if mask & (1 << i) else c, 1)
 		ui.label(Park.ACTS[r.encounters[i].kind], p.x, p.y + 21, 8, c, 1, true)
 	var home = pin(r.HOME)
+	var pursued = r.tracking and r.patrol.any(func(e): return e.hp > 0)
+	if pursued:
+		for enemy in r.patrol:
+			if enemy.hp > 0:
+				ui.draw_circle(pin(enemy.pos), 3.6, INK)
+				ui.draw_circle(pin(enemy.pos), 2.4, ui.RED)
+	if r.pickup_at.is_finite():
+		var lift = pin(r.pickup_at)
+		ui.draw_circle(lift, 5, SKY, false, 1.6, true)
+		ui.label("Return", lift.x, lift.y - 8, 8, SKY, 1, true)
 	ui.draw_circle(home, 5, MINT, false, 1.5, true)
 	ui.label("Camp", home.x, home.y + 17, 9, MINT, 1, true)
 	var p = pin(s.pos)
@@ -465,34 +535,51 @@ func reserve_map(ui):
 	ui.draw_colored_polygon(
 		PackedVector2Array([p + d * 8, p - d * 4 + d.orthogonal() * 4, p - d, p - d * 4 - d.orthogonal() * 4]), WHITE
 	)
-	ui.fit("Arches connect the three areas. Any beam takes you home.", 27, 333, 9, 289, DIM)
+	var footer = "Choose a clearing or map symbol to mark a trail."
+	if pursued:
+		footer = "Red dots show the patrol hunting you."
+	if trail.goal.is_finite():
+		footer = "Follow the moths   ·   Select again to clear"
+	if mark and mark.at != trail.goal:
+		footer = "Mark trail to " + mark.title + ("   ·   Guarded" if mark.get("guarded", false) else "")
+	ui.fit(footer, 27, 333, 9, 281, GOLD if trail.goal.is_finite() or mark else DIM)
 	ui.fit(r.title() + "   /   " + Park.SHORT[r.sector], 313, 70, 17, 293, WHITE)
-	ui.label(
-		"%s   ·   %s   ·   %s" % [Park.RANGES[w.zone], Park.WEATHER[w.zone], ui.clock(w.trip.time + s.time)],
-		314,
-		87,
-		9,
-		A.COLORS[w.zone]
-	)
-	ui.label(EVENTS[w.zone], 314, 101, 9, DIM)
+	ui.fit(r.objective(w), 314, 88, 10, 295, MINT)
 	for i in 3:
-		var y = 124 + i * 45
-		var k = r.encounters[i].kind
-		ui.label("%d    %s" % [i + 1, Park.ACTS[k]], 314, y, 10, r.COLORS[i])
-		if mask & (1 << i):
-			var home_mask = Park.mask(w.journal, r.id, r.sector)
-			ui.label("Saved" if home_mask & (1 << i) else "Bring home", 604, y, 9, GOLD, 2)
-		wrapped(ui, Park.CLUES[k], 331, y + 13, 274, 9, WHITE)
-	var count = Park.bits(mask)
-	ui.label(
-		[
-			"Finish any two, then return to the blue beam.",
-			"One down. Finish another or save your progress.",
-			"Area restored. Bring your work home.",
-			"All three cleared. Bring your work home."
-		][count],
-		314,
-		268,
-		10,
-		MINT
-	)
+		var row_rect = route_row(i)
+		var y = row_rect.position.y + 15
+		var task = r.encounters[i]
+		var selected = trail.goal == r.points[i]
+		var over = mark and mark.at == r.points[i]
+		var saved = Park.mask(w.journal, r.id, r.sector) & (1 << i)
+		ui.plate(row_rect, Color("#304650") if over else (Color("#2f3935") if selected else Color("#10242d")))
+		if selected:
+			ui.plate(Rect2(307, y - 10, 2, 34), GOLD, 1)
+		ui.label("%d    %s" % [i + 1, Park.ACTS[task.kind]], 316, y, 10, r.COLORS[i])
+		var tag = ["Wildlife", "Skill", "Combat"][i]
+		if saved:
+			tag = "Saved"
+		elif mask & (1 << i):
+			tag = "Bring home"
+		elif task.active:
+			tag = "Here"
+		if selected:
+			tag = "Clear trail" if over else "Marked"
+		ui.label(tag, 602, y, 9, GOLD if selected or task.done else DIM, 2)
+		var clue = task.status(w) if task.active else task.prompt()
+		if selected or over:
+			clue = Park.CLUES[task.kind]
+		if task.done:
+			clue = "Finished this outing." if saved else "Stand in a blue beam to save."
+		elif saved and not (over or selected):
+			clue = "Optional replay   ·   This clearing already counts."
+		wrapped(ui, clue, 333, y + 14, 271, 9, WHITE)
+	if can_switch(w):
+		loadout(ui)
+		return
+	var note = EVENTS[w.zone]
+	if trail.goal.is_finite():
+		note = "Following   ·   " + trail.title
+	elif pursued:
+		note = "A patrol is on your trail."
+	ui.fit(note, 314, 263, 10, 294, GOLD if trail.goal.is_finite() else DIM)

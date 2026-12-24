@@ -5,6 +5,8 @@ const Park = preload("res://scripts/wilds/sanctuary.gd")
 const A = preload("res://scripts/wilds/atlas.gd")
 const Art = preload("res://scripts/wilds/landmarks.gd")
 const Challenge = preload("res://scripts/wilds/challenge.gd")
+const Trail = preload("res://scripts/wilds/trail.gd")
+const Bloom = preload("res://scripts/wilds/thunderbloom.gd")
 const SIZE = 115
 const HOME = Vector2(115, 207)
 const START = Vector2(115, 199)
@@ -45,6 +47,7 @@ const ACTIVITIES = [
 ]
 var id: String
 var sector: int
+var retry_slot := -1
 var index: int
 var zone: int
 var points = []
@@ -62,6 +65,17 @@ var spring: Vector2
 var shelter: Vector2
 var healing = false
 var sheltered = false
+var pickup_at = Vector2.INF
+var pickup_beam
+var pickup_time = 0.0
+var patrol = []
+var tracking = false
+var hunt_pending = false
+var rest := 0.0
+var trail = Trail.new()
+var windflowers = []
+var blooms = []
+var blossoms = []
 
 
 func _init(species: String, site: int):
@@ -97,6 +111,23 @@ func title() -> String:
 
 func mask(w) -> int:
 	return Park.mask(w.journal, id, sector) | int(w.trip.work.get(sector, 0))
+
+
+func objective(w):
+	var count = Park.bits(mask(w))
+	if count < 2:
+		var help = "Help in any two clearings" if count == 0 else "Help in one new clearing"
+		if Park.restored(w.journal, id) == 0:
+			return (
+				"Give "
+				+ w.game.model_name(id)
+				+ " a home   ·   "
+				+ ("Any two clearings" if count == 0 else "One new clearing left")
+			)
+		return help + " to restore this area"
+	if mask(w) != Park.mask(w.journal, id, sector):
+		return "Stand in a blue beam to save your work"
+	return "Area restored   ·   Try the last clearing" if count == 2 else "Area mastered   ·   Explore another area"
 
 
 func build(b) -> void:
@@ -151,6 +182,7 @@ func build(b) -> void:
 	for i in [2, 4, 5, 7, 8, 10]:
 		rim[i] += Vector2(rng.randf_range(-10, 10), rng.randf_range(-10, 10))
 	b.path(rim, width)
+	windflowers = [rim[2], rim[5], rim[7], rim[10], START.lerp(fork, .49)]
 	match zone:
 		0:
 			b.path([west, junction, east], width + 1)
@@ -201,21 +233,51 @@ func build(b) -> void:
 	b.sim._add_pickup("medkit", fork, 26)
 	b.sim._add_pickup("medkit", junction, 32)
 	b.sim._add_pickup("medkit", rim[7], 22)
-	# Patrols guard shortcuts and leave the quiet approach open.
-	var patrols = [["skitter", "crawler"], ["crawler", "brute"], ["shardwing", "crawler"], ["skitter", "skitter", "crawler"]]
-	b.w.pack(patrols[(zone + sector) % 4].slice(0, 2), [junction + Vector2(-3, 0), junction + Vector2(2, 2)])
+	# This is the same patrol that guards the gun. Clearing it early also
+	# keeps it from following the player after the first beacon activates.
+	var patrols = [
+		["skitter", "crawler", "shardwing"],
+		["crawler", "brute", "skitter"],
+		["shardwing", "crawler", "crawler"],
+		["skitter", "skitter", "brute"]
+	]
+	b.w.pack(
+		patrols[(zone + sector + b.w.phase) % 4],
+		[junction + Vector2(-3, 0), junction + Vector2(2, 2), junction + Vector2(0, -4)]
+	)
+	patrol = b.w.flocks.back()
+	for e in patrol:
+		e.speed *= 1.15
+		e.hp *= 1.25
+		e.max_hp = e.hp
 	if sector >= 1:
 		var p = rim[5 if order[2] != 0 else 7]
 		b.w.pack(["skitter", "crawler"], [p, p + Vector2(1, 2)])
 	if sector == 2 and not rewards[2]:
 		b.w.pack(["shardwing", "brute"], [rim[10], rim[10] + Vector2(2, 1)])
 	for slot in 3:
-		var task = Challenge.new(ACTIVITIES[index][sector][slot], slot, points[slot], seed_value)
+		# Layouts stay familiar. Gates, flower positions and puzzle patterns
+		# change at dawn and remain stable when retracing the same outing.
+		var task = Challenge.new(ACTIVITIES[index][sector][slot], slot, points[slot], seed_value + 7919 * b.w.phase)
 		encounters.append(task)
 		task.spawn(b.w)
 
 
 func populate(w) -> void:
+	trail.build(w, self, windflowers)
+	var seeds = [spring + Vector2(-3.6, 3.2)]
+	if encounters[2].kind in [10, 12]:
+		seeds.append(points[2] + Vector2(4.2 if seed_value % 2 else -4.2, 3.0))
+	for p in seeds:
+		var flower = Bloom.new()
+		flower.plant(w, art, p, p in w.recalled.get("spent", []))
+		blooms.append(flower)
+	hunt_pending = w.recalled.get("pending", false)
+	rest = w.recalled.get("rest", 0.0)
+	if w.recalled.get("tracking", false):
+		start_hunt()
+	if w.recalled.has("beam"):
+		open_beam(w, w.recalled.beam)
 	for side in 2:
 		art.arch(w, ports[side], inlets[side], A.COLORS[(zone + 1 + neighbor(side)) % 4])
 	for task in encounters:
@@ -259,10 +321,55 @@ func populate(w) -> void:
 
 
 func remember(w):
+	w.recalled.spent = blooms.filter(func(f): return f.spent).map(func(f): return f.at)
+	w.recalled.tracking = tracking
+	w.recalled.pending = hunt_pending
+	w.recalled.rest = rest
+	if pickup_at.is_finite():
+		w.recalled.beam = pickup_at
 	var saved = []
 	for task in encounters:
 		saved.append(task.save())
 	w.recalled["tasks"] = saved
+
+
+func open_beam(w, p):
+	pickup_at = p
+	pickup_beam = art.pivot(w, p)
+	var blue = Color("#4ac5ff")
+	art.ring(w, p, 2.65, blue)
+	for i in 4:
+		art.piece(pickup_beam, "hoop", Vector3.UP * .3, Vector3.ONE * 4.5, blue, 1.15)
+	for i in 6:
+		var edge = Vector2.from_angle(i * TAU / 6) * 2.14
+		art.piece(pickup_beam, "beam", Vector3(edge.x, 3.6, edge.y), Vector3(.075, 7.2, .075), blue, 1.45)
+	art.piece(pickup_beam, "bud", Vector3.UP * 6.7, Vector3(1.7, 5.8, 1.7), blue, 1.35)
+
+
+func beam_step(w, dt):
+	for i in 4:
+		var ring = pickup_beam.get_child(i)
+		var t = fposmod(w.sim.time * .43 + i * .25, 1.0)
+		ring.position.y = .12 + 6.7 * t
+		ring.scale = Vector3.ONE * (4.8 - 3.9 * t * t)
+	if w.sim.pos.distance_to(pickup_at) > 2.65:
+		pickup_time = 0.0
+		return
+	pickup_time += dt
+	if pickup_time >= w.sim.cfg.extract_seconds:
+		w.sim.state = "extracted"
+
+
+func start_hunt():
+	tracking = true
+	for e in patrol:
+		if e.hp > 0:
+			e.awake = true
+
+
+func grow(plant, delay):
+	blossoms.append({"node": plant, "scale": plant.scale, "age": -delay})
+	plant.scale = Vector3.ONE * .01
 
 
 func complete(w, slot: int) -> void:
@@ -270,19 +377,51 @@ func complete(w, slot: int) -> void:
 	var earned = w.trip.work.get(sector, 0) | (1 << slot)
 	w.trip.work[sector] = earned
 	var count = Park.bits(mask(w))
-	if count > before:
-		if count == 2:
-			w.say("Area ready   ·   Return to a blue beam to save", w.MINT)
-		elif count == 3:
-			w.say("All three complete   ·   Bring your work home", w.GOLD)
-		else:
-			w.say("One more challenge to restore this area", w.MINT)
+	rest = maxf(rest, 5.0)
+	if count == 1 and count > before:
+		trail.restored_at = points[slot]
+	if count >= 2:
+		hunt_pending = false
+	if count >= 2 and not pickup_at.is_finite():
+		# Put it across the clearing. A player finishing on the beacon
+		# cannot accidentally end a trip by standing still.
+		var p = points[slot] + Vector2(0, -16)
+		if p.distance_to(w.sim.pos) < 9:
+			p = points[slot] + Vector2(0, 16)
+		open_beam(w, p)
+		w.say(
+			"Area ready   ·   Stand in the blue beam to save" if count > before else "Replay complete   ·   Blue beam nearby",
+			w.SKY
+		)
+		return
+	if count > before and count == 3:
+		w.say("All three complete   ·   Bring your work home", w.GOLD)
+	elif count > before and patrol.any(func(e): return e.hp > 0):
+		hunt_pending = not tracking
+		w.say("One down   ·   Choose another clearing on the map", w.MINT)
+	elif count > before:
+		w.say("One more challenge to restore this area", w.MINT)
 	else:
-		w.say("Challenge complete", w.MINT)
+		w.say("Already saved   ·   " + objective(w), w.MINT)
 
 
 func step(w, dt: float) -> void:
 	var s = w.sim
+	for i in range(blossoms.size() - 1, -1, -1):
+		var b = blossoms[i]
+		b.age += dt
+		b.node.scale = b.scale * maxf(.01, smoothstep(0, .72, b.age))
+		if b.age >= .72:
+			blossoms.remove_at(i)
+	for flower in blooms:
+		flower.step(w, dt)
+	rest = maxf(0.0, rest - dt)
+	if s.hurt_time > 0:
+		rest = maxf(rest, 3.0)
+	if pickup_beam:
+		beam_step(w, dt)
+		if s.state != "playing":
+			return
 	var close = -1
 	var in_spring = rewards[0] and s.pos.distance_to(spring) < 5.4 and s.hp < s.max_hp
 	if in_spring:
@@ -300,21 +439,30 @@ func step(w, dt: float) -> void:
 			close = task.slot
 			task.step(w, self, dt, gap)
 			if s.state != "playing":
+				priority = close
 				return
 		elif task.active:
 			task.leave(w)
-	if close >= 0 and close != priority and not encounters[close].done:
-		var task = encounters[close]
-		w.say(Park.ACTS[task.kind] + "   ·   " + task.prompt(), COLORS[close])
+	if close >= 0 and encounters[close].done:
+		close = -1
 	priority = close
-	if w.sim.time < 1 or w.sim.pos.distance_to(HOME) < 28:
-		return
+	trail.step(w, self, dt)
+	# The first success draws attention on the trail. Never start a chase
+	# while the player is solving a second clearing or recovering from a hit.
+	var quiet = close < 0 and rest <= 0 and w.in_danger <= 0 and not sheltered and s.pos.distance_to(HOME) >= 28
+	if hunt_pending and quiet and storm.is_empty():
+		hunt_pending = false
+		if patrol.any(func(e): return e.hp > 0 and not e.awake):
+			start_hunt()
+			w.say("Patrol approaching   ·   Red dots on the map", w.GOLD)
+			rest = 3.0
 	if zone == 3:
 		if s.velocity.x * (1 if sector % 2 else -1) > 2:
 			s.dash_ready = maxf(0, s.dash_ready - dt * 1.35)
 		return
 	if not storm.is_empty():
 		storm.life -= dt
+		storm.ring.mesh.material.set_shader_parameter("fuse_remaining", maxf(0.0, storm.life / 1.95))
 		storm.rock.position.y = w.level.floor_height(storm.point) + 0.4 + storm.life * 5
 		if storm.life <= 0:
 			var hit = s.pos.distance_to(storm.point) < storm.radius
@@ -327,7 +475,7 @@ func step(w, dt: float) -> void:
 			storm.rock.queue_free()
 			storm.ring.queue_free()
 			storm = {}
-	elif not sheltered and (close < 0 or close == 2):
+	elif quiet and rest <= 0 and s.time >= 1:
 		storm_at -= dt
 		if storm_at <= 0:
 			var p = s.pos

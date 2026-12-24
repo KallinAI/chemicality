@@ -3,6 +3,8 @@ extends Control
 const A = preload("res://scripts/wilds/atlas.gd")
 const Park = preload("res://scripts/wilds/sanctuary.gd")
 const Reserve = preload("res://scripts/wilds/reserve.gd")
+const Gear = preload("res://scripts/wilds/gear.gd")
+var gear
 var reserve
 var victory = false
 var benefits = []
@@ -12,6 +14,9 @@ const Land = preload("res://scripts/wilds/land.gd")
 const Ecology = preload("res://scripts/wilds/ecology.gd")
 const View = preload("res://scripts/wilds/view.gd")
 const Packs = preload("res://scripts/scavenge/wild_packs.gd")
+const WEB_RELOCK_DELAY_MS := 1500
+const PREVIEW_JOURNAL := "user://wilds-reserve-preview.json"
+var reserve_preview := false
 const LEADS = A.LEADS
 const TRAILS = A.TRAILS
 const CROSSING = A.CROSSING
@@ -83,6 +88,8 @@ var map_from := ""
 var map_tab := 0
 var lock_requested := 0
 var lock_denied := false
+var relock_after := 0
+var relock_queued := false
 var missing := ""
 
 
@@ -95,7 +102,20 @@ func _ready() -> void:
 	game.persist = false
 	game.scavenge = source_config.duplicate(true)
 	testing = DisplayServer.get_name() == "headless" or "--playtest-wilds" in OS.get_cmdline_user_args()
-	journal = Logbook.blank() if testing else Logbook.read()
+	reserve_preview = not OS.has_feature("web") and "--reserve-preview" in OS.get_cmdline_user_args()
+	if reserve_preview:
+		journal = Logbook.read(PREVIEW_JOURNAL, "")
+		if journal.visits == 0:
+			for id in Park.SPECIES:
+				journal.notes[id] = 1
+			for z in 4:
+				journal.shelf[A.STAPLES[z]] = 1
+				journal.shelf[A.GIFTS[z]] = 1
+				journal.habitats[z] = 1
+			journal.bases = [0, 1, 2, 3]
+			journal.seen = [0, 1, 2, 3]
+	else:
+		journal = Logbook.blank() if testing else Logbook.read()
 	selected = journal.lead
 	phase = journal.visits
 	wild_packs = Packs.new()
@@ -118,7 +138,10 @@ func _ready() -> void:
 	cfg.extract_radius = 2.65
 	cfg.tier_hp_step = 0
 	cfg.tier_damage_step = 0
-	camp(journal.last)
+	if reserve_preview:
+		camp(0, "Mg", 0)
+	else:
+		camp(journal.last)
 
 
 func _exit_tree() -> void:
@@ -142,11 +165,33 @@ func home() -> Vector2:
 	return Reserve.HOME if reserve else A.HOME
 
 
+# A small first outing has a real payoff. Its next step follows the
+# creature and the loose pearl, including after a detour through a pass.
+func pearl_step():
+	if reserve or zone != A.VALE or journal.habitats[A.VALE] > 0 or plan_target not in ["", "Mg"]:
+		return {}
+	if PEARL in bag:
+		return {"at": A.HOME, "text": "Stand in the blue beam to bring the pearl home"}
+	for item in loot:
+		if item.title == PEARL:
+			return {"at": item.at, "text": "Walk up to the moon pearl"}
+	for a in wildlife:
+		if a.id == "Mg":
+			return {"at": a.at, "text": "Follow the moth’s lights" if a.noted else "Hold right-click on the moth to study it"}
+	return {}
+
+
+func nearest_return() -> Vector2:
+	if reserve and sim.pos.distance_to(reserve.pickup_at) < sim.pos.distance_to(home()):
+		return reserve.pickup_at
+	return home()
+
+
 func destination(side: int) -> String:
 	return Park.SECTORS[reserve.neighbor(side)] if reserve else A.NAMES[A.neighbor(zone, side)]
 
 
-func camp(next: int, species := "", sector := 0, day := -1) -> void:
+func camp(next: int, species := "", sector := 0, day := -1, retry_slot := -1) -> void:
 	if species != "" and (not Park.unlocked(journal, species) or sector not in range(3)):
 		return
 	if day < 0:
@@ -154,6 +199,8 @@ func camp(next: int, species := "", sector := 0, day := -1) -> void:
 	phase = maxi(journal.visits, day)
 	victory = false
 	reserve = Reserve.new(species, sector) if species != "" else null
+	if reserve:
+		reserve.retry_slot = retry_slot
 	benefits = []
 	for z in 4:
 		benefits.append(Park.service(journal, z))
@@ -164,6 +211,8 @@ func camp(next: int, species := "", sector := 0, day := -1) -> void:
 	arrival = -1
 	visits = {}
 	trip = {
+		"weapon": journal.weapon,
+		"found": [],
 		"day": phase,
 		"species": species,
 		"areas": [sector] if reserve else [],
@@ -287,6 +336,7 @@ func guests() -> Array:
 
 func open_zone() -> void:
 	mode = "loading"
+	relock_queued = false
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("window.chemicalityWildsReady = false")
 	lock_denied = false
@@ -395,6 +445,8 @@ func open_zone() -> void:
 		reserve.populate(self)
 	else:
 		country.populate(self)
+	gear = Gear.new()
+	gear.prepare(self)
 	anim_wild(0.01)
 	field._set_world_rendering(true)
 	mode = "camp"
@@ -420,6 +472,21 @@ func pack(kinds: Array, points: Array) -> void:
 		enemy.max_hp = enemy.hp
 		enemy.damage *= 1.48
 		enemy.speed *= 1.19
+		# Reserve creatures can challenge a pilot at rifle range. Per-spawn
+		# copies keep other Wilds zones and shared enemy definitions intact.
+		if reserve:
+			var stage = reserve.sector
+			if enemy.kind == "crawler":
+				enemy.spit = enemy.spit.merged(
+					{"range": [3.0, 17.0 + stage], "speed": 10.0 + stage, "every": 1.8 - stage * .14, "damage": 10 + stage * 2},
+					true
+				)
+				enemy.spit_timer = minf(enemy.spit_timer, .85 + i * .08)
+			if enemy.kind == "skitter":
+				enemy.speed *= 1.1 + .07 * stage
+				enemy.damage += 1.5 * stage
+			if enemy.kind == "shardwing":
+				enemy.flight.spec = enemy.flight.spec.merged({"range": 7.2 + stage, "dive_speed": 9.0 + stage}, true)
 		group.append(enemy)
 	flocks.append(group)
 
@@ -529,7 +596,14 @@ func enter() -> void:
 	if not field.started:
 		return
 	if reserve and arrival < 0:
-		say("Find two clearings   ·   Esc shows challenges and trails", MINT)
+		var slot = reserve.retry_slot
+		if slot >= 0:
+			var activity = Park.ACTS[reserve.encounters[slot].kind]
+			reserve.trail.choose(self, reserve.points[slot], activity)
+			say("Follow the moths   ·   " + activity, MINT)
+			reserve.retry_slot = -1
+		else:
+			say(reserve.objective(self) + "   ·   Esc for map", MINT)
 	lock_requested = Time.get_ticks_msec()
 	mode = "field"
 	field.hud.hide()
@@ -545,11 +619,15 @@ func enter() -> void:
 
 func shot() -> void:
 	if sim.time - sim.last_shot < 0.11:
-		field._draw_pistol_shot()
+		field._draw_pistol_shot(gear.TINT[gear.gun])
 
 
 func pause_play() -> void:
 	if mode == "field":
+		if OS.has_feature("web") and not field.free_look:
+			relock_after = Time.get_ticks_msec() + WEB_RELOCK_DELAY_MS
+		field.free_look = false
+		relock_queued = false
 		mode = "map"
 		map_from = "field"
 		map_tab = 0
@@ -568,8 +646,13 @@ func pause_play() -> void:
 		field._set_world_rendering(true)
 		if not testing:
 			lock_denied = false
-			lock_requested = Time.get_ticks_msec()
-			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			if OS.has_feature("web"):
+				# Escape can release pointer lock on key-up and doesn't grant a new
+				# user gesture. Resume now and recapture on the next gameplay input.
+				field.free_look = true
+				Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+			else:
+				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func finish() -> void:
@@ -589,7 +672,7 @@ func finish() -> void:
 			if changes[i] == id + " family":
 				changes[i] = game.model_name(id) + " family"
 	ui.suggest_return()
-	write_ok = testing or Logbook.write(journal)
+	write_ok = testing or Logbook.write(journal, PREVIEW_JOURNAL if reserve_preview else Logbook.PATH)
 	print("WILDS RESULT ", JSON.stringify(journal.history.back()))
 
 
@@ -603,15 +686,21 @@ func _process(dt: float) -> void:
 	if mode == "camp" and hint_left > 0:
 		hint_left -= dt
 	if mode == "field" and not testing:
-		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			field.free_look = false
+			relock_queued = false
+			lock_requested = 0
+		elif field.free_look:
+			if relock_queued and Time.get_ticks_msec() >= relock_after:
+				relock_queued = false
+				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		else:
 			# Browser lock requests complete asynchronously. Freeze until the request resolves.
 			if OS.has_feature("web") and lock_requested > 0 and Time.get_ticks_msec() - lock_requested < 480:
 				return
 			lock_denied = lock_requested > 0
 			pause_play()
-		else:
-			lock_requested = 0
-			advance(minf(0.08, dt))
+		advance(minf(0.08, dt))
 	ui.queue_redraw()
 
 
@@ -649,12 +738,19 @@ func advance(dt: float) -> void:
 				item.color
 			)
 	watch_pack()
+	gear.step(self, dt)
 	if reserve:
 		if benefits[2] and (sim.overheated or sim.time - sim.last_shot > sim.cfg.pistol.cool_delay):
 			sim.pistol_heat = maxf(0, sim.pistol_heat - dt * 0.24)
 		if benefits[3]:
 			sim.dash_ready = maxf(0, sim.dash_ready - dt * 0.36)
+		# The field has already drained this frame's combat events. A trap
+		# or a Titan collision can add a kill (including its physical drop)
+		# before the next tick clears the queue.
+		var handled = sim.events.size()
 		reserve.step(self, dt)
+		for i in range(handled, sim.events.size()):
+			field._react(sim.events[i])
 	else:
 		country.step(self, dt)
 	if sim.state != "playing":
@@ -854,7 +950,7 @@ func fly(a: Dictionary, gap: float, dt: float) -> void:
 		led = true
 		place_find(PEARL, a.at + Vector2(-1.6, 0.2), SKY)
 		a.hello = 0
-		say("A moon pearl surfaced", SKY)
+		say("Walk up to the moon pearl", SKY)
 	var i := 0
 	for light in guide_pips:
 		light.scale = Vector3.ONE * (0.35 + float(i) / 5.0)
@@ -862,8 +958,17 @@ func fly(a: Dictionary, gap: float, dt: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if mode == "field" and reserve and reserve.priority >= 0 and event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+			reserve.encounters[reserve.priority].last_switch = -1
 	if ui:
 		ui.controls(event)
+	if mode != "field" or not field.free_look:
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode != KEY_ESCAPE:
+		relock_queued = true
+	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+		relock_queued = true
 
 
 func _notification(what: int) -> void:

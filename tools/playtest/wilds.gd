@@ -119,6 +119,18 @@ func validate() -> void:
 	check(w.sim.support.is_empty(), "one companion")
 
 
+func tap_map_key(code = KEY_ESCAPE) -> void:
+	var event = InputEventKey.new()
+	event.keycode = code
+	event.pressed = true
+	w._input(event)
+	event.echo = true
+	w._input(event)
+	event.echo = false
+	event.pressed = false
+	w._input(event)
+
+
 func begin(region: int, first := false) -> void:
 	if not first:
 		w.camp(region)
@@ -144,10 +156,10 @@ func begin(region: int, first := false) -> void:
 	w.enter()
 	check(w.mode == "field", "deployed")
 	tick(10)
-	w.pause_play()
-	check(w.mode == "map", "pause")
-	w.pause_play()
-	check(w.mode == "field", "resume")
+	tap_map_key()
+	check(w.mode == "map", "one Escape opens the map, ignoring repeat")
+	tap_map_key()
+	check(w.mode == "field", "one Escape resumes")
 
 
 func finish_run(title: String, items: Array) -> void:

@@ -136,6 +136,7 @@ var vitals_bar: Control
 var keys := {}
 ## The mouse is captured for aiming; losing it (Esc in the browser) pauses the run.
 var locked := false
+var free_look := false # Wilds can aim while the browser defers mouse capture.
 var started := false
 var banked := false
 var step_phase := 0.0
@@ -2410,7 +2411,7 @@ func _project(point: Vector3) -> Vector2:
 	return camera.unproject_position(point) * SCREEN_SIZE / world_view.get_visible_rect().size
 
 
-func _draw_pistol_shot() -> void:
+func _draw_pistol_shot(tint := SHOT_COLOR) -> void:
 	if camera.is_position_behind(pistol_target):
 		return
 	var muzzle := pilot.port.global_position
@@ -2427,9 +2428,12 @@ func _draw_pistol_shot() -> void:
 		var bend := sin(i * 17.2 + fade * 8.0) * 2.1 * sin(PI * u) * fade
 		bolt.append(start.lerp(tip, u) + side * bend)
 	bolt.append(tip)
-	effects_layer.draw_polyline(bolt, Color(SHOT_COLOR, 0.40 * fade), 3.5, true)
-	effects_layer.draw_polyline(bolt, Color(SHOT_COLOR.lightened(0.75), fade), 1.2, true)
-	effects_layer.draw_circle(start, 11.0 * fade, Color(SHOT_COLOR, 0.34 * fade), true, -1.0, true)
+	for point in sim.pellet_ends:
+		if not camera.is_position_behind(point):
+			effects_layer.draw_line(start, _project(point), Color(tint, 0.65 * fade), 1.15, true)
+	effects_layer.draw_polyline(bolt, Color(tint, 0.40 * fade), 3.5, true)
+	effects_layer.draw_polyline(bolt, Color(tint.lightened(0.75), fade), 1.2, true)
+	effects_layer.draw_circle(start, 11.0 * fade, Color(tint, 0.34 * fade), true, -1.0, true)
 	effects_layer.draw_circle(start, 4.0 * fade, Color(Color.WHITE, fade), true, -1.0, true)
 
 
@@ -2698,7 +2702,7 @@ func _input(event: InputEvent) -> void:
 	elif overlay != null:
 		return
 	elif event is InputEventMouseMotion:
-		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not paused:
+		if not paused and (free_look or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED):
 			var motion: Vector2 = event.screen_relative.limit_length(160.0) * MOUSE_TURN * Game.look_speed() * lerpf(1.0, 0.52, aim_zoom)
 			sim.look(motion.x, -motion.y)
 		get_viewport().set_input_as_handled()
@@ -2709,7 +2713,7 @@ func _input(event: InputEvent) -> void:
 		if event.pressed:
 			# Press and release can arrive together on a slow frame.
 			attack_queued = flight == null
-			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			if not free_look and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		keys[KEY_MOUSE_FIRE] = event.pressed
 		get_viewport().set_input_as_handled()

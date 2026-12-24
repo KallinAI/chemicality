@@ -97,6 +97,43 @@ func bloom(w, p: Vector2, col: Color, height := 1.0):
 	return root
 
 
+# A flowering crown shows how much of the swarm has been held back.
+# Leave the space below its branches open for sight lines across the nest.
+func sapling(w, p):
+	var tree = pivot(w, p)
+	var bark = Color("#604451")
+	var green = Color("#13967e")
+	var buds = []
+	piece(tree, "post", Vector3.UP * 1.47, Vector3(.54, 3, .54), bark)
+	for i in 8:
+		var angle = i * TAU / 8
+		var arm = Node3D.new()
+		tree.add_child(arm)
+		arm.rotation.y = angle
+		var h = 1.78 + .39 * (i % 3)
+		piece(arm, "bud", Vector3(0, .16, .63), Vector3(.46, 1.95, .54), bark, 0, Vector3(1.86, 0, 0))
+		piece(arm, "post", Vector3(0, h + .37, .68), Vector3(.17, 1.8, .17), bark, 0, Vector3(1.02, 0, 0))
+		piece(arm, "bud", Vector3(0, h + .73, 1.04), Vector3(1.1, 2.4, .93), green, .06, Vector3(1.04, 0, 0))
+		piece(arm, "bud", Vector3(0, h + .93, 1.02), Vector3(.73, 1.96, .9), MINT, .13, Vector3(.78, 0, 0))
+		var blossom = Node3D.new()
+		arm.add_child(blossom)
+		blossom.position = Vector3(0, h + 1.27, 1.76)
+		for j in 5:
+			var a = j * TAU / 5
+			piece(
+				blossom,
+				"bud",
+				Vector3(-sin(a), cos(a), 0) * .26,
+				Vector3(.39, .6, .22),
+				Color("#ff8a50"),
+				.26,
+				Vector3(0, 0, a)
+			)
+		piece(blossom, "bud", Vector3.ZERO, Vector3(.34, .46, .34), Color("#ffe89a"), .6, Vector3(PI / 2, 0, 0))
+		buds.append(blossom)
+	return buds
+
+
 func camp(w):
 	var locs = [Vector2(53, 95), Vector2(70, 93), Vector2(73, 98), Vector2(50, 101)]
 	for i in 4:

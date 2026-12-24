@@ -14,6 +14,7 @@ const DIM = Color("#bdcdd1")
 const INK = Color("#06131a")
 const PANEL = Color("#172e39")
 const START = Rect2(26, 254, 127, 32)
+const WEAPON = Rect2(26, 221, 215, 23)
 const NOTES = Rect2(160, 254, 81, 32)
 const STORY = Rect2(540, 320, 72, 24)
 const PREV = Rect2(26, 184, 28, 26)
@@ -39,6 +40,7 @@ var ui_font: Font
 var hovered = Vector2(-10, -10)
 var page = 0
 var retreat = false
+var escape_down = false
 var suggested = ""
 
 
@@ -75,8 +77,14 @@ func back() -> void:
 func controls(e: InputEvent) -> void:
 	if e is InputEventMouseMotion:
 		hovered = e.position
+	if e is InputEventKey and e.keycode == KEY_ESCAPE and not e.echo:
+		# With the pointer captured a browser may deliver only the release.
+		# It can open the map, but must never close a map opened by lock loss.
+		if not e.pressed and not escape_down and w.mode == "field" and OS.has_feature("web"):
+			w.pause_play()
+		escape_down = e.pressed
 	if e is InputEventKey and e.pressed and not e.echo:
-		if e.keycode == KEY_ESCAPE:
+		if e.keycode == KEY_ESCAPE or (e.keycode == KEY_M and w.mode in ["field", "map"]):
 			if w.mode == "map":
 				back()
 			elif w.mode == "field":
@@ -123,6 +131,8 @@ func controls(e: InputEvent) -> void:
 				w.choose(-1)
 			elif NEXT.has_point(p):
 				w.choose(1)
+			elif WEAPON.has_point(p) and w.journal.weapons.size() > 1:
+				w.gear.cycle(w)
 			elif WEST.has_point(p):
 				w.change_start(-1)
 			elif EAST.has_point(p):
@@ -149,7 +159,10 @@ func controls(e: InputEvent) -> void:
 			if BACK.has_point(p):
 				w.camp(w.journal.last)
 			elif RESERVE_TRIP.has_point(p) and suggested != "":
-				w.camp(Park.home(suggested), suggested, Park.next_sector(w.journal, suggested))
+				if retry_area():
+					w.camp(Park.home(suggested), suggested, w.reserve.sector, -1, w.reserve.priority)
+				else:
+					w.camp(Park.home(suggested), suggested, Park.next_sector(w.journal, suggested))
 		"failed":
 			if BACK.has_point(p):
 				w.open_zone()
@@ -190,7 +203,12 @@ func draw_camp() -> void:
 	var r = w.reserve
 	var tally = Park.score(j)
 	var name = r.title() if r else A.NAMES[zone]
-	label("T H E   W I L D S     /     " + Park.MILESTONES[Park.rank(tally)].to_upper(), 27, 29, 8, MINT)
+	var title = (
+		"RESERVE PLAYTEST   /   SEPARATE SAVE"
+		if w.reserve_preview
+		else "T H E   W I L D S     /     " + Park.MILESTONES[Park.rank(tally)].to_upper()
+	)
+	label(title, 27, 29, 8, MINT)
 	fit(name, 25, 66, 29, 275, WHITE)
 	if r:
 		fit(w.game.model_name(r.id) + "   ·   " + Park.RANGES[zone], 27, 84, 10, 280, accent)
@@ -214,24 +232,13 @@ func draw_camp() -> void:
 	else:
 		label("Dawn %d    /    %s" % [w.phase + 1, A.WEATHER[zone][int(A.weather(zone, w.phase))]], 27, 107, 10, accent)
 	if r:
-		var count = Park.bits(r.mask(w))
-		label(
-			[
-				"Finish any two challenges to restore this area.",
-				"One more challenge will restore this area.",
-				"Area restored. Try the last challenge.",
-				"Area mastered. Try a three-area circuit."
-			][count],
-			27,
-			133,
-			10
-		)
-		label("Stand in a blue beam to save your work.", 27, 150, 10, MINT)
+		fit(r.objective(w), 27, 133, 10, 292, WHITE)
+		fit("Stand in a blue beam to save what you find.", 27, 150, 10, 290, MINT)
 	elif w.plan_target != "":
 		var dest = board.plan(j, w.plan_target)
 		fit("Dawn %d   ·   %s   /   %s" % [dest.day + 1, w.game.model_name(w.plan_target), dest.where], 27, 133, 10, 280, GOLD)
 		fit(board.route(j, dest.zone), 27, 150, 10, 280, MINT)
-	elif j.visits == 0:
+	elif zone == A.VALE and j.habitats[0] == 0:
 		label("Study the moth ahead. Follow it to a pearl.", 27, 133, 10)
 		label("Bring the pearl to the blue beam behind you.", 27, 150, 10, MINT)
 	else:
@@ -245,7 +252,11 @@ func draw_camp() -> void:
 	button(NEXT, "›", false)
 	label(w.game.model_name(A.LEADS[w.selected]), 134, 201, 13, WHITE, 1)
 	if w.mode == "camp" and not w.field.overlay.deploy.disabled:
-		label(w.sim.attack.get("name", "") + "   ·   " + w.sim.field_skill(w.sim.companion.type), 134, 228, 9, DIM, 1)
+		label(w.sim.attack.get("name", "") + "   ·   " + w.sim.field_skill(w.sim.companion.type), 134, 216, 8, DIM, 1)
+		if j.weapons.size() > 1:
+			button(WEAPON, w.gear.NAMES[w.gear.gun] + "    ›", false)
+		else:
+			label("Arc Pistol   ·   Find guns on the map", 134, 237, 9, DIM, 1)
 		button(START, "Enter reserve" if r else "Explore")
 		button(NOTES, "Sanctuary", false)
 		if r:
@@ -253,7 +264,7 @@ func draw_camp() -> void:
 	else:
 		label("Getting ready…", 27, 271, 10, DIM)
 	label(
-		"WASD   Move     Space   Dash     Esc   Map" if r else "Hold right-click to study. Esc opens the map.",
+		"WASD   Move     Space   Dash     Esc / M   Map" if r else "Right-click to study. Esc or M toggles the map.",
 		27,
 		310,
 		9,
@@ -287,11 +298,15 @@ func lines(items: Array, x: int, y: int, cols: int, max_width: int, color: Color
 		fit("   ·   ".join(items.slice(i * cols, i * cols + cols)), x, y + i * 14, 10, max_width, color)
 
 
+func retry_area():
+	return w.mode == "lost" and w.reserve != null and w.sim.state == "dead"
+
+
 func suggest_return():
 	suggested = ""
 	if w.victory:
 		return
-	if w.reserve and Park.restored(w.journal, w.reserve.id) < 3:
+	if w.reserve and (retry_area() or Park.restored(w.journal, w.reserve.id) < 3):
 		suggested = w.reserve.id
 		return
 	for id in w.trip.notes.keys() + [Park.recommend(w.journal)]:
@@ -352,14 +367,20 @@ func draw_return() -> void:
 		if not new_items.is_empty():
 			lines(new_items, 27, 197, 2, 277, WHITE)
 		var next = Park.advice(w.journal, w.game)
-		if suggested == id:
+		if retry_area():
+			next = "Take one win home before risking a second."
+			if w.reserve.priority >= 0:
+				next = w.reserve.encounters[w.reserve.priority].retry_tip()
+		elif suggested == id:
 			next = Park.REWARDS[Park.next_sector(w.journal, suggested)]
 			next = "Next reward   ·   " + next
 		fit(next, 27, 251, 10, 340, MINT)
 	else:
 		normal_return(safe)
 	button(BACK, "Keep exploring" if w.victory else "Next dawn", suggested == "")
-	if suggested != "":
+	if retry_area():
+		button(RESERVE_TRIP, "Retry this area", true)
+	elif suggested != "":
 		var next = Park.SHORT[Park.next_sector(w.journal, suggested)]
 		button(
 			RESERVE_TRIP,
@@ -378,7 +399,7 @@ func draw_return() -> void:
 
 func normal_return(safe):
 	label("BROUGHT HOME" if safe else "LEFT BEHIND", 27, 109, 8, GOLD if safe else RED)
-	lines(w.bag, 27, 127, 4, 300, WHITE)
+	lines(w.bag + w.trip.found.map(func(n): return w.gear.NAMES[n]), 27, 127, 4, 300, WHITE)
 	var seen = []
 	for id in w.trip.notes:
 		seen.append(w.game.model_name(id))
@@ -403,7 +424,9 @@ func map_pos(p: Vector2) -> Vector2:
 func draw_map() -> void:
 	draw_rect(Rect2(0, 0, 640, 360), Color(INK, 0.95))
 	board.paint(self)
-	button(RESUME, "Resume" if w.map_from == "field" else "Back to camp", w.map_from == "field" or w.map_tab in [0, 4])
+	button(
+		RESUME, "Resume   ·   Esc" if w.map_from == "field" else "Back to camp", w.map_from == "field" or w.map_tab in [0, 4]
+	)
 	if w.map_from == "field":
 		var confirm = "Lose work?" if w.reserve else "Leave finds?"
 		button(LEAVE, confirm if retreat else "Retreat", false)
@@ -413,14 +436,16 @@ func draw_map() -> void:
 		if w.reserve:
 			message = "Confirm to lose this trip’s challenges." if retreat else "Retreat discards work from this trip."
 		if w.lock_denied and not retreat:
-			message = "Your browser released the mouse. Click Resume again."
+			message = "Press Esc or click Resume to continue."
 		label(message, 352, 333, 8, RED if retreat else DIM)
 
 
 func terrain() -> void:
 	var z = w.zone
 	var s = w.sim
+	var first = w.pearl_step()
 	draw_texture_rect(w.map_image, Rect2(42, 47, 265.96, 265.96), false)
+	w.gear.draw_cases(self, map_pos)
 	if w.migrant != "":
 		var route = A.ROAM[z]
 		for i in range(1, route.size()):
@@ -441,6 +466,8 @@ func terrain() -> void:
 	var home = map_pos(HOME)
 	draw_circle(home, 5, MINT, false, 1.5, true)
 	label("Camp", home.x, home.y + 17, 9, MINT, 1, true)
+	if first:
+		draw_circle(map_pos(first.at), 8, GOLD, false, 1.4, true)
 	var me = map_pos(s.pos)
 	var dir = s.forward()
 	draw_circle(me, 6, INK)
@@ -453,13 +480,17 @@ func terrain() -> void:
 	label("Pass through an arch to explore farther.", 175, 328, 9, DIM, 1)
 	label(A.NAMES[z], 351, 75, 22)
 	label(A.WEATHER[z][int(A.weather(z, w.phase))] + "    ·    " + clock(w.trip.time + s.time), 352, 94, 9, A.COLORS[z])
-	if w.plan_target != "":
+	if first:
+		fit(first.text, 352, 118, 10, 263, GOLD)
+	elif w.plan_target != "":
 		var dest = board.plan(w.journal, w.plan_target)
 		var clue = dest.where if z == dest.zone else "Cross to " + A.NAMES[dest.zone]
 		fit(w.game.model_name(w.plan_target) + "   ·   " + clue, 352, 118, 10, 263, WHITE)
 	else:
 		fit(A.CUES[z], 352, 118, 10, 263, WHITE)
-	if w.calf != "" and not w.trip.families.has(w.calf):
+	if first:
+		label("Gold circle on the map", 352, 135, 9, DIM)
+	elif w.calf != "" and not w.trip.families.has(w.calf):
 		label("Small tracks    /    " + A.REFUGE_NAMES[z], 352, 135, 9, MINT)
 	elif w.migrant != "" and w.trip.notes.has(w.migrant) and not w.trip.families.has(w.migrant):
 		label("Calf tracks    /    " + A.NAMES[A.neighbor(z, 1)], 352, 135, 9, GOLD)
@@ -467,8 +498,11 @@ func terrain() -> void:
 		label("Blue trail    /    " + w.game.model_name(w.migrant), 352, 135, 9, SKY)
 	elif w.restored:
 		fit(A.RESTORED[z], 352, 135, 9, 254, MINT)
-	label("IN YOUR PACK", 352, 158, 8, GOLD)
-	lines(w.bag, 352, 175, 4, 252, WHITE)
+	if board.can_switch(w):
+		board.loadout(self)
+	else:
+		fit("IN YOUR PACK   ·   " + w.gear.NAMES[w.gear.gun], 352, 158, 8, 254, GOLD)
+	lines(w.bag + w.trip.found.map(func(n): return w.gear.NAMES[n]), 352, 175, 4, 252, WHITE)
 	label("WASD    Move          Space    Dash", 352, 226, 9, DIM)
 	label("Left-click    Fire       Hold right-click    Study", 352, 241, 9, DIM)
 	label("Stand in any blue beam to keep your finds.", 352, 265, 10, MINT)
@@ -595,39 +629,114 @@ func draw_hud() -> void:
 				label(help, c.x, c.y + 30, 9, MINT, 1, true)
 			elif focused.noted and hint_left <= 0 and w.aimed_at_wildlife():
 				label(game.model_name(focused.id), c.x, c.y + 30, 9, MINT, 1, true)
-	if sim.pos.distance_to(w.home()) < 2.9:
+	var exit_point = w.nearest_return()
+	if sim.pos.distance_to(exit_point) < 2.65:
+		var held = sim.extract_progress if exit_point == w.home() else w.reserve.pickup_time
 		label("Heading home", 320, 284, 10, WHITE, 1, true)
 		plate(Rect2(264, 291, 112, 3), INK)
-		plate(Rect2(264, 291, 112 * minf(1.0, sim.extract_progress / 1.25), 3), MINT)
+		plate(Rect2(264, 291, 112 * minf(1.0, held / sim.cfg.extract_seconds), 3), MINT)
 	elif w.gate >= 0:
 		var dest = A.neighbor(w.zone, w.gate)
 		label("Cross to " + w.destination(w.gate), 320, 308, 11, A.COLORS[dest], 1, true)
+	elif w.reserve and reserve_cue(task):
+		pass
 	elif hint_left > 0:
-		var alpha = clampf(hint_left * 3.0, 0, 1)
-		var width = ui_font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x + 24.0
-		plate(Rect2(320 - width / 2, 302, width, 23), Color(INK, 0.81 * alpha), 11)
-		label(hint, 320, 317, 10, Color(hint_color, alpha), 1)
-	elif task and not task.done:
-		var note = task.status()
-		if task.kind == 6 and sim.pos.distance_to(task.center) > 22 and task.progress == 0:
-			note = "Move closer to watch the stones"
-		if note != "":
-			label(note, 320, 318, 10, MINT, 1, true)
-	elif in_danger <= 0 and not w.reserve and w.phase == 0 and w.arrival < 0 and sim.time < 4 and not has_subject:
-		label("Hold right-click on wildlife to study it", 320, 320, 10, WHITE, 1, true)
+		message(hint, hint_color, clampf(hint_left * 3.0, 0, 1))
+	elif in_danger <= 0 and not w.reserve and not has_subject and not sim.firing:
+		var first = w.pearl_step()
+		if first and not w.PEARL in bag:
+			var angle = angle_difference(sim.yaw, sim.pos.angle_to_point(first.at))
+			if sim.time < 4 or (absf(angle) > 1.05 and sim.pos.distance_to(first.at) > 8):
+				message(turn(first.text, angle), MINT)
 	if (
-		(not bag.is_empty() or (w.reserve and not w.trip.work.is_empty() and w.reserve.priority < 0))
+		(
+			(not w.reserve and (not bag.is_empty() or not w.trip.found.is_empty()))
+			or (w.reserve and w.reserve.pickup_at.is_finite() and not w.reserve.trail.goal.is_finite())
+		)
 		and in_danger <= 0
 		and not has_subject
+		and not (task and not task.done)
 		and w.gate < 0
 		and hint_left <= 0
 	):
-		var direction = angle_difference(sim.yaw, sim.pos.angle_to_point(w.home()))
-		var dest = level.on_floor(w.home(), 5.1)
+		var direction = angle_difference(sim.yaw, sim.pos.angle_to_point(exit_point))
+		var dest = level.on_floor(exit_point, 5.1)
 		if absf(direction) < 0.48 and not field.camera.is_position_behind(dest):
 			var p = field._project(dest)
-			if p.y > 36 and p.y < 220 and sim.pos.distance_to(w.home()) > 5:
-				label("Camp", p.x, p.y - 7, 8, MINT, 1, true)
-		elif in_danger <= 0 and sim.pos.distance_to(w.home()) > 10:
+			if p.y > 36 and p.y < 220 and sim.pos.distance_to(exit_point) > 5:
+				label("Return" if w.reserve else "Camp", p.x, p.y - 7, 8, MINT, 1, true)
+		elif in_danger <= 0 and sim.pos.distance_to(exit_point) > 10:
 			var left = direction < 0
-			label("‹  Camp" if left else "Camp  ›", 16 if left else 624, 183, 8, Color(MINT, 0.85), 0 if left else 2, true)
+			var home_label = "Return" if w.reserve else "Camp"
+			label(
+				"‹  " + home_label if left else home_label + "  ›",
+				16 if left else 624,
+				183,
+				8,
+				Color(MINT, 0.85),
+				0 if left else 2,
+				true
+			)
+
+
+func message(note, tint, alpha := 1.0):
+	if note.is_empty():
+		return
+	var width = ui_font.get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x + 24.0
+	plate(Rect2(320 - width / 2, 302, width, 23), Color(INK, 0.81 * alpha), 11)
+	label(note, 320, 317, 10, Color(tint, alpha), 1)
+
+
+func turn(note, delta):
+	if absf(delta) < .78:
+		return note
+	return "‹   " + note if delta < 0 else note + "   ›"
+
+
+func reserve_cue(task):
+	var r = w.reserve
+	var trail = r.trail
+	var s = w.sim
+	# Only one active cue. Immediate danger and live timers take precedence
+	# over announcements. A new target should never wear the previous hint.
+	if not r.storm.is_empty() and s.pos.distance_to(r.storm.point) < r.storm.radius and not r.sheltered:
+		message("Move out of the red ring", RED)
+		return true
+	if task and not task.done:
+		var evade = task.strike.cue(s.pos)
+		if evade != "":
+			message(evade, RED)
+			return true
+		if not task.warning.is_empty() and s.pos.distance_to(task.warning.at) < task.warning.radius:
+			message("Move out of the red ring", RED)
+			return true
+	if r.blooms.any(func(f): return f.aimed):
+		message("Shoot the bloom to stun enemies in its ring", SKY)
+		return true
+	if task and not task.done:
+		var timed = task.kind in [1, 3, 4, 5, 9, 13] and (task.left > 0 or task.kind == 3)
+		timed = timed or task.echo_until > task.elapsed
+		if w.hint_left > 1.3 and not timed:
+			return false
+		if not trail.goal.is_finite() or trail.goal == task.center or w.in_danger > 0:
+			var note = task.status(w)
+			var target = task.destination(w)
+			if target.is_finite() and s.pos.distance_to(target) > 3:
+				note = turn(note, angle_difference(s.yaw, s.pos.angle_to_point(target)))
+			if task.elapsed < 1.8 and Park.mask(w.journal, r.id, r.sector) & (1 << task.slot):
+				note = "Already saved   ·   " + Park.ACTS[task.kind]
+			message(note, r.COLORS[task.slot])
+			return true
+	if w.hint_left > 0:
+		return false
+	if w.in_danger > 0 or s.firing:
+		return true
+	if trail.goal.is_finite():
+		var delta = trail.bearing(w)
+		if absf(delta) > .78 or trail.age < 2.2:
+			message(turn(trail.title, delta), GOLD)
+	elif trail.glimpse >= 0 and trail.watching > .3 and trail.watching < 2.4:
+		var i = trail.glimpse
+		var alpha = minf(1, minf(trail.watching - .3, 2.4 - trail.watching) * 4.5)
+		message(Park.ACTS[r.encounters[i].kind], r.COLORS[i], alpha)
+	return true

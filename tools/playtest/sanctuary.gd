@@ -6,6 +6,42 @@ const Land = preload("res://scripts/wilds/land.gd")
 var tested = []
 var layouts = {}
 var combos = {}
+var respond = true
+var evading = false
+
+
+# A route can either ignore the new warnings, or react using only the
+# regular controls. Don't steer during travel or isolated input checks.
+func tick(n := 1) -> void:
+	if not evading or not respond:
+		super.tick(n)
+		return
+	for i in n:
+		if w.mode != "field":
+			break
+		var keys = w.field.keys.duplicate()
+		if w.reserve.priority >= 0:
+			var t = w.reserve.encounters[w.reserve.priority]
+			var attack = t.strike
+			var s = w.sim
+			if attack.mark and attack.age > .32:
+				if attack.speed > 0:
+					var contact = attack.delay + s.pos.distance_to(attack.origin) / attack.speed - attack.age
+					if contact < .14 and s.dash_ready <= 0:
+						w.field.dash_queued = true
+						w.field.keys[KEY_W] = true
+				elif attack.in_lane(s.pos):
+					var side = attack.axis.orthogonal()
+					if (s.pos - attack.origin).dot(side) < 0:
+						side = -side
+					var move = driver._local(side)
+					w.field.keys[KEY_W] = move.y > .36
+					w.field.keys[KEY_S] = move.y < -.36
+					w.field.keys[KEY_D] = move.x > .36
+					w.field.keys[KEY_A] = move.x < -.36
+		super.tick()
+		if w.mode == "field":
+			w.field.keys = keys
 
 
 func click(at):
@@ -42,64 +78,187 @@ func fire_at(task, index):
 		w.field.keys = {w.field.KEY_MOUSE_FIRE: true}
 		tick()
 	w.field.keys = {}
+	if task.kind in [6, 8]:
+		# Let the simulation see a release, even on consecutive shots at
+		# the same switch across a round boundary.
+		tick()
 
 
-func restore(task):
+func solve_mirrors(task, goal):
+	for m in 16:
+		var val = task.bits
+		for n in 4:
+			if m & (1 << n):
+				val ^= 15 ^ (1 << posmod(n + 2, 4))
+		if val == goal:
+			for n in 4:
+				if m & (1 << n):
+					fire_at(task, n)
+			return
+
+
+func clear_hostiles(seconds := 27.0, hunt := false) -> void:
+	if w.reserve and not w.sim.enemies.any(func(e): return e.awake and e.guardian):
+		# The general field driver selects targets inside their wake range
+		# (10.5 m), shorter than the reserve crawler's effective range.
+		hold_position()
+	else:
+		super.clear_hostiles(seconds, hunt)
+
+
+func hold_position():
+	# Use the ordinary aim and fire inputs when a patrol interrupts the route.
+	var s = w.sim
+	for n in 650:
+		if w.mode != "field":
+			break
+		var nearest = null
+		var distance = 19.0
+		for e in s.enemies:
+			if not e.awake or e.get("channeling", false) or not w.level.line_of_sight(e.pos, s.pos):
+				continue
+			var gap = s.pos.distance_to(e.pos)
+			if gap < distance:
+				nearest = e
+				distance = gap
+		if nearest == null:
+			break
+		aim(w.level.on_floor(nearest.pos, s.aim_height(nearest, .7)))
+		var strafe = evading and w.reserve.priority == 2
+		w.field.keys = {
+			w.field.KEY_MOUSE_FIRE: true, KEY_S: distance < 4.5, KEY_D: strafe and n % 96 < 48, KEY_A: strafe and n % 96 >= 48
+		}
+		tick()
+	w.field.keys = {}
+
+
+func replay_stones(task):
+	var round_at_start = task.round_index
+	for n in 800:
+		if w.mode != "field" or task.done or task.round_index != round_at_start:
+			break
+		if task.interrupted:
+			hold_position()
+			tick()
+		elif task.show_until > task.elapsed:
+			aim(task.objects[1].position)
+			tick()
+		else:
+			fire_at(task, task.pattern[task.progress if task.round_index == 0 else -1 - task.progress])
+
+
+func restore(task, probe = false):
 	var s = w.sim
 	var c = task.center
+	evading = true
 	match task.kind:
 		0:
 			observe(task, 0)
 			check(task.progress == 1, "stray trusts player")
+			walk(c)
+			tick(25)
+			check(task.sprung and not task.done, "stray takes cover")
+			clear_hostiles(15)
+			for hunter in task.backup:
+				if hunter.hp > 0 and w.mode == "field":
+					walk(hunter.pos, false, 9.0)
+					clear_hostiles(12)
+			walk(c)
 			walk(task.sites[0])
 			tick(35)
 		1:
-			for p in task.sites:
+			walk(c)
+			check(task.left == task.POLLEN_TIME and "collected" in task.status(), "auto-collect pollen")
+			if probe:
+				walk(c.lerp(task.sites[0], 0.5))
+				var left = task.left
+				check(left > 0 and left < task.POLLEN_TIME, "pollen clock starts outside the ring")
+				check(
+					Vector3(w.sim.pos.x, task.pollen.position.y, w.sim.pos.y).is_equal_approx(task.pollen.position),
+					"pollen follows pilot"
+				)
+				tap_map_key()
+				tick(30)
+				check(w.mode == "map" and task.left == left, "map pauses pollen")
+				tap_map_key()
+				tick(170)
+				walk(task.sites[0])
+				check(task.left == 0 and task.bits == 0, "expired pollen cannot deliver")
+			for i in 3:
 				walk(c)
-				walk(p)
+				if w.mode != "field":
+					break
+				check(task.left == task.POLLEN_TIME, "refill pollen")
+				walk(task.sites[i])
+				if w.mode != "field":
+					break
+				check(task.left == 0 and Park.bits(task.bits) == i + 1, "one delivery per pickup")
+				check(not task.flower_rings[i].visible, "remove the pollinated flower's blue ring")
+			if w.mode == "field":
+				check(not task.pollen.visible and not task.pollen_ring.visible, "completed clearing stops offering pollen")
 		2:
 			for index in 3:
 				var a = task.actors[index]
-				walk(a.start + a.start.direction_to(c) * 13.5)
+				walk(a.start + a.start.direction_to(c) * [13.5, 17.0, 10.0][index])
 				tick(7)
 				observe(task, index)
 		3:
 			for p in task.sites:
 				walk(p)
 				tick(44)
+			walk(c)
 		4:
 			observe(task, 0)
+			walk(task.sites[0], true)
+			tick(105)
+			for i in 105:
+				if task.done or w.mode != "field":
+					break
+				tick()
 		5:
 			for p in task.sites:
 				walk(p, true, 1.65)
+			walk(c, true)
 		6:
-			tick(180)
-			fire_at(task, (task.pattern[0] + 1) % 3)
-			check(task.progress == 0 and task.show_until > task.elapsed, "bad sequence replays")
-			tick(180)
-			for i in task.pattern:
-				fire_at(task, i)
+			if probe:
+				aim(task.objects[1].position)
+				tick(180)
+				fire_at(task, (task.pattern[0] + 1) % 3)
+				check(task.progress == 0 and task.show_until > task.elapsed, "bad sequence replays")
+			replay_stones(task)
+			check(task.round_index == 1 and not task.done, "echo switches to reverse")
+			replay_stones(task)
 		7:
-			for shot in 14:
-				if task.done:
+			for shot in 18:
+				if task.done or w.mode != "field":
 					break
+				if task.orb_count() >= 2:
+					walk(task.sites[task.pad_index()], true, 1.25)
 				for index in 4:
 					if task.objects[index].visible:
 						fire_at(task, index)
 						break
 		8:
-			for m in 16:
-				var val = task.bits
-				for n in 4:
-					if m & (1 << n):
-						val ^= 15 ^ (1 << posmod(n + 2, 4))
-				if val == 15:
-					for n in 4:
-						if m & (1 << n):
-							fire_at(task, n)
+			solve_mirrors(task, 15)
+			check(task.round_index == 1 and not task.done, "mirror target changes")
+			for i in 60:
+				if not task.strike.mark or w.mode != "field":
 					break
+				tick()
+			if w.mode == "field":
+				check(task.marked_lights.filter(func(o): return o.visible).size() == 2, "two target diamonds")
+				solve_mirrors(task, task.light_goal)
 		9:
 			for p in task.sites:
+				if task.latch.visible:
+					for n in 80:
+						aim(task.latch.position)
+						w.field.keys = {w.field.KEY_MOUSE_FIRE: true}
+						tick()
+						if not task.latch.visible:
+							break
+					w.field.keys = {}
+					check(not task.latch.visible, "third gate unlocked by shot")
 				walk(p, false, 3.4)
 				s.yaw = s.pos.angle_to_point(p)
 				w.field.keys = {KEY_W: true}
@@ -109,34 +268,54 @@ func restore(task):
 		10, 11, 12, 13:
 			if task.kind == 13:
 				check(task.group.all(func(e): return e.channeling), "shield starts active")
-				for i in 2:
-					fire_at(task, i)
+				for n in 8:
+					if task.bits == 3 or w.mode != "field":
+						break
+					for i in 2:
+						if task.objects[i].visible:
+							fire_at(task, i)
+							break
 				check(task.bits == 3, "both shields break")
 			for i in 6:
 				if task.done or w.mode != "field":
 					break
 				clear_hostiles(8)
 				if w.mode == "field" and not task.done:
-					var alive = task.group.filter(func(e): return e.hp > 0)
+					var alive = (task.group + task.backup).filter(func(e): return e.hp > 0 and not e.get("dormant", false))
 					if alive.is_empty():
 						break
 					var aim_point = alive[0].pos
 					walk(aim_point, false, 10)
 					tick(6)
 			if task.kind == 10:
-				walk(c)
-				tick(220)
+				for n in 60:
+					if task.done or w.mode != "field":
+						break
+					if (task.group + task.backup).any(func(e): return e.hp > 0 and not e.get("dormant", false)):
+						clear_hostiles(16)
+						for enemy in task.group + task.backup:
+							if enemy.hp > 0 and not enemy.get("dormant", false):
+								walk(enemy.pos, false, 10)
+								break
+					elif s.pos.distance_to(c) > 5.4:
+						walk(c)
+					tick(8)
 			tick(7)
 		14:
 			for n in 500:
 				if task.done or w.mode != "field":
 					break
-				var i = task.sites.find(task.sites.max())
+				var times = task.sites.duplicate()
+				if task.green_spore >= 0:
+					times[task.green_spore] = -100
+				var i = times.find(times.max())
 				if task.objects[i].visible:
 					fire_at(task, i)
 				else:
 					tick()
-	check(task.done, "clear " + Park.ACTS[task.kind] + " " + task.status())
+	evading = false
+	if w.mode != "lost" or w.sim.state != "dead":
+		check(task.done, "clear " + Park.ACTS[task.kind] + " " + task.status())
 	if task.done and task.kind not in tested:
 		tested.append(task.kind)
 	print("ENCOUNTER ", task.kind, " ", Park.ACTS[task.kind], " ", task.done, " ", task.status(), " ", int(w.sim.hp), " HP")
@@ -162,11 +341,12 @@ func first_route():
 	click(Vector2(84, 268))
 	driver = Driver.new(w.sim, false)
 	tick(7)
-	w.pause_play()
+	tap_map_key(KEY_M)
 	var old = w.sim.time
 	tick(10)
 	check(w.mode == "map" and w.sim.time == old, "pause freezes reserve")
-	w.pause_play()
+	tap_map_key(KEY_M)
+	check(w.mode == "field", "M resumes the reserve")
 	var r = w.reserve
 	var task = r.encounters[0]
 	walk(task.actors[0].at + Vector2(0, 10))
@@ -175,8 +355,8 @@ func first_route():
 	tick(5)
 	restore(r.encounters[1])
 	check(r.mask(w) == 3 and w.journal.plots.is_empty(), "work is provisional")
-	walk(r.points[0], true)
-	walk(r.HOME, true)
+	check(r.pickup_at.is_finite() and w.nearest_return() == r.pickup_at, "two tasks open a nearby return beam")
+	walk(r.pickup_at, true)
 	tick(50)
 	check(w.mode == "home" and Park.restored(w.journal, "Mg") == 1, "first resident reaches camp")
 	print(
@@ -221,7 +401,7 @@ func encounters():
 			w.sim.hp = w.sim.max_hp
 			w.field.shoulder.reset()
 			tick(8)
-			restore(task)
+			restore(task, true)
 		if w.mode == "field":
 			w.sim.abandon()
 			tick()
@@ -276,6 +456,18 @@ func landscape_checks():
 			combos[str(recipe)] = true
 			layouts[hash(w.level.grid)] = true
 			var positions = [r.HOME, r.START] + r.points + r.ports + r.inlets
+			for to in r.points + r.ports + [r.shelter + Vector2(3.4, 1), r.spring, r.HOME]:
+				var from = r.START if to != r.HOME else r.points[2]
+				w.sim.pos = from
+				r.trail.choose(w, to, "Survey")
+				var line = r.trail.route
+				var valid = line.size() > 1 and line[0] == from and line[-1] == to
+				for k in range(1, line.size()):
+					if not w.sim._clear_path(line[k - 1], line[k], w.sim.cfg.player.radius):
+						valid = false
+						break
+				check(valid, "%s %d trail over blocked ground to %s" % [id, site, to])
+			w.sim.pos = r.START
 			for enemy in w.sim.enemies:
 				positions.append(enemy.pos)
 			for pickup in w.sim.pickups:

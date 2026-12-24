@@ -125,6 +125,7 @@ var walk_delta := Vector2.ZERO
 var attack_cooldown := 0.0
 var last_shot := -10.0
 var pistol_heat := 0.0
+var pellet_ends: Array[Vector3] = []
 var overheated := false
 var pending_cast: Dictionary = {}
 var regroup_until := -1.0
@@ -1043,6 +1044,22 @@ func _fire_pistol(mark: Dictionary) -> void:
 			dynamics.teamwork.follow_up(self, mark.target, mark.at)
 	elif mark.surface in ["wall", "floor"]:
 		events.append({"type": "miss", "surface": mark.surface, "at": mark.at - sight_direction() * 0.035, "pistol": true})
+	pellet_ends.clear()
+	if pistol.has("spread"):
+		# The center pellet uses the standard sight trace above. The outer six
+		# stop at terrain independently and never retrigger a companion attack.
+		var eye := eye_position()
+		var forward_ray := sight_direction()
+		var right := forward_ray.cross(Vector3.UP).normalized()
+		var up := right.cross(forward_ray)
+		var pellet := pistol.merged({"damage": 10.0, "knockback": 0.08}, true)
+		for i in 6:
+			var radial := Vector2.from_angle(i * TAU / 6)
+			var dir := (forward_ray + (right * radial.x + up * radial.y) * float(pistol.spread)).normalized()
+			var extra := _enemy_trace(eye, dir, _static_stop(eye, dir, 14.0).distance)
+			pellet_ends.append(extra.at)
+			if not extra.target.is_empty():
+				_hit(extra, eye, pellet, Strike.PISTOL)
 	bond.after_shot(self, not mark.target.is_empty())
 
 

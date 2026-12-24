@@ -14,7 +14,7 @@ const SERVICES = ["Trail scouts", "Medicinal reeds", "Heat sinks", "Wind tunnels
 const PERKS = [
 	"Rare finds appear on your map.",
 	"Start reserve trips with 20 more HP.",
-	"Your pistol cools faster in reserves.",
+	"Your weapon cools faster in reserves.",
 	"Dashes recharge faster in reserves."
 ]
 const WEATHER = ["Salt squalls", "Flash floods", "Falling embers", "Crosswinds"]
@@ -104,21 +104,21 @@ const ACTS = [
 	"Stop the swarm"
 ]
 const CLUES = [
-	"Hold right-click on the stray. Walk it back to the little green arch. Wait if it falls behind.",
-	"Walk through a gold flower, then brush a blue one. Repeat for each flower. Refill if the pollen fades.",
-	"Hold right-click on each of three animals from 8–20 m away. Stand still and give them time to settle.",
-	"Gather the three blue buds at low water. A red ring warns of a surge. Move out or dash through it.",
-	"Follow the gold footprints. Find the wandering animal and keep it in focus for three seconds.",
-	"Pick up the spark at the tall gold spire. Run through three hoops in order. Touch gold to restart.",
-	"Copy the flashes by shooting the stones in order. A wrong shot replays the sequence.",
-	"Shoot the four orbiting amber cores. Aim above the ridge and lead your shots as they move.",
-	"Make all four mirrors gold. Shooting a mirror flips it and its two neighbors. Dark mirrors are blue.",
-	"Dash through each bright hoop before the last one fades. The next hoop lights up in sequence.",
-	"Stand in the nest ring to charge its shield. Drive enemies out of the ring to keep charging.",
-	"Lure the Titan through the two amber rocks. Dash out of its line, or defeat it to free the site.",
-	"Track the red pack. Defeat the leader and its hunters, including the flankers waiting behind it.",
-	"Break the orbiting shield crystals with pistol fire, then bring down the two Shardwings.",
-	"Shoot the red spores before they hit the tree. Stop eight. Three impacts restart the defense."
+	"Study the stray. Lead it to gold, protect it from the ambush, then lead it through the green arch.",
+	"Walk through gold, then blue. Dash through blue to keep pollen or sidestep red and refill.",
+	"Hold right-click while still. Back up for the second and move close for the last. Green means studied.",
+	"Gather three blue buds. Shelter in green or dash through the wave as it reaches you.",
+	"Hold right-click on the wanderer for 3 s. Race to the gold ring before it slips away.",
+	"Collect the gold spark. Run through three lit hoops, then bring it to the green center.",
+	"Shoot in flash order, then in reverse. In reverse, the clock starts with your first correct shot.",
+	"Shoot two moving orbs. Fire from the gold ring for the third, then switch rings for the last.",
+	"Each shot flips three lights. Make all four gold, sidestep red, then match the diamonds.",
+	"Use Space to dash through two lit gates. Shoot the lock and dash through the last two.",
+	"Hold the green ring. Step off the red strips. Defeat the flankers and finish charging.",
+	"Bait a charge through both rocks or defeat the Titan. Breaking one rock strips its armor.",
+	"Watch for flankers. Shoot the violet bloom when the pack gathers around it.",
+	"Break a crystal and sidestep the shards. Break both quickly to stun the fliers.",
+	"Shoot eight spiked spores. Spare the green rings to heal. Dash through the red waves."
 ]
 const SCORE_LABELS = [
 	"Species recorded",
