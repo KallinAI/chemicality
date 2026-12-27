@@ -4,10 +4,12 @@ uniform sampler2D surface_art : source_color, filter_linear_mipmap_anisotropic, 
 uniform sampler2D scree : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D relief_art : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D roughness_art : filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D deposits : filter_linear_mipmap, repeat_enable;
+uniform sampler2D outcrop : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D deposits : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 stone : source_color;
 uniform vec4 mineral_light : source_color;
 uniform int facies;
+uniform bool crossing = false;
 uniform vec3 wreck_at;
 uniform vec2 bow;
 uniform vec3 beacon_at;
@@ -27,10 +29,13 @@ void fragment() {
 	mat2 counter_bearing = mat2(vec2(0.57, -0.82), vec2(0.82, 0.57));
 	vec2 counter_uv = counter_bearing * world.xz * 0.4 + vec2(0.37, 0.71);
 	float patch = smoothstep(-0.7, 0.7, sin(world.x * 0.37 + sin(world.z * 0.21)) * cos(world.z * 0.29));
-	vec3 soil = mix(texture(surface_art, uv).rgb, texture(surface_art, counter_uv).rgb, patch);
-	vec3 bank_rock = texture(scree, world.xz * 0.67).rgb;
-	vec3 normal_a = texture(relief_art, uv).rgb * 2.0 - 1.0;
-	vec3 normal_b = texture(relief_art, counter_uv).rgb * 2.0 - 1.0;
+	float proximity = crossing ? 1.0 - smoothstep(5.0, 29.0, length(VERTEX)) : 0.0;
+	float bias = -0.39 * proximity;
+	patch = mix(patch, smoothstep(0.20, 0.80, patch), proximity);
+	vec3 soil = mix(texture(surface_art, uv, bias).rgb, texture(surface_art, counter_uv, bias).rgb, patch);
+	vec3 bank_rock = texture(scree, world.xz * 0.67, bias).rgb;
+	vec3 normal_a = texture(relief_art, uv, bias).rgb * 2.0 - 1.0;
+	vec3 normal_b = texture(relief_art, counter_uv, bias).rgb * 2.0 - 1.0;
 	float scanned_roughness = mix(texture(roughness_art, uv).r, texture(roughness_art, counter_uv).r, patch);
 	float macro = 0.5 + 0.18 * sin(world.x * 0.19 + sin(world.z * 0.14));
 	// Green is the surveyed bank proximity. Fallen fragments collect beside
@@ -49,11 +54,22 @@ void fragment() {
 	vec2 slope = mix(slope_a,slope_b,patch);
 	vec3 offset = vec3(slope.x, 0.0, slope.y);
 	offset -= surface * dot(surface, offset);
-	NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * offset * 0.72);
+	NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * offset * (0.72 + (facies == 0 ? 0.13 : 0.43) * proximity));
 	float wet = 0.0;
 	vec3 glow = vec3(0.0);
 	vec2 basin_uv = world.xz + vec2(patch, macro) * 0.65;
-	vec3 veins = texture(deposits, basin_uv * 0.117).rgb;
+	vec2 seam_uv = basin_uv * 0.117;
+	if (crossing) {
+		seam_uv = bearing * basin_uv * 0.16 + 0.018 * sin(basin_uv.yx * vec2(2.1, 3.4));
+	}
+	vec3 veins = texture(deposits, seam_uv, bias).rgb;
+	if (crossing) {
+		// Bright, narrow mineral cores with a little of the surrounding wash.
+		// Soften their transition as they approach a pixel in width.
+		vec3 width = vec3(0.17) + 0.65 * fwidth(veins);
+		vec3 core = smoothstep(vec3(0.51) - width, vec3(0.51) + width, veins);
+		veins = mix(veins, core, 0.82 * proximity);
+	}
 	float pocket = macro + 0.19 * patch + 0.13 * soil_value;
 	if (facies == 0) {
 		// A dark undercut to each plate, with a raised white salt lip.
@@ -125,7 +141,7 @@ void fragment() {
 		glow = light * (edge * 0.19 + wet * (0.58 * sky + veins.b * 0.34 + (marsh ? 0.0 : 0.23)));
 	}
 	if (facies == 3 || facies == 6) {
-		NORMAL = normalize(mix(NORMAL, mat3(VIEW_MATRIX) * surface, wet * 0.89));
+		NORMAL = normalize(mix(NORMAL, mat3(VIEW_MATRIX) * surface, wet * (0.89 - 0.44 * proximity)));
 	}
 	// Wind sorts dark grains into meandering seams below the outcrops.
 	float channel = world.x * 0.19 + 2.3 * macro + 0.9 * sin(world.z * 0.43 + patch) + 0.54 * soil_value;
@@ -168,6 +184,43 @@ void fragment() {
 		tone *= mix(vec3(1.0),vec3(0.58,0.76,0.96),COLOR.r);
 	}
 	tone *= (1.0 - 0.38 * bank * bank) * (1.0 - 0.57 * contact);
+	if (crossing) {
+		// Fine grains wash down the middle of the trail. Break up its
+		// shoulders with the same gravel scan used on the exposed rock.
+		float grit = clamp((soil_value - 0.26) * 1.6 + (fragments - 0.33) * 0.56, -0.55, 0.55);
+		float road = smoothstep(0.22, 0.82, COLOR.b + grit * 0.34 + patch * 0.09);
+		float bank_light = 1.0 - smoothstep(0.06, 0.48, COLOR.b);
+		float bare = (1.0 - bank) * (1.0 - 0.82 * wet);
+		tone *= 0.84 + 0.29 * road + 0.23 * grit * bare;
+		tone = mix(tone, rubble * 0.68, bank_light * 0.34 * bare);
+		if (facies == 6) {
+			vec3 slate = mix(vec3(0.084, 0.112, 0.225), vec3(0.28, 0.31, 0.43), road);
+			tone = mix(tone, slate * (0.81 + 0.64 * grit + 0.12 * patch), 0.86);
+			tone *= 1.0 - 0.43 * bank - 0.48 * contact;
+			glow = glow * (0.93 - road * 0.65) + tone * vec3(0.11, 0.14, 0.24);
+			wet = 0.44 + 0.27 * (1.0 - road);
+		}
+		// The same bedrock breaks through the gravel at a larger scale.
+		// Keep fine stone visible through the tint without sharpening pools.
+		vec3 luma = vec3(0.30, 0.56, 0.14);
+		vec2 shelf_uv = counter_bearing * world.xz * 0.206 + 0.12 * vec2(macro, patch);
+		vec3 shelf = texture(outcrop, shelf_uv, bias).rgb;
+		float shelf_value = dot(shelf, luma);
+		float broad = dot(texture(outcrop, shelf_uv, 3.2).rgb, luma);
+		float cut = (shelf_value - broad) / max(0.15, broad);
+		float grains = (soil_value - 0.34) * 0.85 + 0.25 * (fragments - 0.33);
+		float ridge = clamp(1.0 + cut * 1.17 + grains, 0.50, 1.51);
+		float dry = (facies == 5 || facies == 7) ? 1.0 - wet : 1.0;
+		// Sunlit salt is already close to white. Let the blue joints and
+		// larger plates carry the contrast there instead of every grain.
+		float contrast = facies == 0 ? 0.36 : (facies == 1 ? 0.71 : 0.93);
+		float detail = mix(1.0, ridge, proximity * dry * contrast);
+		tone *= detail;
+		glow *= mix(1.0, detail, 0.64);
+		if (facies == 2) {
+			glow += shelf * vec3(0.058, 0.066, 0.088) * detail * (1.0 - 0.46 * bank);
+		}
+	}
 	ALBEDO = tone;
 	// Broaden the reflection at grazing angles so the route stays visible
 	// when the low sun lines up with the player on a glassy terrace.

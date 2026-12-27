@@ -5,6 +5,7 @@ const Profile = preload("res://scripts/stages/progress.gd")
 const Course = preload("res://scripts/stages/course.gd")
 const Squad = preload("res://scripts/stages/squad.gd")
 const View = preload("res://scripts/stages/view.gd")
+const Tracer = preload("res://scripts/stages/tracer.gd")
 const Gear = preload("res://scripts/wilds/gear.gd")
 const Packs = preload("res://scripts/scavenge/wild_packs.gd")
 const MINT = Color("#85f9d0")
@@ -18,6 +19,7 @@ var level
 var course
 var squad
 var gear
+var tracer: Tracer
 var trip := {}
 var profile
 var ui
@@ -138,10 +140,16 @@ func prepare():
 	params.requested_at = Time.get_ticks_usec()
 	params.light_field = false
 	params.crossing = true
+	params.trails = [course.path] + course.forks
 	await get_tree().process_frame
 	field = load("res://scripts/screens/scavenge.gd").new()
 	field.main = self
 	field.params = params
+	# Mac OpenGL also compiles the first visible variant synchronously.
+	# Share the small loading viewport used by WebGL before the player moves.
+	if OS.has_feature("macos") and DisplayServer.get_name() != "headless":
+		field.prepare_web_draws = true
+	field.field_built.connect(_outfit, CONNECT_ONE_SHOT)
 	field.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(field)
 	move_child(ui, -1)
@@ -155,15 +163,22 @@ func prepare():
 	while field.overlay.deploy.disabled:
 		await get_tree().process_frame
 	field.set_process(false)
-	course.decorate(self)
-	squad.place(self)
-	gear.fit_weapon(self, profile.gun)
 	field._set_world_rendering(true)
 	mode = "lost" if retry else ("shop" if profile.clears else "start")
 	busy = false
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("window.chemicalityStagesReady=true")
 	print("CROSSING READY ", profile.clears + 1, " ", mode)
+
+
+func _outfit():
+	course.decorate(self)
+	squad.place(self)
+	gear.fit_weapon(self, profile.gun)
+	tracer = Tracer.new()
+	field.world.add_child(tracer)
+	if field.prepare_web_draws:
+		tracer.prepare_sample()
 
 
 func enter():
@@ -185,9 +200,6 @@ func enter():
 	field._begin()
 	field.hud.hide()
 	field.call_trail.hide()
-	field.effects_layer.draw.disconnect(field._draw_effects)
-	field.effects_layer.reparent(field)
-	field.effects_layer.draw.connect(shot)
 	field.locked = false
 	lock_requested = Time.get_ticks_msec()
 	mode = "field"
@@ -195,11 +207,6 @@ func enter():
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if profile.clears == 0 and profile.found.is_empty():
 		say("Reach the far gate   ·   Follow the green posts")
-
-
-func shot():
-	if sim.time - sim.last_shot < .11:
-		field._draw_pistol_shot(gear.TINT[gear.gun])
 
 
 func say(text, tint := MINT):
@@ -222,6 +229,7 @@ func advance(dt):
 	pace(dt)
 	field.locked = false
 	field._process(dt)
+	tracer.step(field, gear)
 	if sim.state == "playing":
 		if sim.caches > caches:
 			caches = sim.caches

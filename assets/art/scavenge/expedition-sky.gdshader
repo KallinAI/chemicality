@@ -6,6 +6,7 @@ uniform vec4 atmosphere : source_color;
 uniform vec3 sun_direction;
 uniform float cloud_cover;
 uniform int habitat;
+uniform bool crossing = false;
 uniform vec4 haze : source_color;
 uniform vec4 ground_color : source_color;
 uniform vec3 moon_dir = vec3(-0.86,0.34,-0.39);
@@ -189,17 +190,38 @@ void sky() {
 	} else if (habitat == 5) {
 		float fringe = dot(ray,right)*12.0 + ray.y*4.8;
 		float shafts = pow(0.5 + 0.5*sin(fringe*3.0+cos(fringe)),4.0);
-		sky_color += vec3(0.36,0.44,0.25) * shafts * (0.26 + 0.74*vapor.b) * smoothstep(0.09,0.36,altitude);
+		sky_color += vec3(0.36,0.44,0.25) * (crossing ? 0.25 : 1.0) * shafts * (0.26 + 0.74*vapor.b) * smoothstep(0.09,0.36,altitude);
 		cloud_light *= vec3(0.69,0.92,0.73);
 		cover *= 0.78;
 	} else if (habitat == 6) {
-		float az = atan(dot(ray,right), dot(ray,moon));
-		float hem = 0.247 + 0.058*sin(5.0*az) + 0.043*cos(11.0*az);
-		sky_color *= vec3(0.64,0.57,0.93);
-		sky_color += curtain(az, altitude - hem, vec3(0.04,0.98,0.82),vec3(0.30,0.03,0.84));
-		sky_color += curtain(az+0.63, altitude - 0.34 + 0.047*cos(7.0*az), vec3(0.88,0.13,0.64),vec3(0.13,0.12,0.67));
-		sky_color += night * 0.85*smoothstep(0.11,0.36,altitude);
-		cover *= 0.31;
+		if (crossing) {
+			// Irregular, folded ribbons above a cooler band of mist.
+			float az = atan(dot(ray,right), dot(ray,moon));
+			float fold = sin(az * 5.0 + 1.2 * cos(az * 4.0)) + 0.34 * sin(az * 16.0);
+			float veil = smoothstep(0.06, 0.32, altitude);
+			float high = 0.30 + 0.064 * fold + 0.033 * (wisps - 0.5);
+			float rays = 0.47 + 0.45 * vapor.g + 0.21 * cos(az * 59.0 + 1.4 * fold);
+			vec3 polar = mix(vec3(0.48,0.34,0.69), vec3(0.028,0.055,0.155), smoothstep(0.0,0.37,altitude));
+			polar += night * (0.09 + 0.85 * veil);
+			polar += vec3(0.38,0.19,0.29) * exp(-abs(altitude-0.06)*10.0) * (0.42 + vapor.g);
+			polar += curtain(az, altitude - high, vec3(0.07,0.89,0.83), vec3(0.13,0.26,0.87)) * rays;
+			polar += curtain(az+0.68, altitude - 0.37 + 0.083*cos(5.0*az+0.4*fold), vec3(0.78,0.29,0.68), vec3(0.23,0.12,0.67)) * (0.33 + vapor.r);
+			polar += vec3(0.08, 0.12, 0.19) * exp(-dot(disc,disc)*0.44);
+			if (dot(ray,moon) > 0.90) {
+				polar = satellite(polar,disc*1.39,vec3(0.90,0.92,1.0),-0.48);
+			}
+			sky_color = mix(sky_color,polar,smoothstep(-0.06,0.0,ray.y));
+			cloud_light = vec3(0.60,0.51,0.84) * (0.5 + vapor.g);
+			cover = cover * 0.76 + 0.28 * vapor.b * (1.0 - veil);
+		} else {
+			float az = atan(dot(ray,right), dot(ray,moon));
+			float hem = 0.247 + 0.058*sin(5.0*az) + 0.043*cos(11.0*az);
+			sky_color *= vec3(0.64,0.57,0.93);
+			sky_color += curtain(az, altitude - hem, vec3(0.04,0.98,0.82),vec3(0.30,0.03,0.84));
+			sky_color += curtain(az+0.63, altitude - 0.34 + 0.047*cos(7.0*az), vec3(0.88,0.13,0.64),vec3(0.13,0.12,0.67));
+			sky_color += night * 0.85*smoothstep(0.11,0.36,altitude);
+			cover *= 0.31;
+		}
 	} else if (habitat == 7) {
 		cloud_light = mix(vec3(0.21,0.093,0.19),vec3(0.78,0.71,0.16),vapor.g);
 		sky_color += shower(vec2(dot(ray,right),altitude)) * smoothstep(0.0,0.2,altitude);

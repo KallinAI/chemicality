@@ -36,6 +36,8 @@ func join(w, id, p):
 	var place = flank(w.sim, side, flying)
 	var at = place if p == w.sim.pos and w.sim._clear_path(p, place, .25) else p
 	actor.last_pos = at
+	if flying:
+		actor.shadow.mesh.material.set_shader_parameter("tint", Color(.02, .025, .06, .38))
 	var hue = w.game.type_color(w.game.model(id)["class"]).lightened(.3)
 	fighters.append(
 		{
@@ -97,6 +99,10 @@ func step(w, dt):
 		pet.actor.pose(pet.at, focus, s.time, dt, 0, 0, true, true)
 		if pet.air:
 			pet.actor.position.y = w.level.floor_height(pet.at) + 1.8 + .17 * sin(s.time * 1.9 + pet.side * 1.8)
+			# The airborne rig rises, but its soft shadow stays on the trail.
+			pet.actor.shadow.global_transform = Transform3D(
+				w.level.floor_basis(pet.at).scaled(Vector3.ONE * 1.35), w.level.on_floor(pet.at, .016)
+			)
 		if s.time >= pet.ready:
 			shoot(w, pet)
 

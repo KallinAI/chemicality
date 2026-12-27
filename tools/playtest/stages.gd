@@ -88,12 +88,20 @@ func session():
 	tick(2)
 	check(w.sim.companion.is_empty() and w.sim.support.is_empty() and w.squad.fighters.is_empty(), "no hidden starter")
 	check(w.mode == "field" and w.field._showing_pilot() and not w.field.hud.visible, "third person with clean HUD")
+	check(not w.tracer.visible, "no shot on entry")
+	w.field.keys = {-MOUSE_BUTTON_LEFT: true}
+	tick(2)
+	check(w.tracer.visible and w.tracer.stamp == w.sim.last_shot, "shot follows the weapon clock")
+	w.field.keys.clear()
 	var t = w.sim.time
 	tap(KEY_ESCAPE)
 	w.advance(1.0)
 	check(w.mode == "map" and w.sim.time == t, "Esc pauses immediately")
+	check(w.tracer.visible, "pause freezes the shot")
 	tap(KEY_ESCAPE)
 	check(w.mode == "field", "Esc closes")
+	tick(20)
+	check(not w.tracer.visible, "shot fades after resuming")
 	tap(KEY_M)
 	tap(KEY_M)
 	check(w.mode == "field", "M toggles")
@@ -179,6 +187,9 @@ func team():
 		var above = pet.actor.position.y - w.level.floor_height(pet.at)
 		check(above > 1.55 and above < 2.05 if pet.air else absf(above) < .01, "formation altitude " + pet.id)
 		check(w.level.is_open(w.level.cell_at(pet.at)), "walkable formation")
+		if pet.air:
+			var shadow = pet.actor.shadow.global_position
+			check(shadow.distance_to(w.level.on_floor(pet.at)) < .05, "grounded shadow " + pet.id)
 	var foe = w.sim.enemies[0]
 	var blocked = Vector2.INF
 	for j in range(9):
@@ -215,6 +226,10 @@ func routes():
 		check(dist > previous, "increasing shortest crossing " + str(i))
 		previous = dist
 		check(w.sim.exit_pos() == c.goal and w.sim.pos == c.start, "opposite gates " + str(i))
+		var gate = w.field.world.get_node_or_null("CrossingGate")
+		check(gate and gate.position.is_equal_approx(level.on_floor(c.goal)), "gate at exit " + str(i))
+		check(w.field.beacon_ring == null, "no duplicate extraction beacon")
+		check(w.field.world_view.anisotropic_filtering_level >= Viewport.ANISOTROPY_8X, "terrain filtering")
 		for pt in c.path + c.encounters.values() + c.crates + c.meds:
 			var cell = level.cell_at(pt)
 			check(c.distance[cell.y * c.size + cell.x] >= 0, "reachable " + str([i, pt]))

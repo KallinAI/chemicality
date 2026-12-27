@@ -6,6 +6,7 @@ uniform sampler2D parent_rock : source_color, filter_linear_mipmap_anisotropic, 
 uniform sampler2D relief_art : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 stone : source_color;
 uniform bool surveyed_banks;
+uniform bool crossing = false;
 uniform int facies;
 varying vec3 position_ws;
 varying vec3 normal_ws;
@@ -31,23 +32,27 @@ void fragment() {
 		float alignment = 1.0 - smoothstep(0.28, 0.82, abs(axis - across));
 		across = mix(across, axis, 0.82 * alignment);
 	}
-	vec3 paint = mix(texture(surface_art, face_uv).rgb, texture(surface_art, return_uv).rgb, across);
-	vec3 front = texture(relief_art, face_uv).rgb;
-	vec3 side = texture(relief_art, return_uv).rgb;
+	// Keep the projected face crisp at arm's length. Return to the
+	// ordinary mip chain as the face recedes to keep thin seams steady.
+	float near_face = crossing ? 1.0 - smoothstep(5.0, 32.0, length(VERTEX)) : 0.0;
+	float bias = -0.42 * near_face;
+	vec3 paint = mix(texture(surface_art, face_uv, bias).rgb, texture(surface_art, return_uv, bias).rgb, across);
+	vec3 front = texture(relief_art, face_uv, bias).rgb;
+	vec3 side = texture(relief_art, return_uv, bias).rgb;
 	vec2 a = front.rg * 2.0 - 1.0;
 	vec2 b = side.rg * 2.0 - 1.0;
 	vec3 offset = mix(vec3(a.x, -a.y, a.x * 0.08), vec3(-b.x * 0.08, -b.y, b.x), across);
 	float cavity = mix(front.b, side.b, across);
 	float cap = smoothstep(0.55, 0.95, surface.y) * (face ? 0.20 : 1.0);
-	vec3 bedrock = texture(parent_rock, p.xz * 0.67).rgb;
+	vec3 bedrock = texture(parent_rock, p.xz * 0.67, bias).rgb;
 	paint = mix(paint, bedrock * 0.68, cap * 0.64);
 	offset *= 1.0 - cap;
 	offset -= surface * dot(surface, offset);
-	NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * offset * 0.72);
+	NORMAL = normalize(NORMAL + mat3(VIEW_MATRIX) * offset * (0.72 + 0.49 * near_face));
 	// Fine mineral grain sits beneath the scanned fractures. Its amplitude is
 	// small enough that the broad fracture planes remain legible in sunlight.
 	vec2 grain_uv = vec2(dot(p.xz, vec2(0.81, 0.66)), p.y - dip * 0.4) * 1.35;
-	vec3 grain = texture(parent_rock, grain_uv).rgb;
+	vec3 grain = texture(parent_rock, grain_uv, bias).rgb;
 	float grit = dot(grain, vec3(0.30, 0.56, 0.14));
 	float scanned_value = mix(0.21, dot(paint, vec3(0.30, 0.56, 0.14)), 0.57);
 	vec3 tint = stone.rgb / max(vec3(0.12), vec3(dot(stone.rgb, vec3(0.30, 0.56, 0.14))));
@@ -147,6 +152,23 @@ void fragment() {
 	EMISSION = (glow + stone.rgb * (0.052 * underside)) * shade;
 	// Recesses see cool skylight between the warmer reflected rims.
 	weathered *= mix(vec3(0.65, 0.81, 1.04), vec3(1.0), smoothstep(0.47, 0.98, shade));
+	if (crossing) {
+		// Reapply the fracture edges after the habitat tint. Comparing with
+		// a coarser mip leaves the large light and dark planes intact.
+		vec3 broad = mix(texture(surface_art, face_uv, 2.8).rgb, texture(surface_art, return_uv, 2.8).rgb, across);
+		broad = mix(broad, bedrock * 0.68, cap * 0.64);
+		vec3 luma = vec3(0.30, 0.56, 0.14);
+		float edge = dot(paint - broad, luma) / max(0.15, dot(broad, luma));
+		float fracture = clamp(1.0 + edge * 1.54 + (grit - 0.38) * 0.38 - recess * 0.24, 0.41, 1.68);
+		float detail = mix(1.0, fracture, near_face * (facies == 1 ? 0.76 : 1.0));
+		weathered *= detail;
+		// Light scattered by the sky still picks up rock structure in shade.
+		vec3 fill = mix(paint, stone.rgb, 0.42) * vec3(0.093, 0.12, 0.17);
+		if (facies == 2) {
+			fill += paint * vec3(0.06, 0.09, 0.14);
+		}
+		EMISSION = (EMISSION + fill * shade * cavity) * detail;
+	}
 	ALBEDO = weathered;
 	float mica = smoothstep(0.72, 0.87, grit) * smoothstep(0.56, 0.83, cavity);
 	ROUGHNESS = clamp(0.89 + recess * 0.09 - grit * 0.14 - mica * 0.23, 0.47, 0.98);

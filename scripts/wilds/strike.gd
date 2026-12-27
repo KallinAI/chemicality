@@ -27,6 +27,10 @@ func begin(w, source, stage, seconds):
 	plane.size = Vector2.ONE
 	plane.subdivide_width = 24
 	plane.subdivide_depth = 24 if speed > 0 else 4
+	if w.field.params.get("crossing", false):
+		# Keep the edges of danger zones visible across ramp transitions.
+		plane.subdivide_width = 64
+		plane.subdivide_depth = 64 if speed > 0 else 12
 	var material = ShaderMaterial.new()
 	material.shader = preload("res://scripts/wilds/strike.gdshader")
 	material.set_shader_parameter("grade", w.level.grade_parameters())

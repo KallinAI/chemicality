@@ -34,6 +34,7 @@ static var _field_fabric: ShaderMaterial
 var ground := SurfaceTool.new()
 var grove := AlienGrove.new()
 var approach := Vector2.RIGHT
+var trails: Array = []
 # Keep individual wall uploads small and let the renderer cull unseen chambers.
 const SECTOR_CELLS := 10
 var wall_sectors: Dictionary[Vector2i, SurfaceTool] = {}
@@ -73,6 +74,30 @@ func populate(scene: Node3D, level: Level, tid: String, seed: int, prep: FieldPr
 	await EnvironmentDetail.populate(scene, level, seed, rock, prep)
 
 
+# Store distance to the nearest trail in the unused blue vertex channel.
+# Visit only cells near a segment, once at load time. Keep the collision
+# surface, the cliff shading and fields without trails unchanged.
+func _trail_weights(level: Level) -> PackedFloat32Array:
+	var weights := PackedFloat32Array()
+	var stride := level.size + 1
+	weights.resize(stride * stride)
+	for i in trails.size():
+		var line: Array = trails[i]
+		var extent := 5.5 if i == 0 else 3.9
+		for j in range(1, line.size()):
+			var a: Vector2 = line[j - 1]
+			var b: Vector2 = line[j]
+			var lo := Vector2i(((a.min(b) - Vector2.ONE * extent) / level.cell_size).floor()).maxi(0)
+			var hi := Vector2i(((a.max(b) + Vector2.ONE * extent) / level.cell_size).ceil()).mini(level.size)
+			for y in range(lo.y, hi.y + 1):
+				for x in range(lo.x, hi.x + 1):
+					var pt := Vector2(x, y) * level.cell_size
+					var dist := pt.distance_to(Geometry2D.get_closest_point_to_segment(pt, a, b))
+					var index := y * stride + x
+					weights[index] = maxf(weights[index], 1.0 - dist / extent)
+	return weights
+
+
 func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 	var slot := maxi(0, Visuals.ORDER.find(tid))
 	ground.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -103,6 +128,7 @@ func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 	var stride := level.size + 1
 	var floor_vertices := PackedVector3Array()
 	var floor_shades := PackedColorArray()
+	var track := _trail_weights(level)
 	for y in stride:
 		if not await prep.checkpoint():
 			return
@@ -116,7 +142,7 @@ func survey_canyon(level: Level, tid: String, prep: FieldPreparation) -> void:
 				var a := smoothstep(-0.35, 1.35, reliefs[cast] - heights[row])
 				var b := smoothstep(-0.35, 1.35, reliefs[cast - 1] - heights[row])
 				shade = maxf(shade, lerpf(a, b, weights[row]))
-			floor_shades.append(Color(shade, 1.0 - openings * 0.25, 0.0))
+			floor_shades.append(Color(shade, 1.0 - openings * 0.25, track[y * stride + x]))
 			at += 1
 	var quad := PackedVector3Array()
 	quad.resize(4)
@@ -233,17 +259,19 @@ static func _facing(a: Vector3, b: Vector3, c: Vector3) -> Vector3:
 	return Vector3.UP if normal.is_zero_approx() else normal
 
 
-static func _canyon_material(slot: int, accent: Color, wreck_at: Vector2, exit_at: Vector2, floor_surface := false) -> ShaderMaterial:
+func _canyon_material(slot: int, accent: Color, wreck_at: Vector2, exit_at: Vector2, floor_surface := false) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = SEDIMENT if floor_surface else CANYON
 	var base: Color = FieldLighting.ROCK_COLORS[slot]
 	var art := Visuals.canyon_art(slot)
 	mat.set_shader_parameter("facies",slot)
+	mat.set_shader_parameter("crossing", not trails.is_empty())
 	mat.set_shader_parameter("relief_art", GROUND_NORMAL if floor_surface else Visuals.texture(art.relief))
 	mat.set_shader_parameter("surface_art", GROUND_SCAN if floor_surface else Visuals.texture(art.cliff))
 	if floor_surface:
 		mat.set_shader_parameter("roughness_art", GROUND_ROUGHNESS)
 		mat.set_shader_parameter("scree", Visuals.texture(art.bedrock))
+		mat.set_shader_parameter("outcrop", Visuals.texture(art.cliff))
 		mat.set_shader_parameter("deposits", preload("res://assets/art/scavenge/field/province-deposits.jpg"))
 		mat.set_shader_parameter("mineral_light", accent)
 		mat.set_shader_parameter("wreck_at", Vector3(wreck_at.x, 0.55, wreck_at.y))

@@ -1,6 +1,9 @@
 extends Control
 ## Both field views share one simulation and project the same line of sight.
 
+## Let a mode populate its own scenery before the browser rehearses materials.
+signal field_built
+
 const Perf = preload("res://scripts/performance.gd")
 const UI = preload("res://scripts/ui.gd")
 const FieldCues = preload("res://scripts/scavenge/field_cues.gd")
@@ -76,6 +79,7 @@ var stalled_time := 0.0
 var fast_frames := 0
 var recovery_time := 0.0
 var resolution_limit := 1.0
+var resize_pending := false
 var field_environment: Environment
 var world_view: SubViewport
 var world: Node3D
@@ -264,6 +268,7 @@ func _prepare_field(tid: String, briefing: Briefing) -> void:
 	var builder := Terrain.new()
 	builder.grove.reduced_detail = params.light_field
 	builder.approach = sim.forward()
+	builder.trails = params.get("trails", [])
 	await builder.survey_canyon(sim.level, tid, preparation)
 	if preparation.cancelled:
 		return
@@ -282,7 +287,8 @@ func _prepare_field(tid: String, briefing: Briefing) -> void:
 		if not await preparation.checkpoint():
 			return
 		_enemy_sprite(sim.enemies[i])
-	_beacon()
+	if not params.get("crossing", false):
+		_beacon()
 	_attack_relays()
 	if sim.working_route():
 		_map_route(sim.level.cell_at(sim.pos))
@@ -345,6 +351,7 @@ func _prepare_field(tid: String, briefing: Briefing) -> void:
 	pilot.hide()
 	world.add_child(pilot)
 	_sync_world(0.0)
+	field_built.emit()
 	if prepare_web_draws:
 		await _warm_web_field()
 		if preparation.cancelled:
@@ -375,15 +382,28 @@ func _prepare_field(tid: String, briefing: Briefing) -> void:
 
 # --- 3D world -----------------------------------------------------------------
 
+func _display_scale() -> float:
+	var drawable := Vector2(get_window().size) / SCREEN_SIZE
+	return clampf(minf(drawable.x, drawable.y), 1.0, 3.0)
+
+
+func _resized_field() -> void:
+	resize_pending = true
+
+
 func _build_world_view(tid: String) -> Vector2i:
 	var container := SubViewportContainer.new()
 	# Sample the 3D view finely enough to resolve shale edges and narrow foliage
 	# beside the full-resolution HUD. Gameplay coordinates stay in logical pixels.
-	var drawable := Vector2(get_window().size) / SCREEN_SIZE
-	resolution_limit = clampf(minf(drawable.x,drawable.y), 1.0, 3.0)
+	resolution_limit = _display_scale()
 	stalled_time = 0.0
 	var light_start: bool = params.light_field
 	var render_scale := 1.0 if light_start else minf(resolution_limit, 2.0)
+	if params.get("crossing", false):
+		# Start at the display resolution (up to 1080p). The usual frame
+		# budget can step down from here on smaller GPUs.
+		render_scale = resolution_limit
+		get_window().size_changed.connect(_resized_field)
 	var render_size := Vector2i(SCREEN_SIZE * render_scale)
 	container.stretch = false
 	container.scale = SCREEN_SIZE / Vector2(render_size)
@@ -393,6 +413,8 @@ func _build_world_view(tid: String) -> Vector2i:
 	add_child(UI.place(container, 0, 0, render_size.x, render_size.y))
 	move_child(container, 0)
 	world_view = SubViewport.new()
+	if params.get("crossing", false):
+		world_view.anisotropic_filtering_level = Viewport.ANISOTROPY_8X
 	# Only shader preparation draws here until the first playable view is ready.
 	world_view.size = Vector2i(160, 90)
 	world_view.msaa_3d = Viewport.MSAA_DISABLED if light_start else Viewport.MSAA_2X
@@ -412,7 +434,8 @@ func _build_world_view(tid: String) -> Vector2i:
 			_web_lighting = {"shadows": shadows, "occlusion": occlusion}
 		shadows = _web_lighting.shadows
 		occlusion = _web_lighting.occlusion
-	field_environment = FieldLighting.build(world, maxi(0, Visuals.ORDER.find(tid)), sim.forward(), shadows)
+	var climate := maxi(0, Visuals.ORDER.find(tid))
+	field_environment = FieldLighting.build(world, climate, sim.forward(), shadows, params.get("crossing", false))
 	field_environment.ssao_enabled = occlusion
 	camera = Camera3D.new()
 	camera.fov = BASE_FOV
@@ -593,7 +616,9 @@ func _add_web_effect_samples(samples: Node3D) -> void:
 	# visible surface in the prewarm before the companion model arrives.
 	var sculpt_skin := ShaderMaterial.new()
 	sculpt_skin.shader = WildView.SCULPT_SKIN
-	var materials := [sculpt_skin, beacon_signal]
+	var materials := [sculpt_skin]
+	if beacon_signal != null:
+		materials.append(beacon_signal)
 	for i in materials.size():
 		Perf.mark("scavenge.warm_effect", {"effect": ["sculpt_skin", "beacon"][i]})
 		var sample := MeshInstance3D.new()
@@ -1872,6 +1897,13 @@ func _track_stall(dt: float) -> bool:
 
 
 func _track_frame_pacing(dt: float) -> void:
+	if resize_pending:
+		resize_pending = false
+		var limit := _display_scale()
+		# Respect any existing frame-rate reduction after a window resize.
+		var current := world_view.size.x / SCREEN_SIZE.x
+		_resize_view(limit if is_equal_approx(current, resolution_limit) else minf(current, limit))
+		resolution_limit = limit
 	frame_window += minf(dt, 0.1)
 	sampled_frames += 1
 	slow_frames += int(dt > 0.020)
@@ -1897,19 +1929,23 @@ func _track_frame_pacing(dt: float) -> void:
 		elif recovered and world_view.msaa_3d == Viewport.MSAA_DISABLED:
 			world_view.msaa_3d = Viewport.MSAA_2X
 			scale_factor = current_scale
-		var target := Vector2i(SCREEN_SIZE * scale_factor)
-		if target != world_view.size:
-			world_view.size = target
-			if field_environment != null and not prepare_web_draws:
-				field_environment.ssao_enabled = scale_factor >= 1.5
-			var container := world_view.get_parent() as SubViewportContainer
-			container.size = target
-			container.scale = SCREEN_SIZE / Vector2(target)
+		_resize_view(scale_factor)
 		recovery_time = 0.0
 	frame_window = 0.0
 	sampled_frames = 0
 	slow_frames = 0
 	fast_frames = 0
+
+
+func _resize_view(scale_factor: float) -> void:
+	var target := Vector2i(SCREEN_SIZE * scale_factor)
+	if target != world_view.size:
+		world_view.size = target
+		if field_environment != null and not prepare_web_draws:
+			field_environment.ssao_enabled = scale_factor >= 1.5
+		var container := world_view.get_parent() as SubViewportContainer
+		container.size = target
+		container.scale = SCREEN_SIZE / Vector2(target)
 
 
 func _set_world_rendering(running: bool) -> void:
@@ -2285,9 +2321,10 @@ func _react(ev: Dictionary) -> void:
 		"extract_start":
 			_refresh_relays()
 			sfx.play("extract", 0.7)
-			beacon_ring.hide()
-			hold_ring = Terrain.ground_light(sim.exit_pos(), float(sim.cfg["extraction"]["hold_radius"]), Color(SHOT_COLOR, 0.75), true, sim.level)
-			world.add_child(hold_ring)
+			if beacon_ring != null:
+				beacon_ring.hide()
+				hold_ring = Terrain.ground_light(sim.exit_pos(), float(sim.cfg["extraction"]["hold_radius"]), Color(SHOT_COLOR, 0.75), true, sim.level)
+				world.add_child(hold_ring)
 		"wave":
 			sfx.play("spawn")
 		"wild_seen":
@@ -2579,12 +2616,13 @@ func _sync_world(dt: float) -> void:
 			var material := mark.mesh.material as ShaderMaterial
 			material.set_shader_parameter("fuse_remaining", clampf(float(fuse["fuse"]) / float(sim.rule["fuse"]), 0.0, 1.0))
 	# The dish is a moving occluder. Use the orientation that will be drawn this frame.
-	var beacon_mat := beacon_ring.mesh.material as ShaderMaterial
-	var charge := clampf(sim.extract_progress / float(sim.cfg["extract_seconds"]), 0.0, 1.0)
-	beacon_signal.set_shader_parameter("phase", sim.time)
-	beacon_signal.set_shader_parameter("charge", charge)
-	beacon_dish.rotation.y = sim.time * 0.63 + charge * TAU
-	beacon_mat.set_shader_parameter("tint", Color(SHOT_COLOR, 0.58 + sin(sim.time * 3.0) * 0.10 + charge * 0.31))
+	if beacon_ring != null:
+		var beacon_mat := beacon_ring.mesh.material as ShaderMaterial
+		var charge := clampf(sim.extract_progress / float(sim.cfg["extract_seconds"]), 0.0, 1.0)
+		beacon_signal.set_shader_parameter("phase", sim.time)
+		beacon_signal.set_shader_parameter("charge", charge)
+		beacon_dish.rotation.y = sim.time * 0.63 + charge * TAU
+		beacon_mat.set_shader_parameter("tint", Color(SHOT_COLOR, 0.58 + sin(sim.time * 3.0) * 0.10 + charge * 0.31))
 	_present_camera(dt)
 	var frustum: Array[Plane] = []
 	var time := sim.time

@@ -9,6 +9,8 @@
 //   node tools/web/browser_bench.mjs split                         start both games and verify their guest saves
 //   node tools/web/browser_bench.mjs input                         camp, Set Out, pointer lock, walk and turn
 //
+// Add --combat to stages to measure walking and firing after a fresh reload.
+// --captures=DIR saves PNGs. Add --webp for smaller DevTools messages at large viewport sizes.
 // Options: --site=https://vanillak.games tests the live site instead of serving export/site;
 // --cpu=4 throttles the CPU; --size=1280,720; --trace-shaders logs each WebGL program link over 6 ms
 // with its defines. Use a fresh profile each run (the default): caches hide first-run stalls.
@@ -28,7 +30,7 @@ const args = Object.fromEntries(process.argv.slice(3).map((a) => {
 }));
 const mode = process.argv[2];
 if (!['scavenge', 'split', 'input', 'wilds', 'stages'].includes(mode)) {
-  console.error('usage: browser_bench.mjs scavenge|split|input|wilds|stages [--chapters=1,2,14] [--site=URL] [--cpu=N] [--size=W,H] [--trace-shaders]');
+  console.error('usage: browser_bench.mjs scavenge|split|input|wilds|stages [--chapters=1,2,14] [--site=URL] [--cpu=N] [--size=W,H] [--trace-shaders] [--combat] [--captures=DIR] [--webp]');
   process.exit(2);
 }
 const size = String(args.size || '1280,720');
@@ -185,8 +187,9 @@ Object.defineProperty(window,'VanillaKRunLogs',{configurable:true,set(v){v.recor
   };
   const capture = async (name) => {
     if (!args.captures) return;
-    const {data} = await call('Page.captureScreenshot', {format: 'png'});
-    writeFileSync(join(args.captures, name + '.png'), Buffer.from(data, 'base64'));
+    const encoding = args.webp ? {format: 'webp', quality: 97} : {format: 'png'};
+    const {data} = await call('Page.captureScreenshot', encoding);
+    writeFileSync(join(args.captures, name + '.' + encoding.format), Buffer.from(data, 'base64'));
   };
   await call('Page.bringToFront');
   await call('Emulation.setFocusEmulationEnabled', {enabled: true});
@@ -259,6 +262,36 @@ Object.defineProperty(window,'VanillaKRunLogs',{configurable:true,set(v){v.recor
     await wait(650);
     await capture('stage-reload');
     if (!(await locked())) throw new Error('Crossing did not reload');
+    if (args.combat) {
+      // Keep screenshot readbacks out of the frame timing window.
+      await evaluate(`window.sample = {start:performance.now(), frames:[], active:true};
+        requestAnimationFrame(function record(t) {
+          if (!sample.active) return;
+          if (sample.prev) sample.frames.push(t - sample.prev);
+          sample.prev = t;
+          requestAnimationFrame(record);
+        })`);
+      await key('w', 'KeyW', 87, true);
+      await wait(1850);
+      const fire = (down) => call('Input.dispatchMouseEvent', {
+        type: down ? 'mousePressed' : 'mouseReleased', button:'left', buttons: down ? 1 : 0,
+        x: width / 2, y: height / 2, clickCount: 1});
+      await fire(true);
+      await wait(1590);
+      await key('w', 'KeyW', 87, false);
+      await wait(1010);
+      await fire(false);
+      const combat = await evaluate(`(() => {
+        sample.active = false;
+        const times = sample.frames.sort((a,b) => a-b);
+        const n = times.length;
+        return {frames:n, p50_ms:times[Math.floor(n*.5)], p95_ms:times[Math.floor(n*.95)],
+          max_ms:times[n-1], long_tasks:busy.filter(([start]) => start > sample.start)};
+      })()`);
+      console.log('CROSSING COMBAT ' + JSON.stringify(combat));
+      if (combat.frames < 1 || !(await locked())) fail('Combat sample did not finish in the field');
+      await capture('stage-combat');
+    }
     finished = true;
   } else if (mode === 'wilds') {
     const ready = async () => {

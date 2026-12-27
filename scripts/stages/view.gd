@@ -444,7 +444,7 @@ func hud():
 			if Rect2(60, 24, 520, 294).has_point(pixel):
 				label("Approach " + w.game.model_name(animal.id), pixel.x, pixel.y - 6, 9, GOLD, 1, true)
 	elif s.pos.distance_to(w.course.goal) < 26 and w.level.line_of_sight(s.pos, w.course.goal):
-		var spot = w.level.on_floor(w.course.goal, 5.9)
+		var spot = w.level.on_floor(w.course.goal, 7.1)
 		if not w.field.camera.is_position_behind(spot):
 			var pixel = w.field._project(spot)
 			label("Gate", pixel.x, pixel.y, 10, MINT, 1, true)

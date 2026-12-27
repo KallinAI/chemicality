@@ -1,6 +1,7 @@
 extends RefCounted
 ## One unbroken path to the far gate. Side routes meet the main path again.
 const Land = preload("res://scripts/wilds/land.gd")
+const Wayfinding = preload("res://scripts/stages/wayfinding.gd")
 const Art = preload("res://scripts/wilds/landmarks.gd")
 const Strike = preload("res://scripts/wilds/strike.gd")
 const Bloom = preload("res://scripts/wilds/thunderbloom.gd")
@@ -269,18 +270,7 @@ func trap(p, wave):
 
 
 func decorate(w):
-	art.arch(w, goal, path[-2], MINT)
-	# White and mint trail posts point toward the gate on both branches.
-	for line in [path] + forks:
-		for i in range(1, line.size()):
-			var from = line[i - 1]
-			var toward = line[i]
-			var forward = from.direction_to(toward)
-			var length = from.distance_to(toward)
-			for j in ceili(length / 18.0):
-				var p = from + forward * (5.0 + j * 16.0) - forward.orthogonal() * (3.5 if line == path else 2.8)
-				if w.level.is_open(w.level.cell_at(p)):
-					post(w, p, forward, MINT if line == path else GOLD)
+	Wayfinding.new().install(w)
 	for trap in strikes:
 		var root = art.pivot(w, trap.point)
 		art.piece(root, "post", Vector3.UP * .12, Vector3(2.5, .22, 2.5), art.IRON)
@@ -292,17 +282,6 @@ func decorate(w):
 			var flower = Bloom.new()
 			flower.plant(w, art, at, false)
 			flowers.append(flower)
-
-
-func post(w, at, toward, color):
-	var pivot = art.pivot(w, at)
-	pivot.rotation.y = atan2(toward.x, toward.y)
-	art.piece(pivot, "beam", Vector3.UP * .67, Vector3(.23, 1.4, .22), art.IRON)
-	var ink = Color("#09d78d") if color == MINT else Color("#ff9e16")
-	art.piece(pivot, "beam", Vector3.UP * 1.31, Vector3(.32, .36, .27), ink, .52)
-	art.piece(pivot, "beam", Vector3.UP * .95, Vector3(.28, .09, .26), ink, .33)
-	for side in [-1, 1]:
-		art.piece(pivot, "beam", Vector3(.24 * side, .09, 0), Vector3(.14, .085, .9), ink, .45, Vector3(0, -side * .58, 0))
 
 
 func step(w, dt):
