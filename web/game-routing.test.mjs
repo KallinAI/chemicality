@@ -31,11 +31,11 @@ test("Cloudflare routes redirects and both generations of virtual downloads thro
   }
 });
 
-test("each new game has a save and a leaderboard, only defense gets Daily", () => {
+test("only Chain Reaction exposes versioned cloud saves, leaderboards and Daily", () => {
   for (const game of ["chain-reaction", "chemicality", "towers"]) {
     const root = "/api/v2/" + game;
-    assert.equal(isCloudSave(root + "/save"), game !== "towers");
-    assert.equal(isLeaderboard(root + "/leaderboard"), game !== "towers");
+    assert.equal(isCloudSave(root + "/save"), game === "chain-reaction");
+    assert.equal(isLeaderboard(root + "/leaderboard"), game === "chain-reaction");
     assert.equal(isDaily(root + "/daily"), game === "chain-reaction");
   }
 });

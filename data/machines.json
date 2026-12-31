@@ -1,4 +1,0 @@
-{
-  "starters": ["Li", "Ca", "Ne"],
-  "class_defaults": {"alkali": "Li", "alkaline": "Ca", "transition": "Cu", "metalloid": "Ge", "carbon": "Nt", "halogen": "Cl", "noble": "Ne", "radioactive": "Pu"}
-}

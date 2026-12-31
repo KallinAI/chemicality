@@ -1,8 +1,8 @@
 extends Node
-## Ten reusable voices share the baked mono clips across every expedition.
+## Ten reusable voices share the baked mono clips during each stage.
 const Bank = preload("res://scripts/scavenge/sound_bank.gd")
 const FieldPreparation = preload("res://scripts/scavenge/field_preparation.gd")
-const Score = preload("res://scripts/presentation/expedition_score.gd")
+const Score = preload("res://scripts/scavenge/crossing_score.gd")
 var bank: Bank
 var score := Score.new()
 const VOICES := 10
@@ -31,16 +31,8 @@ func prepare_samples(prep: FieldPreparation) -> void:
 				AudioServer.register_stream_as_sample(clip)
 
 
-func start_field(sim, touchdown := false) -> void:
-	score.field(sim.etype, int(sim.mission.get("chapter", 0)), sim.companion.get("type", ""))
-	if touchdown:
-		score.hush()
-		play("descent", 0.90, 1.0)
-
-
-func impact() -> void:
-	score.hush()
-	play("impact", 1.0, 1.0)
+func start_field(sim) -> void:
+	score.field(sim.etype)
 
 
 func pause_field(paused: bool) -> void:
@@ -49,12 +41,10 @@ func pause_field(paused: bool) -> void:
 		voice.stream_paused = paused
 
 
-func end_field(extracted: bool) -> void:
+func end_field() -> void:
 	score.stop()
 	for voice in voices:
 		voice.stop()
-	if extracted:
-		score.return_home()
 
 
 func react(ev: Dictionary) -> void:
@@ -64,33 +54,8 @@ func react(ev: Dictionary) -> void:
 			play("shot", 0.75)
 		"overheat":
 			play("overheat", 0.6)
-		"companion_attack", "hurt", "windup", "ambush", "wave", "fuse":
+		"hurt", "windup":
 			score.hush()
-		"companion_call", "calmed":
-			score.greet(score.partner)
-		"escort_joined":
-			score.rescue()
-		"radio_sent":
-			score.echo_song()
-
-
-func clear_carrier() -> void:
-	score.hush()
-	for voice in voices:
-		if voice.playing and (voice.stream == bank.clips.hull or voice.stream == bank.clips.glass):
-			voice.stop()
-
-
-func tap(index: int) -> void:
-	score.tap(index)
-
-
-func reply() -> void:
-	score.reply()
-
-
-func echo_song() -> void:
-	score.echo_song()
 
 
 func play(name: String, volume := 1.0, pitch := 0.0) -> void:

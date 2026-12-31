@@ -46,4 +46,4 @@ SHA-256 of the supplied archive is
 Build paths and archive timestamps may differ across machines. See
 [Godot's license](LICENSE.txt) and [third-party notices](https://github.com/godotengine/godot/blob/ed1daf0bf001b61586d9930840f2f1394092c079/COPYRIGHT.txt).
 The ZIP stays outside the game pack. Run the [Web checks](../../../docs/WEB_DEPLOYMENT.md)
-and exercise a fresh Scavenge visit in a browser after a rebuild.
+and start a fresh run of The Crossing in a browser after a rebuild.

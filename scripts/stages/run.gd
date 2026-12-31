@@ -6,12 +6,14 @@ const Course = preload("res://scripts/stages/course.gd")
 const Squad = preload("res://scripts/stages/squad.gd")
 const View = preload("res://scripts/stages/view.gd")
 const Tracer = preload("res://scripts/stages/tracer.gd")
-const Gear = preload("res://scripts/wilds/gear.gd")
+const Gear = preload("res://scripts/stages/gear.gd")
 const Packs = preload("res://scripts/scavenge/wild_packs.gd")
 const MINT = Color("#85f9d0")
 const GOLD = Color("#ffcf74")
 const SKY = Color("#78deff")
 const WEB_RELOCK_DELAY_MS = 1500
+# Full-power distance and maximum reach for each weapon, in metres.
+const RANGES = [Vector2(10, 17), Vector2(9, 15), Vector2(16, 23), Vector2(5, 10)]
 var game
 var field
 var sim
@@ -20,23 +22,19 @@ var course
 var squad
 var gear
 var tracer: Tracer
-var trip := {}
 var profile
 var ui
 var wild_packs
-var last_field_load = {}
-var field_decode_usec := 0
 var mode := "loading"
-var source_save
-var source_persist
-var source_config
 var testing := false
 var hint := ""
 var hint_color := MINT
 var hint_left := 0.0
 var stride := 0.0
 var caches := 0
-var lock_requested := 0
+var lock_pending := false
+var lock_wait := 0.0
+var browser_probe: JavaScriptObject
 var lock_denied := false
 var relock_after := 0
 var relock_queued := false
@@ -49,49 +47,40 @@ var missing := ""
 
 func _ready():
 	game = get_node("/root/Game")
-	source_save = game.save
-	source_persist = game.persist
-	source_config = game.scavenge
-	game.persist = false
-	game.save = {"machines": [], "bench": [], "cores": {}, "field_missions": {}, "route": [], "cells": 0}
-	game.scavenge = source_config.duplicate(true)
 	testing = DisplayServer.get_name() == "headless" or "--playtest-stages" in OS.get_cmdline_user_args()
 	profile = Profile.read("" if testing else Profile.SAVE)
+	if OS.has_feature("web"):
+		var window = JavaScriptBridge.get_interface("window")
+		if window.chemicalityBench:
+			# A browser may still own the pointer over a paused map. Let the
+			# local benchmark verify the simulation actually moved and fired.
+			browser_probe = JavaScriptBridge.create_callback(_sample_field)
+			window.chemicalityBench.sample = browser_probe
 	wild_packs = Packs.new()
 	add_child(wild_packs)
 	ui = View.new()
 	ui.w = self
 	add_child(ui)
 	ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var cfg = game.scavenge
-	cfg.guardian = ""
-	cfg.shardwing_roosts = 0
-	cfg.region_rules = {}
-	cfg.rooms = 5
-	cfg.guardian_wake = 12.0
-	cfg.reinforce_every = 99999
-	cfg.extraction = {"hold_radius": 2.65, "waves": []}
-	cfg.extract_seconds = .01
-	cfg.extract_radius = 2.65
-	cfg.tier_hp_step = 0
-	cfg.tier_damage_step = 0
 	prepare()
 
 
+func _sample_field(_args):
+	var probe = JavaScriptBridge.get_interface("window").chemicalityBench
+	probe.mode = mode
+	if mode == "field":
+		probe.elapsed = sim.time
+		probe.travel = sim.pos.distance_to(course.start)
+		probe.shot = sim.last_shot
+		probe.zoom = field.aim_zoom
+
+
 func _exit_tree():
+	if browser_probe != null:
+		JavaScriptBridge.get_interface("window").chemicalityBench.sample = null
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if OS.has_feature("web"):
 		JavaScriptBridge.eval("window.chemicalityStagesReady=false")
-	if game != null and is_instance_valid(game):
-		game.save = source_save
-		game.scavenge = source_config
-		game.persist = source_persist
-
-
-func story():
-	if mode in ["start", "shop", "lost"]:
-		get_tree().set_meta("chemicality_story", true)
-		get_tree().reload_current_scene()
 
 
 func prepare():
@@ -108,11 +97,8 @@ func prepare():
 		field.queue_free()
 		await get_tree().process_frame
 	course = Course.new(profile)
-	game.scavenge.map_size = course.size
-	game.scavenge.sight = 14.0 + course.number * .63
 	squad = Squad.new()
 	gear = Gear.new()
-	trip = {"weapon": profile.gun}
 	stride = 0
 	caches = 0
 	hint_left = 0
@@ -134,13 +120,13 @@ func prepare():
 			busy = false
 			mode = "failed"
 			return
-	var params = game.plan_scavenge(
-		{"region": Course.REGIONS[course.number], "seed": 2287 + course.number * 167, "partner_id": -1, "wild": ""}
-	)
-	params.requested_at = Time.get_ticks_usec()
-	params.light_field = false
-	params.crossing = true
-	params.trails = [course.path] + course.forks
+	var params = {
+		"size": course.size,
+		"sight": 18.0 + minf(5.0, course.number * .8 + course.lap * 2),
+		"seed": 2287 + course.number * 167 + course.lap * 1031,
+		"type": Course.REGIONS[course.number],
+		"trails": [course.path] + course.forks,
+	}
 	await get_tree().process_frame
 	field = load("res://scripts/screens/scavenge.gd").new()
 	field.main = self
@@ -155,12 +141,9 @@ func prepare():
 	move_child(ui, -1)
 	sim = field.sim
 	level = sim.level
-	field.overlay.hide()
-	field.overlay.set_process_input(false)
-	field.banked = true
 	field.set_process_input(false)
 	course.sculpt(self)
-	while field.overlay.deploy.disabled:
+	while not field.ready_to_play:
 		await get_tree().process_frame
 	field.set_process(false)
 	field._set_world_rendering(true)
@@ -188,20 +171,18 @@ func enter():
 	fresh_clear = false
 	if gear.gun != profile.gun:
 		gear.equip(self, profile.gun)
+	sim.weapon_range = RANGES[profile.gun]
 	var ranks = profile.levels
 	sim.max_hp += 25 * ranks[0]
 	sim.hp = sim.max_hp
-	sim.bond.picks.append("Magnet")
 	sim.cfg.player.dash = sim.cfg.player.dash.duplicate()
 	sim.cfg.player.dash.cooldown *= 1.0 - .12 * ranks[5]
 	sim.cfg.pistol.damage *= 1.0 + .18 * ranks[1]
 	sim.cfg.pistol.heat_per_shot *= 1.0 - .15 * ranks[2]
 	squad.deploy(self)
 	field._begin()
-	field.hud.hide()
-	field.call_trail.hide()
-	field.locked = false
-	lock_requested = Time.get_ticks_msec()
+	lock_pending = true
+	lock_wait = 0.0
 	mode = "field"
 	if testing:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -227,7 +208,6 @@ func advance(dt):
 		return
 	hint_left = maxf(0, hint_left - dt)
 	pace(dt)
-	field.locked = false
 	field._process(dt)
 	tracer.step(field, gear)
 	if sim.state == "playing":
@@ -248,7 +228,7 @@ func finish():
 	if mode not in ["field", "map"]:
 		return
 	var safe = sim.state == "extracted"
-	field.sfx.end_field(safe)
+	field.sfx.end_field()
 	field.keys.clear()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	fresh_clear = safe
@@ -266,7 +246,7 @@ func finish():
 		" ",
 		snappedf(sim.time, .1),
 		"s  HP ",
-		roundi(sim.hp),
+		ceili(sim.hp),
 		"  kills ",
 		sim.kills,
 		"  cells ",
@@ -311,16 +291,20 @@ func _process(dt: float) -> void:
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			field.free_look = false
 			relock_queued = false
-			lock_requested = 0
+			lock_pending = false
 		elif field.free_look:
 			if relock_queued and Time.get_ticks_msec() >= relock_after:
 				relock_queued = false
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		else:
-			# Browser lock requests complete asynchronously. Freeze until the request resolves.
-			if OS.has_feature("web") and lock_requested > 0 and Time.get_ticks_msec() - lock_requested < 480:
-				return
-			lock_denied = lock_requested > 0
+			# The browser delivers pointerlockchange between rendered frames.
+			# A single slow first draw must not consume the entire timeout.
+			if OS.has_feature("web") and lock_pending:
+				lock_wait += minf(.05, dt)
+				if lock_wait < 1.0:
+					return
+			lock_denied = lock_pending
+			lock_pending = false
 			pause_play()
 		advance(minf(0.08, dt))
 	ui.queue_redraw()

@@ -1,7 +1,7 @@
 extends Control
 ## The map, prices and roster stay off the playfield.
 const Profile = preload("res://scripts/stages/progress.gd")
-const Art = preload("res://scripts/art.gd")
+const PORTRAITS = preload("res://assets/art/scavenge/squad.png")
 const WHITE = Color("#fcfcf4")
 const DIM = Color("#b6cbd2")
 const MINT = Color("#85f9d0")
@@ -11,11 +11,9 @@ const RED = Color("#ff907d")
 const INK = Color("#08141c")
 const PANEL = Color("#172d39")
 const PLAY = Rect2(29, 247, 167, 32)
-const STORY = Rect2(543, 320, 73, 24)
 const REOPEN = Rect2(29, 287, 167, 24)
 const RESUME = Rect2(333, 261, 132, 30)
 const RESTART = Rect2(475, 261, 130, 30)
-const SHOP_STORY = Rect2(24, 332, 184, 20)
 const NEXT = Rect2(24, 289, 184, 37)
 const TABS = ["Upgrades", "Weapons", "Companions"]
 const TYPES = ["Ground", "Flying"]
@@ -23,6 +21,7 @@ var w
 var confirm = false
 var selected = ""
 var tab = 0
+var pet_group := 0
 var ui_font: Font
 var hovered := Vector2(-100, -100)
 var escape_down = false
@@ -59,6 +58,9 @@ func controls(e):
 			tab = (tab + 1) % 3
 			selected = ""
 			return
+		if w.mode == "shop" and tab == 2 and e.keycode in [KEY_LEFT, KEY_RIGHT]:
+			choose_group(1 - pet_group)
+			return
 	if w.mode == "field":
 		if not (e is InputEventKey and e.keycode == KEY_ESCAPE):
 			w.field._input(e)
@@ -75,8 +77,18 @@ func card(i):
 	return Rect2(239 + i % 2 * 190, 97 + i / 2 * 67, 184, 61)
 
 
+func group_rect(i):
+	return Rect2(239 + 190 * i, 91, 184, 21)
+
+
+func choose_group(i):
+	pet_group = i
+	selected = ""
+	w.hint_left = 0
+
+
 func pet_rect(i):
-	return Rect2(239 + i % 2 * 190, 104 + i / 2 * 51, 184, 47)
+	return Rect2(239 + i % 2 * 190, 118 + i / 2 * 47, 184, 43)
 
 
 func click(at):
@@ -85,8 +97,6 @@ func click(at):
 			w.prepare()
 		else:
 			w.enter()
-	elif w.mode in ["start", "lost"] and STORY.has_point(at):
-		w.story()
 	elif w.mode == "lost" and REOPEN.has_point(at) and w.profile.clears:
 		w.mode = "shop"
 	elif w.mode == "map":
@@ -102,9 +112,6 @@ func click(at):
 		else:
 			confirm = false
 	elif w.mode == "shop":
-		if SHOP_STORY.has_point(at):
-			w.story()
-			return
 		if NEXT.has_point(at):
 			w.enter()
 			return
@@ -124,15 +131,25 @@ func click(at):
 				if card(i).has_point(at) and p.equip(i):
 					w.say(w.gear.NAMES[i] + " equipped")
 		else:
-			for i in Profile.ARRIVALS.size():
-				var id = (Profile.GROUND if i % 2 == 0 else Profile.AIR)[i / 2]
+			for i in TYPES.size():
+				if group_rect(i).has_point(at):
+					choose_group(i)
+					return
+			var group = Profile.GROUND if pet_group == 0 else Profile.AIR
+			for i in group.size():
+				var id = group[i]
 				if not pet_rect(i).has_point(at) or id not in p.found:
 					continue
-				if id not in p.team:
-					selected = "" if id == selected else id
-				elif p.swap(selected, id):
-					w.say(w.game.model_name(selected) + " equipped")
+				w.hint_left = 0
+				if selected != "" and (selected in p.team) != (id in p.team):
+					var recruit = id if selected in p.team else selected
+					var previous = selected if selected in p.team else id
+					if p.swap(recruit, previous):
+						w.say(w.game.model_name(recruit) + " equipped")
 					selected = ""
+				else:
+					selected = "" if id == selected else id
+				return
 
 
 func _draw():
@@ -143,12 +160,12 @@ func _draw():
 			if w.mode == "failed":
 				label("Couldn’t load " + w.missing, 320, 185, 19, WHITE, 1)
 				button(PLAY, "Retry download")
-			elif w.fresh_clear:
-				label("Stage %02d clear" % w.profile.clears, 320, 177, 28, WHITE, 1)
+			elif w.fresh_clear and not w.profile.last.is_empty():
+				label("Stage %02d clear" % (w.profile.last.stage + 1), 320, 177, 28, WHITE, 1)
 				label("Opening the shop…", 320, 207, 10, GOLD, 1)
 			elif w.course:
 				label(w.course.NAMES[w.course.number], 320, 177, 30, WHITE, 1)
-				label("Preparing stage %02d" % (w.profile.clears + 1), 320, 207, 10, DIM, 1)
+				label("Preparing stage %02d" % (w.course.number + 1), 320, 207, 10, DIM, 1)
 		"start", "lost":
 			intro()
 		"shop":
@@ -166,7 +183,7 @@ func intro():
 	var lost = w.mode == "lost"
 	draw_texture_rect(shade, Rect2(0, 0, 463, 360), false)
 	label("C H E M I C A L I T Y     /     T H E   C R O S S I N G", 30, 37, 8, MINT)
-	label("STAGE  %02d" % (w.profile.clears + 1), 30, 91, 11, GOLD)
+	label("STAGE  %02d  /  %02d" % [c.number + 1, Profile.STAGES], 30, 91, 11, GOLD)
 	fit("Try again" if lost else c.NAMES[c.number], 27, 129, 32, 285, WHITE)
 	label(w.failure if lost else "Reach the green gate on the far side.", 30, 157, 12, WHITE)
 	if lost:
@@ -185,12 +202,11 @@ func intro():
 			10,
 			GOLD
 		)
-		label("Spend your cells in the shop after each crossing.", 30, 221, 10, DIM)
+		label("Dash through an attack to charge a chain shot.", 30, 221, 10, DIM)
 	button(PLAY, "Retry stage   ›" if lost else "Start crossing   ›")
 	if lost and w.profile.clears:
 		button(REOPEN, "Back to shop", false)
 	label("WASD   Move     Mouse   Aim & fire     Space   Dash     Esc   Map", 30, 335, 9, WHITE, 0, true)
-	button(STORY, "Story", false)
 
 
 func shop():
@@ -200,7 +216,7 @@ func shop():
 	draw_rect(Rect2(223, 0, 417, 360), Color("#0b1d26"))
 	var won = w.fresh_clear and p.stage() == 0
 	var clear = w.fresh_clear and not p.last.is_empty()
-	label(("CROSSING COMPLETE" if won else ("STAGE %02d   CLEAR" % p.clears)) if clear else "THE CROSSING", 24, 36, 10, GOLD)
+	label(("CROSSING COMPLETE" if won else ("STAGE %02d   CLEAR" % (p.last.stage + 1))) if clear else "THE CROSSING", 24, 36, 10, GOLD)
 	if clear:
 		label("+%d cells" % p.last.earned, 23, 70, 24, WHITE)
 		label("%s    /    %d kills    /    %d found" % [clock(p.last.time), p.last.kills, p.last.bonus], 25, 92, 9, DIM)
@@ -212,13 +228,12 @@ func shop():
 	else:
 		label("%d ground   /   %d flying" % [p.group(false).size(), p.group(true).size()], 24, 116, 10, MINT)
 	draw_line(Vector2(24, 140), Vector2(204, 140), Color("#375360"))
-	label("STAGE  %02d" % (p.clears + 1), 24, 172, 9, MINT)
+	label("STAGE  %02d  /  %02d" % [c.number + 1, Profile.STAGES], 24, 172, 9, MINT)
 	fit(c.NAMES[c.number], 23, 200, 21, 184, WHITE)
 	wrapped(c.NOTES[c.number], 24, 224, 181, 10, DIM)
 	if c.lap > 0:
-		label("Circuit %d   ·   Stronger packs" % (c.lap + 1), 24, 274, 9, GOLD)
+		label("Circuit %d   ·   New pack positions" % (c.lap + 1), 24, 274, 9, GOLD)
 	button(NEXT, "Start next circuit   ›" if won else ("Continue   ›" if not w.retry else "Retry stage   ›"))
-	label("Story", 116, 346, 9, MINT if SHOP_STORY.has_point(hovered) else DIM, 1)
 	label("Stage shop", 238, 38, 20)
 	label("%d cells" % p.cells, 615, 37, 15, GOLD, 2)
 	for i in 3:
@@ -237,22 +252,23 @@ func shop():
 			offer(
 				card(i),
 				w.gear.NAMES[i],
-				w.gear.TIPS[i],
+				"%s   ·   %d m" % [w.gear.TIPS[i], w.RANGES[i].y],
 				tag,
 				i in p.owned or Profile.PRICES[i] <= p.cells,
 				0,
 				0,
 				w.gear.TINT[i]
 			)
-		label("Weapons are permanent. Switch here before any stage.", 241, 258, 10, DIM)
+		label("Range is the limit. Move closer for full damage.", 241, 258, 10, DIM)
 		prompt = "Select a weapon to buy and equip it."
 	else:
 		roster()
-		prompt = "Choose a reserve, then a teammate of the same type."
+		prompt = "Choose one active companion and one reserve to swap them."
 		if selected != "":
-			prompt = "Select a highlighted companion to swap with " + w.game.model_name(selected) + "."
-		elif p.found.size() == p.team.size():
-			prompt = "Find creatures on the road. New slots open after stages 1, 3 and 5."
+			prompt = "Choose a highlighted companion to swap with " + w.game.model_name(selected) + "."
+		var group = Profile.GROUND if pet_group == 0 else Profile.AIR
+		if not group.any(func(id): return id in p.found and id not in p.team):
+			prompt = "Follow the gold rings to recruit more companions."
 	fit(w.hint if w.hint_left > 0 else prompt, 240, 330, 10, 372, MINT if w.hint_left > 0 else DIM)
 
 
@@ -271,25 +287,34 @@ func offer(rect, title, desc, tag, available, rank, cap, tint := MINT):
 
 func roster():
 	var p = w.profile
-	for i in 2:
-		label("%s   %d / %d" % [TYPES[i], p.group(i == 1).size(), p.slots(i == 1)], 240 + 190 * i, 98, 9, DIM)
-	for i in 8:
-		var id = (Profile.GROUND if i % 2 == 0 else Profile.AIR)[i / 2]
+	for i in TYPES.size():
+		var title = "%s    ·    %d / %d active" % [TYPES[i], p.group(i == 1).size(), p.slots(i == 1)]
+		button(group_rect(i), title, i == pet_group)
+	var group = Profile.GROUND if pet_group == 0 else Profile.AIR
+	for i in group.size():
+		var id = group[i]
 		var rect = pet_rect(i)
 		var at = rect.position
 		var active = id in p.team
 		var known = id in p.found
-		var swap = selected != "" and active and ((id in p.AIR) == (selected in p.AIR))
-		plate(rect, Color("#225053") if swap or selected == id or (known and rect.has_point(hovered)) else PANEL)
+		var swap = selected != "" and known and active != (selected in p.team)
+		var focus = selected == id or (known and rect.has_point(hovered))
+		plate(rect, Color("#225053") if swap or focus else PANEL)
 		if not known:
-			label("Undiscovered", at.x + 12, at.y + 27, 10, DIM)
+			label("?", at.x + 21, at.y + 27, 15, Color("#65818c"), 1)
+			label("Undiscovered", at.x + 41, at.y + 18, 10, DIM)
+			var stage = 1 + Profile.ARRIVALS.find(id)
+			label("First seen on stage %02d" % stage, at.x + 41, at.y + 32, 9, DIM)
 			continue
-		Art.creature(self, at + Vector2(20, 23), w.game.model(id), 1.13, Vector2.RIGHT, Time.get_ticks_msec() * .001, 0, 1.0)
-		fit(w.game.model_name(id), at.x + 40, at.y + 18, 10, 91, WHITE)
-		label(
-			"Swap" if swap else ("Active" if active else "Reserve"), rect.end.x - 6, at.y + 18, 8, MINT if active else GOLD, 2
-		)
-		fit(p.ROLES[id], at.x + 40, at.y + 34, 9, 139, DIM)
+		var model = w.game.model(id)
+		var sprite = int(model.look.sprite)
+		var tile = PORTRAITS.get_size() / 4.0
+		var src = Rect2(Vector2(sprite % 4, sprite / 4) * tile, tile).grow(-1.0)
+		draw_texture_rect_region(PORTRAITS, Rect2(at + Vector2(3, 4), Vector2(35, 35)), src)
+		fit(model.name, at.x + 41, at.y + 17, 10, 89, WHITE)
+		var tag = "Selected" if selected == id else ("Swap" if swap else ("Active" if active else "Reserve"))
+		label(tag, rect.end.x - 6, at.y + 17, 8, MINT if active or swap else GOLD, 2)
+		fit(p.ROLES[id], at.x + 41, at.y + 32, 9, 138, DIM)
 
 
 func wrapped(text, x, y, width, font_size, color):
@@ -378,7 +403,7 @@ func chart():
 	label("Green   Gate route", 25, 333, 9, MINT)
 	label("Gold   Supplies", 135, 333, 9, GOLD)
 	label("+   Medkit", 244, 333, 9, WHITE)
-	label("STAGE  %02d    /    PAUSED" % (w.profile.clears + 1), 333, 45, 9, MINT)
+	label("STAGE  %02d / %02d    ·    PAUSED" % [c.number + 1, Profile.STAGES], 333, 45, 9, MINT)
 	label(c.NAMES[c.number], 331, 78, 25)
 	label("Reach the gate at the north end of the map.", 333, 98, 11, WHITE)
 	wrapped(c.NOTES[c.number], 333, 119, 277, 10, DIM)
@@ -387,6 +412,7 @@ func chart():
 	fit("   ·   ".join(team) if team else "Solo   ·   Approach creatures to recruit them.", 333, 183, 10, 278, MINT)
 	label("WASD   Move      Space   Dash      Esc / M   Map", 333, 218, 10, DIM)
 	label("Left click   Shoot      Right click   Aim", 333, 236, 10, DIM)
+	label("Full power to %d m   ·   Max range %d m" % [s.weapon_range.x, s.weapon_range.y], 333, 201, 9, DIM)
 	button(RESUME, "Resume")
 	button(RESTART, "Lose cells?" if confirm else "Restart stage", false)
 	wrapped(
@@ -396,7 +422,7 @@ func chart():
 			else (
 				"Click Resume to recapture the pointer."
 				if w.lock_denied
-				else "Reach the gate to save your cells and open the shop."
+				else "Dash through a hit to cool your gun and charge a chain shot."
 			)
 		),
 		333,
@@ -414,16 +440,28 @@ func hud():
 		var start = c + direction * 3
 		draw_line(start, start + direction * 3, Color(INK, .82), 2.75, true)
 		draw_line(start, start + direction * 3, WHITE, 1.25, true)
+	var charge = s.counters.charged_until - s.time
+	if charge > 0:
+		draw_arc(c, 16, -PI / 2, -PI / 2 + TAU * charge / 3.0, 32, MINT, 1.6, true)
+		label("CHAIN READY", c.x, c.y + 29, 8, MINT, 1, true)
 	if w.field.marker > 0:
+		var color = SKY if w.field.marker_shield else (GOLD if w.field.marker_crit else WHITE)
 		for i in 4:
 			var d = Vector2.from_angle(PI * .25 + i * PI / 2)
-			draw_line(c + d * 5, c + d * 9, GOLD if w.field.marker_crit else WHITE, 1.6, true)
+			draw_line(c + d * 5, c + d * 9, color, 1.6, true)
 	if s.pistol_heat > .16:
 		draw_arc(c, 12, PI * .18, PI * .82, 24, Color(INK, .91), 2.6, true)
 		draw_arc(c, 12, PI * .18, PI * (.18 + .64 * s.pistol_heat), 24, RED if s.overheated else GOLD, 1.7, true)
 	if s.dash_ready > 0:
 		var left = s.dash_ready / s.cfg.player.dash.cooldown
 		draw_arc(c, 12, -PI * .82, -PI * (.18 + .64 * left), 24, SKY, 1.5, true)
+	for d in w.field.dive_warnings:
+		var tip = c + d * 54
+		var side = d.orthogonal() * 6
+		var tail = tip - d * 5
+		var wings = PackedVector2Array([tail - side, tip, tail + side])
+		draw_polyline(wings, INK, 4, true)
+		draw_polyline(wings, RED, 2, true)
 	if s.hurt_time > 0:
 		var a = angle_difference(s.yaw, s.pos.angle_to_point(s.hurt_from)) - PI / 2
 		draw_arc(c, 51, a - .47, a + .47, 22, Color(RED, s.hurt_time / .35), 3.2, true)

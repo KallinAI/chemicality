@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from build import FIELD_MODELS, ROOT, creature_artwork
+from build import FIELD, ROOT, ROSTER, companion_families, game_resources
 
 
 class WebTemplateTests(unittest.TestCase):
@@ -67,37 +67,40 @@ class CreatureArtworkTests(unittest.TestCase):
             with self.subTest(shader=reference):
                 self.assertIn(json.dumps(reference), preset)
 
-    def test_fixed_field_models_cover_runtime_references(self):
-        references = set()
+    def test_crossing_uses_only_game_art_and_run_data(self):
+        preset = (ROOT / "export_presets.cfg").read_text()
+        self.assertIn('custom_features=""', preset)
+        self.assertIn('include_filter="data/scavenge.json, data/types.json, data/crossing_roster.json, data/wild_packs.json"', preset)
+        for path in game_resources():
+            if path.startswith("res://assets/art/"):
+                self.assertTrue(path.startswith("res://assets/art/scavenge/"), path)
+            self.assertNotIn("res://scripts/dev/", path)
         for path in (ROOT / "scripts").rglob("*.gd"):
-            references.update(re.findall(r'assets/art/scavenge/field/([\w-]+\.glb)', path.read_text()))
-        self.assertEqual(FIELD_MODELS, references)
+            for model in re.findall(r'res://assets/art/scavenge/field/[\w-]+\.glb', path.read_text()):
+                self.assertIn(json.dumps(model), preset)
 
-    def test_animated_creatures_only_ship_their_active_atlas(self):
-        creature = {
-            "animation": {"atlas": "attacks/creature.png"},
-            "look": {"atlas": "unused-base.png"},
-            "evolutions": [{"look": {"atlas": "unused-evolution.png"}}],
-        }
-        self.assertEqual(creature_artwork(creature), {"attacks/creature.png"})
+    def test_only_the_crossing_is_in_the_game(self):
+        resources = game_resources()
+        screens = [p for p in resources if p.startswith("res://scripts/screens/")]
+        self.assertEqual(screens, ["res://scripts/screens/scavenge.gd"])
+        self.assertIn("res://scripts/stages/second_leg.gd", resources)
+        self.assertIn("res://assets/art/scavenge/squad.png", resources)
+        self.assertFalse(any(p.startswith("res://scripts/wilds/") for p in resources))
+        self.assertNotIn("res://scripts/scavenge/expedition.gd", resources)
+        config = json.loads((ROOT / "data/scavenge.json").read_text())
+        self.assertFalse({"campaign_field", "campaign_missions", "region_rules", "relays"} & config.keys())
 
-    def test_nonanimated_creatures_keep_all_painted_forms(self):
-        creature = {
-            "look": {"atlas": "base.png"},
-            "evolutions": [{"look": {"atlas": "evolution.png"}}, {"look": {"atlas": "base.png"}}],
-        }
-        self.assertEqual(creature_artwork(creature), {"base.png", "evolution.png"})
-        self.assertEqual(creature_artwork({"look": {"body": "orb"}}), set())
-
-    def test_shipped_creatures_include_every_rendered_animation(self):
-        for path in (ROOT / "data/creatures").glob("*.json"):
-            if path.name.startswith("_"):
-                continue
-            creature = json.loads(path.read_text())
-            with self.subTest(creature=path.stem):
-                self.assertTrue(creature_artwork(creature))
-                if creature.get("animation"):
-                    self.assertEqual(creature_artwork(creature), {creature["animation"]["atlas"]})
+    def test_companion_models_match_the_roster(self):
+        roster = json.loads(ROSTER.read_text())
+        families = {creature["family"] for creature in roster.values()}
+        self.assertEqual(len(families), 16)
+        self.assertEqual(sorted(c["look"]["sprite"] for c in roster.values()), list(range(16)))
+        self.assertEqual(companion_families(), sorted(families))
+        for family in families:
+            self.assertTrue((FIELD / f"wild-{family}.glb.import").is_file(), family)
+        bundled = {f"res://assets/art/scavenge/field/wild-{name}.glb" for name in families}
+        self.assertEqual(set(game_resources(True)) - set(game_resources()), bundled)
+        self.assertFalse(any(path.endswith(".glb") and "/wild-" in path for path in game_resources()))
 
 
 if __name__ == "__main__":

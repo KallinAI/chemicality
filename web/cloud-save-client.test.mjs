@@ -187,22 +187,19 @@ test("the daily board reads for anyone, and a signed-in player's run is posted w
   assert.equal(player.account, "");
 });
 
-test("sharing a browser leaves the other game's sync state and the old code alone", async t => {
-  const values = new Map([[stateKey, "old"]]);
+test("Chain Reaction leaves previously stored sync states alone", async t => {
+  const otherKey = "vanillak.chemicality.cloud-save.v2";
+  const values = new Map([[stateKey, "old"], [otherKey, "previous"]]);
   const storage = {getItem: key => values.get(key), setItem: (k, v) => values.set(k, v), removeItem: key => values.delete(key)};
-  const calls = [];
-  for (const game of ["chain-reaction", "chemicality"]) {
-    const fetch = async (url, options) => {
-      calls.push(url);
-      return new Response(JSON.stringify({code: CODE, version: 1}), {status: 201});
-    };
-    const client = createCloudSaveClient({game, storage, fetch});
-    t.after(() => client.dispose());
-    assert.equal((await client.start()).result, "off");
-    assert.equal((await client.create("progress")).result, "ok");
-    assert.equal(calls.at(-1), "/api/v2/" + game + "/save");
-  }
+  const fetch = async url => {
+    assert.equal(url, "/api/v2/chain-reaction/save");
+    return new Response(JSON.stringify({code: CODE, version: 1}), {status: 201});
+  };
+  const client = createCloudSaveClient({game: "chain-reaction", storage, fetch});
+  t.after(() => client.dispose());
+  assert.equal((await client.start()).result, "off");
+  assert.equal((await client.create("progress")).result, "ok");
   assert.equal(values.get(stateKey), "old");
-  assert.equal(values.size, 3);
-  for (const game of ["chemicality", "chain-reaction"]) assert.equal(JSON.parse(values.get("vanillak." + game + ".cloud-save.v2")).code, CODE);
+  assert.equal(values.get(otherKey), "previous");
+  assert.equal(JSON.parse(values.get("vanillak.chain-reaction.cloud-save.v2")).code, CODE);
 });

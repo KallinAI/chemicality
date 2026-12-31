@@ -18,7 +18,7 @@ async function rescore(db, now, game) {
   const {results} = await db.prepare(`SELECT s.key, s.save FROM saves s JOIN accounts a ON a.${game.column} = s.key
     WHERE a.username IS NOT NULL AND (s.score_version IS NULL OR s.score_version != ?)`).bind(SCORE_VERSION).all();
   for (const row of results) {
-    const {score, stages, creatures} = scoreSave(parse(row.save), game.id);
+    const {score, stages, creatures} = scoreSave(parse(row.save));
     await db.prepare(`UPDATE saves SET score_at = CASE WHEN score IS ? THEN score_at ELSE ? END, score = ?, stages = ?, creatures = ?,
       score_version = ? WHERE key = ?`).bind(score, now, score, stages, creatures, SCORE_VERSION, row.key).run();
   }
@@ -26,6 +26,7 @@ async function rescore(db, now, game) {
 
 export async function handleLeaderboard(request, env, now = Date.now()) {
   const game = gameScope(request);
+  if (!game) return reply(404, {error: "Unknown game"});
   if (request.method !== "GET") return reply(405, {error: "Unsupported"});
   const db = env.RUN_LOGS;
   if (!db) return reply(503, {error: "Leaderboard unavailable"});
@@ -42,7 +43,7 @@ export async function handleLeaderboard(request, env, now = Date.now()) {
       if (mine) {
         const ahead = await db.prepare(`SELECT COUNT(*) AS n FROM accounts a JOIN saves s ON s.key = a.${game.column}
           WHERE a.username IS NOT NULL AND (s.score > ? OR (s.score = ? AND s.score_at < ?))`).bind(mine.score, mine.score, mine.score_at).first();
-        const {score, stages, creatures, stagePoints, squadPoints} = scoreSave(parse(mine.save), game.id);
+        const {score, stages, creatures, stagePoints, squadPoints} = scoreSave(parse(mine.save));
         me = {rank: ahead.n + 1, name: account.username, score, stages, creatures, stagePoints, squadPoints};
       }
     }

@@ -43,7 +43,7 @@ export function checkUsername(text) {
 const bearer = request => request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
 
 export async function sessionAccount(db, token, now, column = "save_key") {
-  if (!["save_key", "expedition_save_key", "chain_save_key"].includes(column)) throw new Error("Unknown save slot");
+  if (!["save_key", "chain_save_key"].includes(column)) throw new Error("Unknown save slot");
   if (!isSessionToken(token)) return null;
   return db.prepare(`SELECT a.id, a.email, a.${column} AS save_key, a.username FROM sessions s JOIN accounts a ON a.id = s.account_id
     WHERE s.key = ? AND s.expires_at > ?`).bind(await sha256Hex(token), now).first();

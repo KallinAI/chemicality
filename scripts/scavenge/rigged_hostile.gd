@@ -12,7 +12,7 @@ const LOBE_SPAN := 0.474
 const LOBE_SPREAD := 0.485
 const LOBE_COUNT := 6
 const LOBE_PHASES := 128
-static var _lobe_buffers: Dictionary[int, PackedFloat32Array] = {}
+static var _lobe_buffers: Array[PackedFloat32Array] = []
 static var _models: Dictionary[String, PackedScene] = {}
 
 
@@ -52,6 +52,8 @@ var _brute_load := 0.0
 var _skitter_bank := 0.0
 var _floor_pose := Transform3D.IDENTITY
 var _has_floor_pose := false
+var _previous_leg_body: Transform3D
+var _previous_tuck := -1.0
 var _phase := 0.0
 var _lamp_paint: Array[Color] = []
 var _loose_lobes: Array[Transform3D] = []
@@ -217,6 +219,9 @@ func _pose_titan(enemy: Dictionary, dt: float, floor: Transform3D, pace: float, 
 
 func _step_legs(floor: Transform3D, pace: float, speed: float, dt: float, stride: float,
 		stance: float, lift_height: float, raised_forelegs := 0.0) -> void:
+	var moved := floor != _floor_pose or _body != _previous_leg_body or raised_forelegs != _previous_tuck
+	_previous_leg_body = _body
+	_previous_tuck = raised_forelegs
 	var to_local_floor := floor.affine_inverse()
 	for i in _legs.size():
 		var leg := _legs[i]
@@ -244,6 +249,8 @@ func _step_legs(floor: Transform3D, pace: float, speed: float, dt: float, stride
 			leg.swinging = false
 			contact.y = floor_home.y
 		contact = floor_home + (contact - floor_home).limit_length(stride * 0.60)
+		if not moved and contact == leg.contact:
+			continue
 		leg.contact = contact
 		var foot := to_local_floor * contact
 		var tuck := raised_forelegs if i < 2 else 0.0
@@ -275,12 +282,19 @@ func _place_leg(leg: Leg, foot: Vector3, tuck := 0.0) -> void:
 	next = _frame_inverse * Transform3D(Basis(hinge, shin, hinge.cross(shin)), knee) * _bone_axes
 	if not _skeleton.get_bone_pose(leg.shin).is_equal_approx(next):
 		_skeleton.set_bone_pose(leg.shin, next)
-	next = _frame_inverse * Transform3D(leg.rest_foot.basis, ankle) * _bone_axes
-	if not _skeleton.get_bone_pose(leg.toe).is_equal_approx(next):
-		_skeleton.set_bone_pose(leg.toe, next)
+	# The ankle moves, but the foot's orientation is fixed in the rig.
+	if not _has_floor_pose:
+		_skeleton.set_bone_pose(leg.toe, _frame_inverse * Transform3D(leg.rest_foot.basis, ankle) * _bone_axes)
+	else:
+		_skeleton.set_bone_pose_position(leg.toe, _frame_inverse * ankle)
 
 
 func _add_lobes(mesh: Mesh, x: float) -> void:
+	# Build the shared animation once during field setup, before a brute
+	# starts visiting new stride phases in combat.
+	if _lobe_buffers.is_empty():
+		for phase in LOBE_PHASES:
+			_lobe_buffers.append(_lobe_buffer(phase))
 	var lobes := MultiMesh.new()
 	lobes.transform_format = MultiMesh.TRANSFORM_3D
 	lobes.mesh = mesh
@@ -303,11 +317,12 @@ func _advance_lobes(forward: float, turn: float) -> void:
 
 static func _place_lobes(lobes: MultiMesh, travel: float) -> void:
 	const STRIDE := 0.48
-	const STANCE := 0.68
 	var phase := posmod(roundi(fposmod(travel, STRIDE) * LOBE_PHASES / STRIDE), LOBE_PHASES)
-	if _lobe_buffers.has(phase):
-		lobes.buffer = _lobe_buffers[phase]
-		return
+	lobes.buffer = _lobe_buffers[phase]
+
+
+static func _lobe_buffer(phase: int) -> PackedFloat32Array:
+	const STANCE := 0.68
 	var buffer := PackedFloat32Array()
 	buffer.resize(LOBE_COUNT * 12)
 	# Each lobe bears weight, lifts, and recovers in place. No surface circulates around the body.
@@ -325,8 +340,7 @@ static func _place_lobes(lobes: MultiMesh, travel: float) -> void:
 			buffer[offset + 1] = orientation.y[row]
 			buffer[offset + 2] = orientation.z[row]
 			buffer[offset + 3] = at[row]
-	_lobe_buffers[phase] = buffer
-	lobes.buffer = buffer
+	return buffer
 
 
 func slam_contacts() -> PackedVector3Array:

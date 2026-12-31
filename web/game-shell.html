@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#0c191f">
   <title>Chemicality — VanillaK Games</title>
-  <meta name="description" content="Explore four habitats with an elemental companion, track migrating creatures and bring rare finds home. Play Chemicality by VanillaK Games.">
+  <meta name="description" content="Recruit companions and fight your way to the far gate across 16 stages. Play Chemicality by VanillaK Games.">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="canonical" href="https://vanillak.games/chemicality/">
   <style>
@@ -30,12 +30,12 @@
   <canvas id="canvas" tabindex="0" aria-label="Chemicality game">Your browser needs canvas support to play Chemicality.</canvas>
   <section id="loading" aria-label="Loading Chemicality"><div id="panel">
     <p class="label">VANILLAK GAMES PRESENTS</p><h1>CHEMICALITY</h1>
-    <p class="game-tagline">The Crossing · Eight stages from the valley to Skyfall.</p>
+    <p class="game-tagline">The Crossing · 16 stages to the far gate.</p>
     <p id="message" role="status">Preparing your world…</p>
     <progress id="progress" aria-label="Game download progress"></progress>
     <p id="detail">Start solo. Find your squad along the way.<br>Your upgrades and companions stay in this browser.</p>
     <p id="error" role="alert"></p>
-    <details><summary>How to play</summary><p>Follow the green posts to the far gate. Approach creatures to recruit them.<br>Move with WASD. Right-click to aim, left-click to shoot and Space to dash. Esc or M toggles the map.<br>Spend cells on equipment and squad training after each stage.</p></details>
+    <details><summary>How to play</summary><p>Follow the green posts to the far gate. Approach creatures to recruit them.<br>Move with WASD. Right-click to aim, left-click to shoot and Space to dash. Esc or M toggles the map.<br>Get within 17 m to hit with the pistol. Dash through a hit to cool your gun and charge a chain shot.<br>Spend cells on equipment and squad training after each stage.</p></details>
     <div id="links"><a href="/">Back to VanillaK</a><button id="retry" type="button">Try again</button></div>
   </div></section>
   <noscript>Enable JavaScript to play Chemicality. <a href="/">Back to VanillaK</a></noscript>
@@ -44,70 +44,6 @@
   <script type="module">
     import {startVerifiedGame} from '/assets/wasm-loader.mjs';
     const config = JSON.parse(document.getElementById('godot-config').textContent);
-    let logStorage = null;
-    try { logStorage = localStorage; } catch { /* Storage may be blocked. */ }
-    let cloud = null;
-    try {
-      const {createCloudSaveClient} = await import('/assets/cloud-save.mjs?v=2');
-      cloud = createCloudSaveClient({game: 'chemicality', storage: logStorage});
-    } catch { /* Saves stay in this browser if the cloud save asset is unavailable. */ }
-    // Godot passes callbacks; results go back as plain strings and numbers.
-    window.VanillaKCloudSave = {
-      available: cloud !== null,
-      get code() { return cloud?.code ?? ''; },
-      get status() { return cloud?.status ?? 'off'; },
-      start: done => cloud.start().then(r => done(r.result, r.save ?? '', r.updated ?? 0)),
-      create: (save, done) => cloud.create(save).then(r => done(r.result, r.code ?? '')),
-      link: (code, done) => cloud.link(code).then(r => done(r.result, r.save ?? '')),
-      unlink: () => cloud.unlink(),
-      push: (save, delay) => cloud.push(save, delay),
-      resolve: (choice, save) => cloud.resolve(choice, save),
-      onConflict(done) { cloud.onConflict = (save, updated) => done(save, updated); },
-      get account() { return cloud?.account ?? ''; },
-      signOut: () => cloud.signOut(),
-      requestEmail: (email, done) => cloud.requestEmail(email).then(done),
-      // Google sign-in runs in a popup; if the browser blocks it, the whole tab goes instead.
-      signInGoogle() {
-        const nonce = crypto.randomUUID().replace(/-/g, '');
-        localStorage.setItem('vanillak.chemicality.google-nonce.v2', nonce);
-        const url = '/api/auth/google/start?game=chemicality&nonce=' + nonce;
-        localStorage.setItem('vanillak.chemicality.signin-popup.v2', String(Date.now()));
-        if (!window.open(url, 'chemicality-signin', 'popup,width=480,height=640')) {
-          localStorage.removeItem('vanillak.chemicality.signin-popup.v2');
-          location.href = url;
-        }
-      },
-      onSignedIn(done) { signedIn = done; },
-      profile: done => cloud.profile().then(r => done(r.result, r.username ?? '')),
-      setUsername: (name, done) => cloud.setUsername(name).then(r => done(r.result, r.username ?? '')),
-      leaderboard: done => cloud.leaderboard().then(r => done(r.result, r.text)),
-    };
-    // A sign-in page in another window or tab stored a new session.
-    let signedIn = () => {};
-    addEventListener('storage', e => {
-      if (!cloud || e.key !== 'vanillak.chemicality.cloud-save.v2') return;
-      const before = cloud.account;
-      cloud.reload();
-      if (cloud.account && cloud.account !== before) signedIn();
-    });
-    // Godot draws its text boxes on the canvas and cancels Cmd/Ctrl+V, so the browser never
-    // pastes. While a game text box has focus, keep the shortcut from Godot so the browser fires
-    // its normal paste event, and hand the pasted text to Godot.
-    let pasteTo = null;
-    addEventListener('keydown', e => {
-      if (pasteTo && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'v') e.stopImmediatePropagation();
-    }, true);
-    addEventListener('paste', e => {
-      if (!pasteTo) return;
-      e.preventDefault();
-      pasteTo(e.clipboardData?.getData('text') ?? '');
-    }, true);
-    window.VanillaKPaste = {listen(callback) { pasteTo = callback; }, stop() { pasteTo = null; }};
-    addEventListener('online', () => { cloud?.flush(); });
-    addEventListener('pagehide', () => { cloud?.flush({keepalive: true}); });
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') { cloud?.flush({keepalive: true}); }
-    });
     const engine = new Engine(config);
     const progress = document.getElementById('progress');
     const message = document.getElementById('message');

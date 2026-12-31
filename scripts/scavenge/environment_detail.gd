@@ -72,8 +72,6 @@ static func populate(scene: Node3D, level: Level, seed_value: int, rock: Materia
 	lander.position = level.on_floor(level.lander_at,-0.015)
 	lander.basis = level.floor_basis(level.lander_at) * Basis.from_euler(Vector3(-0.025,atan2(-level.lander_bow.x,-level.lander_bow.y),-0.025))
 	scene.add_child(lander)
-	# RidgeView attaches the home relay in the lander's original local frame.
-	# Screen preparation traces these children once after that attachment.
 	var hull := _commit(lander, wreck, alloy(), prep, "KestrelDescentWreck", false)
 	hull.transform = lander.transform.affine_inverse()
 

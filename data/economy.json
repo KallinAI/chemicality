@@ -1,8 +1,0 @@
-{
-  "xp_base": 110,
-  "xp_growth": 1.008,
-  "level_curve": 0.33,
-  "level_cap": 100,
-  "level_damage": 0.21,
-  "bench_size": 8
-}

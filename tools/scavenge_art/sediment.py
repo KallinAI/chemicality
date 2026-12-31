@@ -48,21 +48,6 @@ def cells(u, v, cols, rows, seed):
     return nearest, second - nearest
 
 
-def write(name, relief, joints, mineral):
-    # Filter in texture space before building mipmaps. Screen-space derivatives
-    # of a sampled height map produced a visible two-pixel staircase on slopes.
-    smooth = (
-        4 * relief + sum(np.roll(relief, k, axis=a) for a in (0, 1) for k in (-1, 1))
-    ) / 8
-    dx = np.roll(smooth, -1, axis=1) - np.roll(smooth, 1, axis=1)
-    dy = np.roll(smooth, -1, axis=0) - np.roll(smooth, 1, axis=0)
-    mask = 0.5 + 0.48 * np.clip(mineral - joints, -1, 1)
-    pixels = np.clip(
-        np.stack([0.5 - 1.8 * dx, 0.5 - 1.8 * dy, mask], axis=-1) * 255, 0, 255
-    ).astype("uint8")
-    Image.fromarray(pixels).save(DEST / (name + ".jpg"), quality=93, subsampling=0)
-
-
 def bake():
     fine = noise(x, y, 128, 128, 71)
     tilt = noise(x, y, 5, 5, 19)
@@ -92,19 +77,6 @@ def bake():
     atlas = np.stack([cloud, silver, drift], axis=-1)
     Image.fromarray((atlas * 255).astype("uint8")).save(
         DEST / "high-clouds.jpg", quality=91, subsampling=0
-    )
-    grain, edge = cells(x + 0.009 * tilt, y + 0.013 * tilt, 22, 27, 47)
-    wash = noise(x, y, 5, 4, 52)
-    exposed = np.clip((wash - 0.29) * 2.8, 0, 1)
-    flake = np.clip(edge * 8, 0, 1) * np.clip(1.24 - grain, 0, 1)
-    sand = 0.5 + 0.5 * np.sin(
-        2 * np.pi * (y * 19 + 0.85 * tilt + 0.18 * noise(x, y, 11, 4, 19))
-    )
-    write(
-        "wash-relief",
-        0.24 + 0.52 * flake * exposed + 0.12 * sand * (1 - exposed) + 0.14 * fine,
-        (1 - np.clip(edge * 12, 0, 1)) * exposed * 0.85,
-        exposed * flake * noise(x, y, 37, 33, 69),
     )
 
 

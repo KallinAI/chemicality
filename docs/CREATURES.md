@@ -1,22 +1,34 @@
-# Field companions
+# Companions in The Crossing
 
-The field guide shows one companion for each lead attack and automatic skill pairing. Support fires independently. Shoot its mint diamond with the pistol within 3.6 seconds for a follow-up. Each follow-up has an eight-second cooldown. Support bonds are separate upgrades. Your first bond pad offers your lead’s signature, your support’s signature and a utility upgrade. Solo runs have a pistol choice in the support lane.
+Step into a creature’s gold circle to recruit it. You keep the recruit even if you die before reaching the far gate. If a creature slips by, check the supply paths in later stages.
 
-| Companion | Lead attack | Automatic skill | Lead bond | Support bond | Joins after | Shoot the mark |
-| --- | --- | --- | --- | --- | --- | --- |
-| Cinderkit | Ember Bloom | Rush | Firebreak | Backdraft | Starter | Burst around the target |
-| Chalkshell | Crystal Strike | Guard | Shell Shock | Dig In | Starter | Absorb 80% of the next direct hit within five seconds |
-| Lanternray | Star Pulse | Stillness | Steady Light | Cool Light | Starter | Stun nearby light enemies |
-| Coppercoil | Spark Arc | Guard | Long Circuit | Live Wire | The Echo Bed | Arc to two other enemies |
-| Mireling | Star Pulse | Mend | Fresh Targets | Forager | Buried Signals | Restore 12 HP |
-| Needletail | Crystal Strike | Rush | Skewer | Slipstream | Cold Start | Hit harder below half health |
-| Echohare | Spark Arc | Mend | Return Signal | Echo | Break the Loop | Ready the lead attack |
-| Fissioncub | Ember Bloom | Stillness | Meltdown | Redline | Lost Coordinates | Attach a delayed blast |
+You start with one empty ground slot. Clearing stages 1, 3 and 5 opens a flying slot, a second ground slot and a second flying slot, in that order. Once the squad is full, new recruits wait in reserve. In the shop, open **Companions**, select a reserve, then select an active companion of the same type to replace it.
 
-The four illustrated forms appear at levels 1, 5, 12 and 20. Both companions keep XP and individual training. Only the current expedition keeps the bond choices. Release a recruit at camp and you can find it again on a supply trip.
+## Where to find each companion
 
-Existing saves keep their original companions, levels, names and training. The [element registry](../data/elements.json) and original model files remain available for those saves. A legacy partner draws the signature for its combat pairing. Supply trips can recover any starter or earned recruit missing from a legacy team.
+The table lists the first stage where each companion can appear.
 
-## Artwork and tests
+| Stage | Companion | Slot | Combat role |
+| --- | --- | --- | --- |
+| 1 · Orchid Pass | Cinderkit | Ground | Fires quick bursts at close range |
+| 2 · Splitwater | Glimmermoth | Flying | Interrupts a crawler as it prepares to spit |
+| 3 · Shale Run | Chalkshell | Ground | Stuns nearby attackers |
+| 4 · White Spires | Echohare | Ground | Chains a hit to a second target |
+| 5 · The Narrows | Lanternray | Flying | Prioritizes diving enemies |
+| 6 · Afterglow | Anvilwing | Flying | Breaks heavy armor |
+| 7 · Iron Gorge | Fissioncub | Ground | Blasts groups at close range |
+| 8 · Skyfall | Tracewing | Flying | Picks off wounded enemies |
+| 9 · Salt Hook | Fusehare | Ground | Hits harder after a dash |
+| 10 · Rust Basin | Rhenowl | Flying | Snipes enemies beyond 10 m |
+| 11 · Blackwater | Vipersprig | Ground | Stops rushing brutes |
+| 12 · Glass Teeth | Verdantick | Flying | Heals 2 HP every fifth shot |
+| 13 · Neon Stair | Starwhale | Flying | Pushes light enemies back |
+| 14 · Coalheart | Cinderlung | Ground | Hits harder as your gun heats up |
+| 15 · Frostline | Rosemane | Ground | Guards your back |
+| 16 · Glowfall | Afterbolt | Flying | Deals double damage every third shot |
 
-Keep the build ID, file name and element entry aligned. Check the creature’s drawn forms and 3D field model. After changing an atlas or its framing, run `python3 tools/art/portrait_bounds.py`. Regenerate preload lists with `python3 tools/performance_resources.py` after changing screen dependencies. Use `godot --headless -- --autotest` to check registry coverage, field assets, combat, progression and training.
+## Choosing a squad
+
+Companions attack automatically when they have a clear shot. Step around a bend to give them a line of sight. Pair Echohare and Fissioncub against a tight pack, or bring Glimmermoth and Lanternray to handle spit and dives while you focus on a brute.
+
+The **Squad** upgrade raises companion damage. **Reflexes** shortens the wait between attacks. Both upgrades stay with you when you change your lineup.

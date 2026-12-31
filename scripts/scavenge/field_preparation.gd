@@ -24,7 +24,7 @@ func _ready() -> void:
 		browser_indicator = page.createElement("div")
 		browser_indicator.className = "scavenge-loading"
 		browser_indicator.setAttribute("role", "progressbar")
-		browser_indicator.setAttribute("aria-label", "Preparing Scavenge")
+		browser_indicator.setAttribute("aria-label", "Preparing The Crossing")
 		page.body.appendChild(browser_indicator)
 		browser = JavaScriptBridge.get_interface("window")
 		if browser.requestIdleCallback != null:
@@ -46,7 +46,7 @@ func _exit_tree() -> void:
 func _process(dt: float) -> void:
 	if get_parent().is_queued_for_deletion():
 		return
-	# Leave room for input and the briefing at both 30 and 120 Hz.
+	# Leave room for input and the loading screen at both 30 and 120 Hz.
 	var slice_seconds := clampf(dt * 0.75, 0.005, 0.028)
 	deadline_usec = Time.get_ticks_usec() + roundi(slice_seconds * 1_000_000)
 	work_slice.emit()

@@ -1,4 +1,4 @@
-"""Extract each species' pigments from the opaque pixels of its adult-independent base portrait (Pillow, NumPy)."""
+"""Print palette samples from each species’ base portrait as JSON (Pillow, NumPy)."""
 
 import json
 from pathlib import Path
@@ -54,5 +54,4 @@ if __name__ == "__main__":
             "Tc": ["#47534e", "#c5c5a0", "#d6ed6b"],
         }
     )
-    lines = [f'  "{key}": {json.dumps(value)}' for key, value in result.items()]
-    (ROOT / "data/field_pigments.json").write_text("{\n" + ",\n".join(lines) + "\n}\n")
+    print(json.dumps(result, indent=2))

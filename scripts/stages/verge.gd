@@ -1,7 +1,7 @@
 extends RefCounted
 ## Short clumps follow each road's edge. Only the tips move. A grade-aligned
 ## transform keeps the fans planted without raycasts, colliders or live nodes
-## per plant. Tints run in stage order, from Orchid Pass to Skyfall.
+## per plant. Tints run in stage order, from Orchid Pass to Glowfall.
 const COLORS = [
 	["171d45", "6858b0", "ffa6c8", .66],
 	["103c46", "4fa784", "f5ca7c", .25],
@@ -10,7 +10,15 @@ const COLORS = [
 	["493449", "bb7551", "ffe599", .12],
 	["50293f", "bc5350", "ffce7a", .40],
 	["163544", "236673", "8ed4c6", .11],
-	["192841", "3588a9", "8ce7df", .37]
+	["192841", "3588a9", "8ce7df", .37],
+	["583a26", "bc8148", "ffe99c", .28],
+	["382b39", "994c3d", "ffa570", .16],
+	["132a36", "427568", "76e8bc", .35],
+	["13283d", "4a82ba", "78c7fa", .44],
+	["342752", "8563c7", "cf9bff", .55],
+	["422535", "a64b4f", "ff876a", .19],
+	["34415a", "6e9dba", "bbf3ff", .23],
+	["28383c", "75965b", "d7fb71", .56]
 ]
 const TILE = 28.0
 var rng := RandomNumberGenerator.new()
@@ -94,8 +102,8 @@ func _leaves(mat: ShaderMaterial, stage: int) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_material(mat)
-	var height: float = [.58, .62, .32, .31, .39, .51, .42, .49][stage]
-	var broad: float = [.040, .019, .054, .026, .031, .041, .048, .043][stage]
+	var height: float = [.58, .62, .32, .31, .39, .51, .42, .49, .40, .36, .64, .41, .51, .34, .46, .62][stage]
+	var broad: float = [.040, .019, .054, .026, .031, .041, .048, .043, .034, .052, .022, .031, .041, .055, .027, .039][stage]
 	for i in 12:
 		var angle := i * 2.40
 		var radial := Vector3(cos(angle), 0, sin(angle))

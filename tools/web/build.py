@@ -9,7 +9,6 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,10 +17,9 @@ EXPORT = ROOT / "export"
 GAME = EXPORT / "web/chemicality"
 SITE = EXPORT / "site"
 CHUNK_SIZE = 16 * 1024 * 1024
-# The lead, optional support and wild encounter each load a model pack on demand.
-FIELD = ROOT / "assets/art/scavenge/field"
-FIELD_MODELS = {"field-relay.glb", "cell-cache.glb", "medical-case.glb", "reactor-cell.glb",
-                "weapon-press.glb", "ridge-pod.glb", "orange-chute.glb", "ridge-surveyor.glb", "flight-pilot.glb", "flight-arc.glb"}
+ART = ROOT / "assets/art/scavenge"
+FIELD = ART / "field"
+ROSTER = ROOT / "data/crossing_roster.json"
 PACKS = SITE / "chemicality/packs"
 # Family -> pack file name. Exported inside the game pack for scripts/scavenge/wild_packs.gd.
 WILD_MANIFEST = ROOT / "data/wild_packs.json"
@@ -37,12 +35,24 @@ def godot(arguments, log, failure, timeout=None):
         raise SystemExit(f"{failure} See export/{log}")
 
 
-def creature_artwork(creature):
-    atlas = creature.get("animation", {}).get("atlas")
-    if atlas:
-        return {atlas}
-    looks = [creature.get("look", {})] + [form.get("look", {}) for form in creature.get("evolutions", [])]
-    return {look["atlas"] for look in looks if look.get("atlas")}
+def companion_families():
+    roster = json.loads(ROSTER.read_text())
+    return sorted({creature["family"] for creature in roster.values()})
+
+
+def game_resources(bundle_wild=False):
+    resources = ["res://icon.svg", "res://assets/audio/scavenge.res", "res://scenes/main.tscn"]
+    resources.extend("res://" + p.relative_to(ROOT).as_posix() for p in sorted((ROOT / "scripts").rglob("*"))
+                     if p.suffix in {".gd", ".gdshader", ".gdshaderinc"} and "dev" not in p.relative_to(ROOT).parts)
+    # The source library contains many other species. Include only the active roster.
+    for folder in (ART, FIELD):
+        resources.extend("res://" + p.relative_to(ROOT).as_posix() for p in sorted(folder.iterdir())
+                         if p.suffix in {".glb", ".gdshader", ".gdshaderinc", ".jpg", ".png"}
+                         and not p.match("wild-*.glb")
+                         and (folder != ART or p.suffix != ".glb" or p.name.startswith("fps-")))
+    if bundle_wild:
+        resources.extend(f"res://assets/art/scavenge/field/wild-{family}.glb" for family in companion_families())
+    return resources
 
 
 def isolate_browser_saves():
@@ -57,39 +67,8 @@ def isolate_browser_saves():
 
 
 def export_preset(bundle_wild=False):
-    # JSON is loaded through FileAccess; PNGs through dynamic atlas names. Both
-    # need explicit inclusion. Historical art/review videos never enter the game.
-    artwork = {
-        "title-creatures-v1.png", "biomes-v3.png", "props-v3.png",
-        "expedition/elemental-cores-v1.png", "expedition/reactor-v1.png", "expedition/survey-ship-v1.png",
-        "expedition/camp-valley.webp", "expedition/ridge-shelter.webp",
-        "scavenge/night-sky-v1.png",
-        "scavenge/expedition-sky.gdshader", "scavenge/grade.gdshaderinc", "scavenge/relay-signal.gdshader",
-        "scavenge/field-creature.gdshader", "scavenge/wild-skin.gdshader", "scavenge/field-metal.gdshader", "scavenge/field-fabric.gdshader", "scavenge/flight-cloth.gdshader", "scavenge/armor-wear-v1.png",
-        "scavenge/flight-finish.gdshader", "scavenge/arc-pistol-v3.png",
-        "scavenge/mineral-drift.gdshader", "scavenge/habitat-growth.gdshader",
-        "scavenge/growth-motion.gdshaderinc", "scavenge/habitat-veil.gdshader",
-        "scavenge/mineral-growth-1-v1.png", "scavenge/mineral-growth-2-v1.png", "scavenge/survey-equipment-v1.png",
-        "scavenge/armor-surface.gdshader", "scavenge/sediment.gdshader", "scavenge/crash-alloy.gdshader",
-        "scavenge/vent-vapor.gdshader", "scavenge/native-surface.gdshader", "scavenge/bank-growth.gdshader", "scavenge/canyon.gdshader", "scavenge/ground-light.gdshader", "scavenge/charge-lane.gdshader", "scavenge/shardwing.gdshader",
-        "scavenge/shield-impact.gdshader", "scavenge/carapace.gdshader", "scavenge/fps-crawler-v1.glb",
-        "scavenge/fps-skitter-v1.glb", "scavenge/fps-brute-v1.glb", "scavenge/fps-titan-v1.glb",
-    }
-    # Mineral scenery is generated; obsolete vegetation and outcrop meshes stay as source art.
-    artwork.update("scavenge/field/" + path.name for path in FIELD.iterdir()
-                   if path.suffix == ".jpg" or path.name in FIELD_MODELS
-                   or (bundle_wild and path.suffix == ".glb" and path.name.startswith("wild-")))
-    for path in sorted((ROOT / "data/creatures").glob("*.json")):
-        if path.name.startswith("_"):
-            continue
-        creature = json.loads(path.read_text())
-        artwork.update(creature_artwork(creature))
-    resources = ["res://icon.svg", "res://assets/audio/scavenge.res"]
-    for folder in ["scripts", "scenes"]:
-        resources += ["res://" + p.relative_to(ROOT).as_posix() for p in sorted((ROOT / folder).rglob("*")) if p.suffix in [".gd", ".tscn", ".gdshader"]]
-    resources += ["res://assets/art/planet.gdshader"]
-    resources += ["res://assets/art/" + name for name in sorted(artwork)]
-    content = '''; Generated by tools/web/build.py from runtime scripts and creature data.
+    resources = game_resources(bundle_wild)
+    content = '''; Generated by tools/web/build.py for The Crossing.
 [preset.0]
 
 name="Web"
@@ -100,7 +79,7 @@ dedicated_server=false
 custom_features=""
 export_filter="resources"
 export_files=PackedStringArray(RESOURCES)
-include_filter="data/*.json, data/creatures/*.json"
+include_filter="data/scavenge.json, data/types.json, data/crossing_roster.json, data/wild_packs.json"
 exclude_filter="docs/*, tools/*, web/*"
 export_path="export/web/chemicality/index.html"
 script_export_mode=2
@@ -128,8 +107,8 @@ def pack_wild_models():
     packs = {}
     with tempfile.TemporaryDirectory() as scratch:
         jobs = {}
-        for settings in sorted(FIELD.glob("wild-*.glb.import")):
-            family = settings.name[len("wild-"):-len(".glb.import")]
+        for family in companion_families():
+            settings = FIELD / f"wild-{family}.glb.import"
             imported = re.search(r'^path="res://(.+)"$', settings.read_text(), re.M)[1]
             # Keep the imported resource paths so the compact scene mounts beside the game pack.
             jobs[f"{scratch}/{family}.pck"] = {"res://" + settings.relative_to(ROOT).as_posix(): str(settings),
@@ -169,13 +148,10 @@ def export_game(bundle_wild):
 
 
 def build(skip_export=False, bundle_wild=False, defense_export=None, export_only=False):
-    if not skip_export:
-        for helper in ["tools/art/portrait_bounds.py", "tools/performance_resources.py"]:
-            subprocess.run([sys.executable, str(ROOT / helper), "--check"], cwd=ROOT, check=True)
-    export_preset(bundle_wild)
     GAME.mkdir(parents=True, exist_ok=True)
     (EXPORT / ".gdignore").touch()
     if not skip_export:
+        export_preset(bundle_wild)
         export_game(bundle_wild)
         isolate_browser_saves()
     if export_only:
@@ -195,9 +171,6 @@ def build(skip_export=False, bundle_wild=False, defense_export=None, export_only
     shutil.copytree(WEB / "auth", SITE / "auth", dirs_exist_ok=True)
     shutil.copyfile(ROOT / "assets/art/title-creatures-v1.png", SITE / "assets/chemicality-world.png")
     shutil.copyfile(ROOT / "docs/previews/grid-placement/deployed.png", SITE / "assets/chain-reaction.png")
-    for creature_id in ["Na", "Cu", "Ne"]:
-        creature = json.loads((ROOT / f"data/creatures/{creature_id}.json").read_text())
-        shutil.copyfile(ROOT / "assets/art" / creature["animation"]["atlas"], SITE / f"assets/{creature_id}.png")
     (SITE / "robots.txt").write_text("User-agent: *\nAllow: /\nSitemap: https://vanillak.games/sitemap.xml\n")
     (SITE / "sitemap.xml").write_text('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://vanillak.games/</loc></url><url><loc>https://vanillak.games/chemicality/</loc></url><url><loc>https://vanillak.games/chain-reaction/</loc></url></urlset>\n')
 
@@ -222,8 +195,10 @@ def build(skip_export=False, bundle_wild=False, defense_export=None, export_only
 
 def package_game(slug, folder, manifest):
     html = (folder / "index.html").read_text()
-    if f"game: '{slug}'" not in html or 'id="godot-config"' not in html:
+    if f'<link rel="canonical" href="https://vanillak.games/{slug}/">' not in html or 'id="godot-config"' not in html:
         raise SystemExit(f"Wrong or outdated game shell for {slug} in {folder}.")
+    if slug == "chemicality" and "VanillaKCloudSave" in html:
+        raise SystemExit("Re-export Chemicality with The Crossing shell before packaging the site.")
     for name in ["index.pck", "index.wasm", "index.js"]:
         if not (folder / name).is_file():
             raise SystemExit(f"Missing {name} for {slug}.")

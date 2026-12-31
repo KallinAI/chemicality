@@ -1,13 +1,12 @@
 // Leaderboard score, worked out from a save so every player is scored the same way. Two parts:
 //
-// Chemicality awards 250 per distinct mission. In Chain Reaction each cleared stage is worth more the deeper it is (ring, boss, mastery, the beacon) and
+// In Chain Reaction each cleared stage is worth more the deeper it is (ring, boss, mastery, the beacon) and
 // the later its region was taken on, since each region finished first makes the next one's waves
 // harder (Game.region_tier). Up to half again for the most reactor health a win left (save.best).
 //
 // Squad: each creature species owned, by rarity and level. Rare creatures are worth more to begin
 // with and more per level. Only the highest level of a species counts, so duplicates add nothing.
 import defenseScores from "./defense-scores.json" with {type: "json"};
-import regions from "../data/regions.json" with {type: "json"};
 import elements from "../data/elements.json" with {type: "json"};
 
 // Bump when the rules change: stored scores from older rules are worked out again (leaderboard.mjs).
@@ -23,7 +22,6 @@ export const CREATURE_POINTS = {
 };
 
 const STAGES = new Map(Object.entries(defenseScores).map(([id, [region, points]]) => [id, {region, points}]));
-const MISSIONS = new Set(regions.flatMap(({id}) => [id + "-1", id + "-2"]));
 const ELEMENT_NUMBER_BY_MODEL = new Map(elements.flatMap(element => (element.models ?? []).map(id => [id, element.number])));
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -32,18 +30,13 @@ export function creaturePoints(rarity, level) {
   return worth.base + worth.level * Math.min(LEVEL_CAP, Math.max(1, Math.floor(Number(level) || 1)));
 }
 
-export function scoreSave(save, game = "") {
-  const shooter = game === "chemicality";
-  const entries = shooter ? save?.field_missions : save?.cleared;
-  const cleared = isObject(entries) ? Object.keys(entries).filter(id => entries[id] && (shooter ? MISSIONS : STAGES).has(id)) : [];
+export function scoreSave(save) {
+  const entries = save?.cleared;
+  const cleared = isObject(entries) ? Object.keys(entries).filter(id => entries[id] && STAGES.has(id)) : [];
   const best = isObject(save?.best) ? save.best : {};
   const route = Array.isArray(save?.route) ? save.route : [];
   let stages = 0;
   for (const id of cleared) {
-    if (shooter) {
-      stages += 250;
-      continue;
-    }
     const {points, region} = STAGES.get(id);
     const tier = Math.min(MAX_TIER, Math.max(0, route.indexOf(region)));
     const health = Math.min(100, Math.max(0, Number(best[id]) || 0));

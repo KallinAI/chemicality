@@ -11,8 +11,7 @@ config_version=5
 [application]
 
 config/name="Chemicality"
-config/description="Explore four connected habitats, track migrating creatures and bring rare finds home."
-; Keep this game separate from the original combined campaign and its sibling.
+config/description="Cross sixteen hostile landscapes, recruit companions and fight your way to the far gate."
 config/use_custom_user_dir=true
 config/custom_user_dir_name="Godot/app_userdata/Chemicality"
 config/custom_user_dir_name.linuxbsd="godot/app_userdata/Chemicality"

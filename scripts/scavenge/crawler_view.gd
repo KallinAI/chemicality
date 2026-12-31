@@ -97,7 +97,9 @@ func pose(enemy: Dictionary, dt: float, tension: float, recoil: float) -> void:
 	var pitch := 0.11 * brace - 0.16 * recoil + 0.10 * float(enemy["stagger"] > 0.0) + flinch * 0.17
 	var support_load := pow(absf(rock), 4.0) * gait
 	var height := _ride_height - 0.012 * support_load - 0.041 * brace - 0.028 * recoil
+	var previous_body := _body
 	_pose_body(Vector3(pitch, 0.0, 0.017 * rock + 0.09 * flinch), height - 0.035 * flinch)
+	var moved := not _has_floor_pose or floor_pose != _floor_pose or _body != previous_body
 	var to_local_floor := floor_pose.affine_inverse()
 	for i in _legs.size():
 		var leg := _legs[i]
@@ -126,6 +128,9 @@ func pose(enemy: Dictionary, dt: float, tension: float, recoil: float) -> void:
 			contact.y = floor_home.y
 		# A hit can move the body farther than a normal step in one frame.
 		contact = floor_home + (contact - floor_home).limit_length(0.20)
+		# A planted foot can finish settling even after the shell stops.
+		if not moved and contact == leg.contact:
+			continue
 		leg.contact = contact
 		_pose_linkage(i, to_local_floor * contact)
 	_has_floor_pose = true
@@ -231,9 +236,11 @@ func _pose_linkage(index: int, contact: Vector3) -> void:
 	next = _to_bone_parent * Transform3D(Basis(hinge, shin, hinge.cross(shin)), knee) * _bone_axes
 	if not _skeleton.get_bone_pose(leg.lower).is_equal_approx(next):
 		_skeleton.set_bone_pose(leg.lower, next)
-	next = _to_bone_parent * Transform3D(_toe_yaws[index], ankle) * _bone_axes
-	if not _skeleton.get_bone_pose(leg.toe).is_equal_approx(next):
-		_skeleton.set_bone_pose(leg.toe, next)
+	# The toe keeps its original orientation throughout the stride.
+	if not _has_floor_pose:
+		_skeleton.set_bone_pose(leg.toe, _to_bone_parent * Transform3D(_toe_yaws[index], ankle) * _bone_axes)
+	else:
+		_skeleton.set_bone_pose_position(leg.toe, _to_bone_parent * ankle)
 
 
 func _pose_bone(bone: int, local_transform: Transform3D) -> void:

@@ -1,6 +1,6 @@
 extends RefCounted
 
-const SKY = preload("res://assets/art/scavenge/expedition-sky.gdshader")
+const SKY = preload("res://assets/art/scavenge/crossing-sky.gdshader")
 const STARS = preload("res://assets/art/scavenge/night-sky-v1.png")
 const CLOUDS = preload("res://assets/art/scavenge/field/high-clouds.jpg")
 const AZIMUTH := -37.0
@@ -9,17 +9,18 @@ const ROCK_COLORS := [
 	Color("#b58c6b"), Color("#b4aa8f"), Color("#ac6950"), Color("#827598"),
 	Color("#50677e"), Color("#59857a"), Color("#8a6996"), Color("#95935f"),
 ]
-const SKYLIGHT := ["83c2dc", "74add1", "759ecc", "8095db", "98c2f6", "68bfc0", "a396d9", "b6ad80"]
+const SKYLIGHT := ["99b8d9", "85aeda", "9cb8f6", "c3bde7", "a4aed4", "8ec2d6", "a1c2f9", "a2b1c6"]
+const FOG := ["dfb797", "8fb4d2", "eb996d", "c090a3", "bc564c", "85c1bb", "7e83ce", "c9a67e"]
 const ATMOSPHERE := ["#087da0", "#134d9a", "#085174", "#191645", "#20172c", "#073640", "#0e1049", "#221535"]
-const HORIZON := ["#fed5a3", "#a8e4fb", "#ffb589", "#f69960", "#ff6531", "#99d9a1", "#9446bb", "#cfcd58"]
+const HORIZON := ["#fed5a3", "#a8e4fb", "#ffb589", "#f69960", "#ff6531", "#99d9a1", "#908ad4", "#cfcd58"]
 const CLOUD_COVER := [0.20, 0.46, 0.42, 0.24, 0.61, 0.58, 0.17, 0.52]
-const SUN_ENERGY := [1.26, 1.15, 1.51, 1.35, 1.46, 1.04, 0.80, 1.24]
-const SUN_COLORS := ["ffdaa2", "fff0cf", "ffcf99", "ffb570", "ff924d", "fff0aa", "bdc0ff", "e4ff8f"]
+const SUN_ENERGY := [1.1466, 0.966, 1.4043, 1.269, 1.1972, 0.988, 0.976, 1.1284]
+const SUN_COLORS := ["ffdaa2", "fff0cf", "ffcf99", "ffb570", "ff924d", "fff0aa", "d9dfff", "e4ff8f"]
 const SKY_BEARING := [0.045, -0.59, 0.121, 0.20, 0.17, 0.29, -0.35, 0.34]
 const SKY_HEIGHT := [0.306, 0.44, 0.359, 0.328, 0.325, 0.342, 0.29, 0.36]
 
 
-static func build(scene: Node3D, climate: int, forward: Vector2, sun_shadows: bool, crossing := false) -> Environment:
+static func build(scene: Node3D, climate: int, forward: Vector2, sun_shadows: bool) -> Environment:
 	var panorama := ShaderMaterial.new()
 	panorama.shader = SKY
 	panorama.set_shader_parameter("stars", STARS)
@@ -32,7 +33,8 @@ static func build(scene: Node3D, climate: int, forward: Vector2, sun_shadows: bo
 	var sun_basis := Basis.from_euler(Vector3(deg_to_rad(-ELEVATION[climate]), deg_to_rad(AZIMUTH), 0.0))
 	panorama.set_shader_parameter("sun_direction", sun_basis * Vector3.BACK)
 	var horizon := forward.rotated(SKY_BEARING[climate])
-	panorama.set_shader_parameter("moon_dir", Vector3(horizon.x, SKY_HEIGHT[climate], horizon.y).normalized())
+	var moon := Vector3(0.49, 0.244, -1) if climate == 6 else Vector3(horizon.x, SKY_HEIGHT[climate], horizon.y)
+	panorama.set_shader_parameter("moon_dir", moon.normalized())
 	var sky := Sky.new()
 	sky.radiance_size = Sky.RADIANCE_SIZE_128
 	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL if OS.has_feature("web") else Sky.PROCESS_MODE_QUALITY
@@ -41,19 +43,20 @@ static func build(scene: Node3D, climate: int, forward: Vector2, sun_shadows: bo
 	environment.background_mode = Environment.BG_SKY
 	environment.sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	# A neutral fill keeps the route and the backs of enemies visible against basalt.
 	environment.ambient_light_color = Color(SKYLIGHT[climate])
-	environment.ambient_light_sky_contribution = 0.32 if climate in [2, 4, 6] else 0.49
-	environment.ambient_light_energy = [0.65, 0.62, 0.67, 0.69, 1.04, 0.68, 0.91, 0.67][climate]
+	environment.ambient_light_sky_contribution = 0.25
+	environment.ambient_light_energy = [0.65, 0.57, 0.68, 0.75, 0.94, 0.76, 1.04, 0.75][climate]
 	environment.tonemap_mode = Environment.TONE_MAPPER_ACES
 	environment.tonemap_exposure = 1.0
 	environment.tonemap_white = 6.0
 	environment.fog_enabled = true
-	environment.fog_light_color = Color(HORIZON[climate])
+	environment.fog_light_color = Color(FOG[climate])
 	environment.fog_light_energy = [0.69, 0.73, 0.67, 0.64, 0.63, 0.68, 0.60, 0.63][climate]
-	environment.fog_density = [0.0046, 0.0058, 0.0053, 0.0046, 0.0051, 0.0094, 0.0039, 0.0063][climate]
-	environment.fog_aerial_perspective = [0.56, 0.48, 0.45, 0.42, 0.42, 0.55, 0.36, 0.53][climate]
+	environment.fog_density = [0.010, 0.011, 0.008, 0.011, 0.009, 0.013, 0.0098, 0.012][climate]
+	environment.fog_aerial_perspective = 0.22
 	environment.fog_sky_affect = 0.0
-	environment.fog_sun_scatter = 0.12
+	environment.fog_sun_scatter = 0.04
 	# Small-radius occlusion grounds limbs and mineral seams without obscuring their forms.
 	environment.ssao_enabled = true
 	environment.ssao_radius = 0.55
@@ -76,24 +79,6 @@ static func build(scene: Node3D, climate: int, forward: Vector2, sun_shadows: bo
 	sun.shadow_blur = 1.22
 	sun.shadow_opacity = 0.91 if climate == 2 else 0.82
 	scene.add_child(sun)
-	if crossing:
-		# Preserve the sky's color in the distance. The route and the backs
-		# of enemies need a more neutral fill, especially against dark basalt.
-		panorama.set_shader_parameter("crossing", true)
-		environment.fog_light_color = Color(["#dfb797", "#8fb4d2", "#eb996d", "#c090a3",
-			"#bc564c", "#85c1bb", "#7e83ce", "#c9a67e"][climate])
-		environment.fog_density = [.010, .011, .008, .011, .009, .013, .0098, .012][climate]
-		environment.fog_aerial_perspective = .22
-		environment.fog_sun_scatter = .04
-		environment.ambient_light_sky_contribution = .25
-		environment.ambient_light_color = Color(["#99b8d9", "#85aeda", "#9cb8f6", "#c3bde7",
-			"#a4aed4", "#8ec2d6", "#a1c2f9", "#a2b1c6"][climate])
-		environment.ambient_light_energy = [.65, .57, .68, .75, .94, .76, 1.04, .75][climate]
-		sun.light_energy *= [.91, .84, .93, .94, .82, .95, 1.22, .91][climate]
-		if climate == 6:
-			sun.light_color = Color("#d9dfff")
-			panorama.set_shader_parameter("moon_dir", Vector3(.49, .244, -1).normalized())
-			panorama.set_shader_parameter("haze", Color("#908ad4"))
 	_wind(scene, climate)
 	return environment
 

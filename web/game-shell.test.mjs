@@ -12,6 +12,12 @@ test("the game page's startup script parses", () => {
   assert.doesNotThrow(() => execFileSync(process.execPath, ["--check", file], {stdio: "pipe"}));
 });
 
+test("Chemicality boots The Crossing with local saves", () => {
+  const html = readFileSync(new URL("./game-shell.html", import.meta.url), "utf8");
+  assert.match(html, /The Crossing/);
+  assert.doesNotMatch(html, /VanillaKCloudSave|cloud-save\.mjs|\/api\/auth/);
+});
+
 test("the sign-in pages' scripts parse", () => {
   for (const page of ["auth/google.html", "auth/email.html"]) {
     const html = readFileSync(new URL("./" + page, import.meta.url), "utf8");

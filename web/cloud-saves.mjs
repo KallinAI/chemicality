@@ -45,11 +45,12 @@ async function readSave(request, game) {
   const data = JSON.parse(save);
   if (!data || typeof data !== "object" || Array.isArray(data) || !Array.isArray(data.machines) || !data.machines.length) throw 400;
   if ((data.game ?? "") !== game.id) throw 400;
-  return {save, base: body.base, ...scoreSave(data, game.id)};
+  return {save, base: body.base, ...scoreSave(data)};
 }
 
 export async function handleSave(request, env, now = Date.now()) {
   const game = gameScope(request);
+  if (!game) return reply(404, {error: "Unknown game"});
   const allow = {Allow: "GET, POST, PUT"};
   if (!["GET", "POST", "PUT"].includes(request.method)) return reply(405, {error: "Unsupported"}, allow);
   // Browsers omit Origin on same-origin GETs; a GET still needs the code, so only writes check it.

@@ -1,0 +1,18 @@
+{
+  "Li": {"id": "Li", "class": "alkali", "name": "Cinderkit", "family": "cinderkit", "look": {"size": 0.85, "sprite": 0}},
+  "Mg": {"id": "Mg", "class": "alkaline", "name": "Glimmermoth", "family": "glimmermoth", "look": {"size": 0.95, "sprite": 1}},
+  "Ca": {"id": "Ca", "class": "alkaline", "name": "Chalkshell", "family": "chalkshell", "look": {"size": 1.15, "sprite": 2}},
+  "Ge": {"id": "Ge", "class": "metalloid", "name": "Echohare", "family": "echohare", "look": {"size": 0.9, "sprite": 3}},
+  "Ne": {"id": "Ne", "class": "noble", "name": "Lanternray", "family": "lanternray", "look": {"size": 1, "sprite": 4}},
+  "Ti": {"id": "Ti", "class": "transition", "name": "Anvilwing", "family": "anvilwing", "look": {"size": 1.2, "sprite": 5}},
+  "Pu": {"id": "Pu", "class": "radioactive", "name": "Fissioncub", "family": "fissioncub", "look": {"size": 1.15, "sprite": 6}},
+  "Tc": {"id": "Tc", "class": "radioactive", "name": "Tracewing", "family": "tracewing-tc", "look": {"size": 1.05, "sprite": 7}},
+  "Rb": {"id": "Rb", "class": "alkali", "name": "Fusehare", "family": "fusehare", "look": {"size": 0.86, "sprite": 8}},
+  "Re": {"id": "Re", "class": "transition", "name": "Rhenowl", "family": "rhenowl", "look": {"size": 0.93, "sprite": 9}},
+  "F": {"id": "F", "class": "halogen", "name": "Vipersprig", "family": "vipersprig", "look": {"size": 1, "sprite": 10}},
+  "Tb": {"id": "Tb", "class": "metalloid", "name": "Verdantick", "family": "verdantick", "look": {"size": 0.9, "sprite": 11}},
+  "Xe": {"id": "Xe", "class": "noble", "name": "Starwhale", "family": "starwhale", "look": {"size": 1.25, "sprite": 12}},
+  "O": {"id": "O", "class": "carbon", "name": "Cinderlung", "family": "cinderlung", "look": {"size": 1.1, "sprite": 13}},
+  "Sr": {"id": "Sr", "class": "alkaline", "name": "Rosemane", "family": "rosemane", "look": {"size": 1.1, "sprite": 14}},
+  "Es": {"id": "Es", "class": "radioactive", "name": "Afterbolt", "family": "afterbolt", "look": {"size": 0.83, "sprite": 15}}
+}

@@ -153,35 +153,34 @@ test("the leaderboard ranks named players by score and shows your own rank", asy
   assert.deepEqual((await board(env)).top.map(row => row.score), [2100, 100]);
 });
 
-test("one VanillaK login has independent saves and ranks for both games and the old campaign", async t => {
+test("Chain Reaction saves and ranks stay separate from the original combined game", async t => {
   const {env, post, saveRequest, db} = environment(t);
   const token = await signIn(post, "explorer@example.com");
   await post("/api/auth/username", {username: "Explorer"}, {Authorization: "Bearer " + token});
-  const games = ["", "chemicality", "chain-reaction"];
+  const games = ["", "chain-reaction"];
   const saves = [
     JSON.stringify({machines: [{}], cleared: {beacon: true}}),
-    JSON.stringify({game: "chemicality", machines: [{}], field_missions: {"nw-1": true, "nw-2": true, unknown: true}}),
     JSON.stringify({game: "chain-reaction", machines: [{}], cleared: {nw1: true}}),
   ];
   for (const [i, game] of games.entries()) {
     assert.equal((await saveRequest("GET", token, null, game)).status, 404);
     assert.deepEqual((await board(env, token, game)).top, []);
     assert.equal((await saveRequest("PUT", token, {base: 0, save: saves[i]}, game)).status, 200);
-    assert.equal((await saveRequest("PUT", token, {base: 1, save: saves[(i + 1) % 3]}, game)).status, 400);
+    assert.equal((await saveRequest("PUT", token, {base: 1, save: saves[(i + 1) % games.length]}, game)).status, 400);
     assert.equal((await saveRequest("PUT", token, {base: 0, save: saves[i]}, game)).status, 409);
   }
-  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM saves").get().n, 3);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM saves").get().n, games.length);
   for (const [i, game] of games.entries()) {
     const row = await (await saveRequest("GET", token, null, game)).json();
     assert.equal(row.save, saves[i]);
     assert.equal(row.version, 1);
     const view = await board(env, token, game);
     assert.equal(view.top.length, 1);
-    assert.equal(view.me.score, [2000, 500, 100][i]);
+    assert.equal(view.me.score, [2000, 100][i]);
   }
-  const {code} = await (await saveRequest("POST", "", {save: saves[2]}, games[2])).json();
-  assert.equal((await saveRequest("GET", code, null, games[2])).status, 200);
-  assert.equal((await saveRequest("GET", code, null, games[1])).status, 404);
+  const {code} = await (await saveRequest("POST", "", {save: saves[1]}, games[1])).json();
+  assert.equal((await saveRequest("GET", code, null, games[1])).status, 200);
+  assert.equal((await saveRequest("GET", token, null, "chemicality")).status, 404);
   assert.equal((await saveRequest("GET", code)).status, 404);
 });
 

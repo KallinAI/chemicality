@@ -2,10 +2,10 @@ extends RefCounted
 ## Crossing progress is a checkpoint between stages. An encounter is saved at
 ## first contact so a death never puts the same creature back on the road.
 const SAVE = "user://chemicality-crossing-v1.json"
-const STAGES = 8
-const GROUND = ["Li", "Ca", "Ge", "Pu"]
-const AIR = ["Mg", "Ne", "Ti", "Tc"]
-const ARRIVALS = ["Li", "Mg", "Ca", "Ge", "Ne", "Ti", "Pu", "Tc"]
+const STAGES = 16
+const GROUND = ["Li", "Ca", "Ge", "Pu", "Rb", "F", "O", "Sr"]
+const AIR = ["Mg", "Ne", "Ti", "Tc", "Re", "Tb", "Xe", "Es"]
+const ARRIVALS = ["Li", "Mg", "Ca", "Ge", "Ne", "Ti", "Pu", "Tc", "Rb", "Re", "F", "Tb", "Xe", "O", "Sr", "Es"]
 const ROLES = {
 	"Li": "Bursts at close range",
 	"Mg": "Interrupts spitters",
@@ -14,7 +14,15 @@ const ROLES = {
 	"Ne": "Hunts diving enemies",
 	"Ti": "Breaks heavy armor",
 	"Pu": "Blasts groups at close range",
-	"Tc": "Picks off wounded enemies"
+	"Tc": "Picks off wounded enemies",
+	"Rb": "Hits harder after a dash",
+	"Re": "Snipes enemies beyond 10 m",
+	"F": "Stops rushing brutes",
+	"Tb": "Heals 2 HP every fifth shot",
+	"Xe": "Pushes light enemies back",
+	"O": "Gains power as your gun heats",
+	"Sr": "Guards your back",
+	"Es": "Double damage every third shot"
 }
 const PRICES = [0, 70, 95, 110]
 const MODULES = [

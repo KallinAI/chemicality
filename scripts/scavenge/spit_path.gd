@@ -15,8 +15,8 @@ static func point(projectile: Dictionary, ground: Level = null) -> Vector3:
 static func intercept(sim, end: Vector3) -> void:
 	if sim.projectiles.is_empty():
 		return
-	var origin: Vector3 = sim.eye_position()
-	var ray := origin.direction_to(end)
+	var origin: Vector3 = sim.sight_origin()
+	var ray: Vector3 = sim.reticle_direction()
 	var closest := origin.distance_to(end)
 	var contact := {}
 	var at := Vector3.ZERO
@@ -29,13 +29,14 @@ static func intercept(sim, end: Vector3) -> void:
 			continue
 		if not sim.level.line_of_sight(sim.pos, shot.pos):
 			continue
+		if not sim.can_shoot(center):
+			continue
 		closest = distance
 		contact = shot
 		at = center
 	if contact.is_empty():
 		return
-	# A slug bursts in place without leaving an acid pool. The round carries on.
+	# Queue the blast. The shot continues to its original target.
 	sim.projectiles.erase(contact)
-	sim.bond.detonations.append([contact.pos, 3.35, 32.0, sim.Strike.PISTOL])
-	sim.dynamics._count("interceptions")
-	sim.events.append({"type":"airburst", "at":at})
+	sim.detonations.append(contact.pos)
+	sim.events.append({"type": "airburst", "at": at})
